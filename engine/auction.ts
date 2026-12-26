@@ -49,7 +49,9 @@ export function submitSealedBid(
     };
   }
 
-  const player = state.players[input.playerId];
+  const player = Object.hasOwn(state.players, input.playerId)
+    ? state.players[input.playerId]
+    : undefined;
   if (!player) {
     return {
       ok: false,
@@ -64,6 +66,17 @@ export function submitSealedBid(
       error: {
         code: 'INSUFFICIENT_AP',
         message: `Player "${input.playerId}" has 0 AP remaining`,
+      },
+      state,
+    };
+  }
+
+  if (typeof input.primaryTile !== 'number' || !Number.isSafeInteger(input.primaryTile)) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_PRIMARY_TILE',
+        message: 'Primary tile index must be a safe integer',
       },
       state,
     };
@@ -90,7 +103,7 @@ export function submitSealedBid(
       state,
     };
   }
-  if (!Number.isSafeInteger(input.primaryBid) || input.primaryBid <= 0) {
+  if (typeof input.primaryBid !== 'number' || !Number.isSafeInteger(input.primaryBid) || input.primaryBid <= 0) {
     return {
       ok: false,
       error: {
@@ -151,7 +164,17 @@ export function submitSealedBid(
   let backupBidAmount: number | null = null;
 
   if (hasBackupTile && hasBackupBid) {
-    backupTileIdx = input.backupTile!;
+    if (typeof input.backupTile !== 'number' || !Number.isSafeInteger(input.backupTile)) {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_BACKUP_TILE',
+          message: 'Backup tile index must be a safe integer',
+        },
+        state,
+      };
+    }
+    backupTileIdx = input.backupTile;
     backupBidAmount = input.backupBid!;
 
     if (backupTileIdx === input.primaryTile) {
@@ -188,7 +211,7 @@ export function submitSealedBid(
       };
     }
 
-    if (!Number.isSafeInteger(backupBidAmount) || backupBidAmount <= 0) {
+    if (typeof backupBidAmount !== 'number' || !Number.isSafeInteger(backupBidAmount) || backupBidAmount <= 0) {
       return {
         ok: false,
         error: {
@@ -360,6 +383,13 @@ export function resolveSealedAuction(
     price: number,
     round: 1 | 2,
   ): void => {
+    if (typeof wonTile !== 'number' || !Number.isSafeInteger(wonTile)) {
+      throw new Error(`Invalid auction tile index: ${String(wonTile)}`);
+    }
+    const targetTile = next.tiles[wonTile];
+    if (!targetTile || targetTile.kind === 'corner' || isTileOwned(targetTile)) {
+      throw new Error(`Cannot award tile ${wonTile}: already owned or not purchasable`);
+    }
     const step = round === 1 ? 'step1_auction_round1' : 'step1_auction_round2';
     const released = releaseEscrow(next, bid.holdId, step, `won_round_${round}`);
     next = released.state;

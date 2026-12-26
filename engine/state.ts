@@ -9,21 +9,30 @@ import {
 import {
   addRational,
   assertNonNegativeSafeInteger,
+  assertPositiveSafeInteger,
   assertSafeInteger,
   floorRational,
   rational,
+  serializeExactJson,
   subRational,
   toSafeNumber,
 } from './math.ts';
 import { createRngState, shuffleDeterministic } from './rng.ts';
 import {
+  BANK_BUCKET_KEY,
+  RESERVED_PLAYER_IDS,
+  getOwnValue,
+  getPlayerShares,
   getPlayerTileBookValueRatio,
   normalizeSharesRecord,
   resolveOwnerCEO,
 } from './shares.ts';
 import type {
+  BuildContractAuthorization,
   BuildingState,
+  BuildingType,
   CeoDelegation,
+  CoInvestorApproval,
   EscrowHold,
   GameConfig,
   GameState,
@@ -62,7 +71,7 @@ export function computePlayerNetWorth(
   playerId: PlayerId,
   config: GameConfig,
 ): { readonly exact: Rational; readonly floor: number } {
-  const player = state.players[playerId];
+  const player = getOwnValue(state.players, playerId);
   if (!player) {
     throw new RangeError(`Unknown playerId: ${playerId}`);
   }
@@ -70,7 +79,7 @@ export function computePlayerNetWorth(
   let total = rational(player.cash, 1);
   for (const tile of state.tiles) {
     if (tile.kind === 'corner' || tile.totalShares <= 0) continue;
-    const shares = tile.shares[playerId] ?? 0;
+    const shares = getPlayerShares(tile, playerId);
     if (shares <= 0) continue;
     const book = computeTileBookValue(tile, config);
     total = addRational(total, getPlayerTileBookValueRatio(tile, playerId, book));
@@ -122,7 +131,7 @@ export function appendLedger(
   input: AppendLedgerInput,
 ): { readonly state: GameState; readonly entry: LedgerEntry } {
   const playerId = input.playerId ?? null;
-  const player = playerId !== null ? state.players[playerId] ?? null : null;
+  const player = playerId !== null ? (getOwnValue(state.players, playerId) ?? null) : null;
   const entry: LedgerEntry = {
     id: state.nextLedgerId,
     year: state.year,
@@ -155,7 +164,7 @@ export function updatePlayer(
   playerId: PlayerId,
   updater: (player: PlayerState) => PlayerState,
 ): GameState {
-  const current = state.players[playerId];
+  const current = getOwnValue(state.players, playerId);
   if (!current) {
     throw new RangeError(`Unknown playerId: ${playerId}`);
   }
@@ -257,8 +266,51 @@ export interface CreateGameInput {
   readonly config?: GameConfig;
 }
 
+export function resolveBoundConfig(
+  state: GameState,
+  providedConfig?: GameConfig,
+): { readonly ok: true; readonly config: GameConfig } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const bound = state.config;
+  if (providedConfig === undefined) {
+    return { ok: true, config: bound };
+  }
+  let validated: GameConfig;
+  try {
+    validated = validateConfig(providedConfig);
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'INVALID_CONFIG',
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+  if (validated.configVersion !== state.configVersion) {
+    return {
+      ok: false,
+      code: 'CONFIG_VERSION_MISMATCH',
+      message: `Config version mismatch: command supplied "${validated.configVersion}", game state is bound to "${state.configVersion}"`,
+    };
+  }
+  if (validated.gddVersion !== state.gddVersion) {
+    return {
+      ok: false,
+      code: 'GDD_VERSION_MISMATCH',
+      message: `GDD version mismatch: command supplied "${validated.gddVersion}", game state is bound to "${state.gddVersion}"`,
+    };
+  }
+  if (serializeExactJson(validated) !== serializeExactJson(bound)) {
+    return {
+      ok: false,
+      code: 'CONFIG_MISMATCH',
+      message: 'Provided configuration differs from the configuration bound to this game state',
+    };
+  }
+  return { ok: true, config: bound };
+}
+
 export function createGame(input: CreateGameInput): GameState {
-  const config = input.config ? validateConfig(input.config) : DEFAULT_CONFIG;
+  // Always validate and detach a fresh config copy bound to this game instance.
+  const config = validateConfig(input.config ?? DEFAULT_CONFIG);
 
   if (typeof input.seed !== 'string' || input.seed.trim().length === 0) {
     throw new RangeError('Game seed must be a non-empty string');
@@ -279,6 +331,12 @@ export function createGame(input: CreateGameInput): GameState {
   for (const p of input.players) {
     if (typeof p.id !== 'string' || p.id.trim().length === 0) {
       throw new RangeError('Player id must be a non-empty string');
+    }
+    if (p.id === BANK_BUCKET_KEY) {
+      throw new RangeError(`Player id "${BANK_BUCKET_KEY}" is reserved for the Bank`);
+    }
+    if (RESERVED_PLAYER_IDS.includes(p.id)) {
+      throw new RangeError(`Player id "${p.id}" is reserved and cannot be registered`);
     }
     if (typeof p.name !== 'string' || p.name.trim().length === 0) {
       throw new RangeError(`Player name for "${p.id}" must be a non-empty string`);
@@ -314,6 +372,7 @@ export function createGame(input: CreateGameInput): GameState {
 
   const baseState: GameState = {
     seed: input.seed,
+    config,
     configVersion: config.configVersion,
     gddVersion: config.gddVersion,
     rngState: shuffled.state,
@@ -333,6 +392,8 @@ export function createGame(input: CreateGameInput): GameState {
     players,
     tiles: buildInitialTiles(config),
     escrowHolds: [],
+    coInvestorApprovals: [],
+    buildContractAuthorizations: [],
     sealedBids: [],
     constructionOrders: [],
     nextOrderSeq: 1,
@@ -398,6 +459,8 @@ export function transitionToYear(
     tieOrder: nextTieOrder,
     players: updatedPlayers,
     tiles: updatedTiles,
+    coInvestorApprovals: [],
+    buildContractAuthorizations: [],
     sealedBids: [],
     constructionOrders: [],
   };
@@ -439,8 +502,13 @@ export interface ScenarioTileSetup {
 export function configureScenarioTile(
   state: GameState,
   setup: ScenarioTileSetup,
-  config: GameConfig = DEFAULT_CONFIG,
+  providedConfig?: GameConfig,
 ): GameState {
+  const resolved = resolveBoundConfig(state, providedConfig);
+  if (!resolved.ok) {
+    throw new Error(`[${resolved.code}] ${resolved.message}`);
+  }
+  const config = resolved.config;
   const existing = state.tiles[setup.tileIndex];
   if (!existing || existing.kind === 'corner') {
     throw new RangeError(`Tile ${setup.tileIndex} cannot be configured with ownership`);
@@ -451,7 +519,7 @@ export function configureScenarioTile(
   const cleanedShares: Record<PlayerId, number> = {};
   let sumPlayerShares = 0;
   for (const [playerId, count] of Object.entries(setup.shares)) {
-    if (!state.players[playerId]) {
+    if (!Object.hasOwn(state.players, playerId)) {
       throw new RangeError(`Unknown player "${playerId}" in scenario setup`);
     }
     assertNonNegativeSafeInteger(count, `shares[${playerId}]`);
@@ -531,9 +599,14 @@ export function configureScenarioPlayer(
     readonly autoFundLimit?: number;
     readonly role?: RoleId | null;
   },
-  config: GameConfig = DEFAULT_CONFIG,
+  providedConfig?: GameConfig,
 ): GameState {
-  const current = state.players[playerId];
+  const resolved = resolveBoundConfig(state, providedConfig);
+  if (!resolved.ok) {
+    throw new Error(`[${resolved.code}] ${resolved.message}`);
+  }
+  const config = resolved.config;
+  const current = getOwnValue(state.players, playerId);
   if (!current) {
     throw new RangeError(`Unknown playerId: ${playerId}`);
   }
@@ -580,13 +653,169 @@ export function configureScenarioPlayer(
   return next;
 }
 
+export interface ScenarioCoInvestmentApprovalInput {
+  readonly tileIndex: number;
+  readonly action: 'build' | 'upgrade';
+  readonly buildingType: BuildingType | null;
+  readonly orderingPlayerId: PlayerId;
+  readonly investorId: PlayerId;
+  readonly maxContribution: number;
+}
+
+/**
+ * Trusted scenario helper registering a payer-approved co-investment commitment tied to
+ * a specific project (year, tile, action, building type, ordering player, investor, max amount).
+ * Used in fixtures before full contract negotiation arrives in Wave 06.
+ */
+export function registerScenarioCoInvestmentApproval(
+  state: GameState,
+  input: ScenarioCoInvestmentApprovalInput,
+): GameState {
+  if (state.year < 1) {
+    throw new RangeError('Co-investment approvals require Year 1 or later');
+  }
+  const tile = state.tiles[input.tileIndex];
+  if (!tile || tile.kind !== 'buildable') {
+    throw new RangeError(`Tile ${input.tileIndex} is not a buildable tile`);
+  }
+  if (
+    !Object.hasOwn(state.players, input.orderingPlayerId) ||
+    !Object.hasOwn(state.players, input.investorId)
+  ) {
+    throw new RangeError('Both orderingPlayerId and investorId must be valid players');
+  }
+  if (input.orderingPlayerId === input.investorId) {
+    throw new RangeError('investorId must differ from orderingPlayerId');
+  }
+  assertPositiveSafeInteger(input.maxContribution, 'maxContribution');
+
+  const id = `scenario-coapprove-y${state.year}-${state.coInvestorApprovals.length + 1}`;
+  const approval: CoInvestorApproval = {
+    id,
+    year: state.year,
+    tileIndex: input.tileIndex,
+    action: input.action,
+    buildingType: input.buildingType,
+    orderingPlayerId: input.orderingPlayerId,
+    investorId: input.investorId,
+    maxContribution: input.maxContribution,
+    consumedByOrderId: null,
+  };
+
+  const next: GameState = {
+    ...state,
+    coInvestorApprovals: [...state.coInvestorApprovals, approval],
+  };
+  return appendLedger(next, {
+    step: 'scenario_setup',
+    kind: 'co_investment_approved',
+    playerId: input.investorId,
+    tileIndex: input.tileIndex,
+    detail: {
+      approvalId: id,
+      orderingPlayerId: input.orderingPlayerId,
+      action: input.action,
+      buildingType: input.buildingType,
+      maxContribution: input.maxContribution,
+      source: 'scenario_fixture',
+    },
+  }).state;
+}
+
+export interface ScenarioBuildContractInput {
+  readonly tileIndex: number;
+  readonly action: 'build' | 'upgrade';
+  readonly buildingType: BuildingType | null;
+  readonly builderPlayerId: PlayerId;
+  readonly funderPlayerId: PlayerId;
+  readonly escrowAmount: number;
+}
+
+/**
+ * Trusted scenario helper registering an escrow-backed conditional construction contract
+ * authorization tied to a specific project (year, tile, action, building type, builder, funder, amount).
+ * Only orders backed by a matching authorization may hold buildContractLockedUntilStep2.
+ */
+export function registerScenarioBuildContract(
+  state: GameState,
+  input: ScenarioBuildContractInput,
+): GameState {
+  if (state.year < 1) {
+    throw new RangeError('Build contract authorizations require Year 1 or later');
+  }
+  const tile = state.tiles[input.tileIndex];
+  if (!tile || tile.kind !== 'buildable') {
+    throw new RangeError(`Tile ${input.tileIndex} is not a buildable tile`);
+  }
+  if (
+    !Object.hasOwn(state.players, input.builderPlayerId) ||
+    !Object.hasOwn(state.players, input.funderPlayerId)
+  ) {
+    throw new RangeError('Both builderPlayerId and funderPlayerId must be valid players');
+  }
+  assertPositiveSafeInteger(input.escrowAmount, 'escrowAmount');
+
+  const id = `scenario-contract-y${state.year}-${state.buildContractAuthorizations.length + 1}`;
+  const auth: BuildContractAuthorization = {
+    id,
+    year: state.year,
+    tileIndex: input.tileIndex,
+    action: input.action,
+    buildingType: input.buildingType,
+    builderPlayerId: input.builderPlayerId,
+    funderPlayerId: input.funderPlayerId,
+    escrowAmount: input.escrowAmount,
+    consumedByOrderId: null,
+  };
+
+  const next: GameState = {
+    ...state,
+    buildContractAuthorizations: [...state.buildContractAuthorizations, auth],
+  };
+  return appendLedger(next, {
+    step: 'scenario_setup',
+    kind: 'build_contract_authorized',
+    playerId: input.funderPlayerId,
+    tileIndex: input.tileIndex,
+    detail: {
+      contractId: id,
+      builderPlayerId: input.builderPlayerId,
+      funderPlayerId: input.funderPlayerId,
+      action: input.action,
+      buildingType: input.buildingType,
+      escrowAmount: input.escrowAmount,
+      source: 'scenario_fixture',
+    },
+  }).state;
+}
+
 /**
  * Strict invariant verifier for Wave 01 state integrity and double-entry ledger reconciliation.
  */
 export function assertStateInvariants(
   state: GameState,
-  config: GameConfig = DEFAULT_CONFIG,
+  providedConfig?: GameConfig,
 ): void {
+  const validatedBound = validateConfig(state.config);
+  if (
+    validatedBound.configVersion !== state.configVersion ||
+    validatedBound.gddVersion !== state.gddVersion
+  ) {
+    throw new Error(
+      `State metadata (${state.configVersion}/${state.gddVersion}) disagrees with bound config (${validatedBound.configVersion}/${validatedBound.gddVersion})`,
+    );
+  }
+  const resolved = resolveBoundConfig(state, providedConfig);
+  if (!resolved.ok) {
+    throw new Error(`[${resolved.code}] ${resolved.message}`);
+  }
+  const config = resolved.config;
+
+  for (const id of state.playerOrder) {
+    if (RESERVED_PLAYER_IDS.includes(id)) {
+      throw new Error(`Reserved player id "${id}" is not allowed in GameState`);
+    }
+  }
   if (state.tiles.length !== config.map.tileCount) {
     throw new Error(`Expected ${config.map.tileCount} tiles, got ${state.tiles.length}`);
   }
@@ -612,43 +841,46 @@ export function assertStateInvariants(
     }
   }
 
-  // Verify escrow holds sum cleanly per player.
+  // Verify escrow holds sum cleanly per player using Map (immune to prototype keys).
   const holdIds = new Set<string>();
-  const holdSums: Record<PlayerId, number> = {};
+  const holdSums = new Map<PlayerId, number>();
   for (const id of state.playerOrder) {
-    holdSums[id] = 0;
+    holdSums.set(id, 0);
   }
   for (const hold of state.escrowHolds) {
     if (holdIds.has(hold.id)) {
       throw new Error(`Duplicate escrow hold id: ${hold.id}`);
     }
     holdIds.add(hold.id);
-    if (!state.players[hold.playerId]) {
+    if (!Object.hasOwn(state.players, hold.playerId)) {
       throw new Error(`Escrow hold ${hold.id} references unknown player ${hold.playerId}`);
     }
     assertNonNegativeSafeInteger(hold.amount, `hold.amount(${hold.id})`);
-    holdSums[hold.playerId] = (holdSums[hold.playerId] ?? 0) + hold.amount;
+    holdSums.set(hold.playerId, (holdSums.get(hold.playerId) ?? 0) + hold.amount);
   }
 
   // Reconcile ledger cashDeltas and lockedCashDeltas against player balances.
-  const ledgerCashSums: Record<PlayerId, number> = {};
-  const ledgerLockedSums: Record<PlayerId, number> = {};
+  const ledgerCashSums = new Map<PlayerId, number>();
+  const ledgerLockedSums = new Map<PlayerId, number>();
   for (const id of state.playerOrder) {
-    ledgerCashSums[id] = config.players.initialCash;
-    ledgerLockedSums[id] = 0;
+    ledgerCashSums.set(id, config.players.initialCash);
+    ledgerLockedSums.set(id, 0);
   }
   for (const entry of state.ledger) {
     if (entry.playerId !== null) {
-      if (ledgerCashSums[entry.playerId] === undefined) {
+      if (!ledgerCashSums.has(entry.playerId)) {
         throw new Error(`Ledger entry ${entry.id} references unknown player ${entry.playerId}`);
       }
-      ledgerCashSums[entry.playerId]! += entry.cashDelta;
-      ledgerLockedSums[entry.playerId]! += entry.lockedCashDelta;
+      ledgerCashSums.set(entry.playerId, ledgerCashSums.get(entry.playerId)! + entry.cashDelta);
+      ledgerLockedSums.set(
+        entry.playerId,
+        ledgerLockedSums.get(entry.playerId)! + entry.lockedCashDelta,
+      );
     }
   }
 
   for (const playerId of state.playerOrder) {
-    const p = state.players[playerId];
+    const p = getOwnValue(state.players, playerId);
     if (!p) {
       throw new Error(`Missing PlayerState for ${playerId}`);
     }
@@ -659,22 +891,22 @@ export function assertStateInvariants(
     if (p.apRemaining > config.players.apPerYear) {
       throw new Error(`apRemaining(${playerId})=${p.apRemaining} exceeds ${config.players.apPerYear}`);
     }
-    if (p.lockedCash !== holdSums[playerId]) {
+    if (p.lockedCash !== holdSums.get(playerId)) {
       throw new Error(
-        `lockedCash(${playerId})=${p.lockedCash} does not match sum of active holds ${holdSums[playerId]}`,
+        `lockedCash(${playerId})=${p.lockedCash} does not match sum of active holds ${String(holdSums.get(playerId))}`,
       );
     }
     if (getFreeCash(p) < 0) {
       throw new Error(`Negative freeCash for ${playerId}: ${getFreeCash(p)}`);
     }
-    if (p.cash !== ledgerCashSums[playerId]) {
+    if (p.cash !== ledgerCashSums.get(playerId)) {
       throw new Error(
-        `Cash mismatch for ${playerId}: state=${p.cash}, ledgerReconciled=${ledgerCashSums[playerId]}`,
+        `Cash mismatch for ${playerId}: state=${p.cash}, ledgerReconciled=${String(ledgerCashSums.get(playerId))}`,
       );
     }
-    if (p.lockedCash !== ledgerLockedSums[playerId]) {
+    if (p.lockedCash !== ledgerLockedSums.get(playerId)) {
       throw new Error(
-        `Locked cash mismatch for ${playerId}: state=${p.lockedCash}, ledgerReconciled=${ledgerLockedSums[playerId]}`,
+        `Locked cash mismatch for ${playerId}: state=${p.lockedCash}, ledgerReconciled=${String(ledgerLockedSums.get(playerId))}`,
       );
     }
   }
@@ -697,7 +929,7 @@ export function assertStateInvariants(
 
     let playerShareSum = 0;
     for (const [pid, count] of Object.entries(tile.shares)) {
-      if (!state.players[pid]) {
+      if (!Object.hasOwn(state.players, pid)) {
         throw new Error(`Tile ${i} has shares for unknown player ${pid}`);
       }
       if (!Number.isSafeInteger(count) || count <= 0) {
@@ -729,11 +961,12 @@ export function assertStateInvariants(
           throw new Error(`100% Bank-owned tile ${i} cannot have CEO`);
         }
       } else {
-        if (tile.ownerCEO === null || !tile.shares[tile.ownerCEO]) {
+        const ceoShares = tile.ownerCEO !== null ? getPlayerShares(tile, tile.ownerCEO) : 0;
+        if (tile.ownerCEO === null || ceoShares <= 0) {
           throw new Error(`Owned tile ${i} has invalid ownerCEO=${String(tile.ownerCEO)}`);
         }
         const maxPlayerShares = Math.max(...Object.values(tile.shares));
-        if (tile.shares[tile.ownerCEO] !== maxPlayerShares) {
+        if (ceoShares !== maxPlayerShares) {
           throw new Error(`Tile ${i} ownerCEO=${tile.ownerCEO} does not hold max shares`);
         }
       }
@@ -742,6 +975,20 @@ export function assertStateInvariants(
         throw new Error(
           `Tile ${i} attraction=${tile.attraction} != computed ${expectedAttraction}`,
         );
+      }
+      if (tile.buildContractLockedUntilStep2) {
+        const hasPendingLockedOrder = state.constructionOrders.some(
+          (o) =>
+            o.year === state.year &&
+            o.tileIndex === tile.index &&
+            o.status === 'pending' &&
+            o.isContractLocked,
+        );
+        if (!hasPendingLockedOrder) {
+          throw new Error(
+            `Tile ${i} has buildContractLockedUntilStep2 without a pending contract-locked order`,
+          );
+        }
       }
       // Also confirms exact integer Book value.
       computeTileBookValue(tile, config);
@@ -752,5 +999,50 @@ export function assertStateInvariants(
     throw new Error(
       `Invalid tile composition: corners=${cornerCount}, hubs=${hubCount}, buildable=${buildableCount}`,
     );
+  }
+
+  // Verify sealed bid orders have integer tile indices and no tile was won more than once in the year.
+  const wonTilesThisYear = new Set<number>();
+  for (const bid of state.sealedBids) {
+    if (!Number.isSafeInteger(bid.primaryTile)) {
+      throw new Error(`SealedBidOrder ${bid.id} has non-integer primaryTile`);
+    }
+    if (bid.backupTile !== null && !Number.isSafeInteger(bid.backupTile)) {
+      throw new Error(`SealedBidOrder ${bid.id} has non-integer backupTile`);
+    }
+    if (bid.wonTile !== null) {
+      if (!Number.isSafeInteger(bid.wonTile)) {
+        throw new Error(`SealedBidOrder ${bid.id} has non-integer wonTile`);
+      }
+      if (bid.year === state.year) {
+        if (wonTilesThisYear.has(bid.wonTile)) {
+          throw new Error(`Tile ${bid.wonTile} was awarded more than once in year ${state.year}`);
+        }
+        wonTilesThisYear.add(bid.wonTile);
+      }
+    }
+  }
+
+  // Verify all construction orders have valid explicit action kinds and contract-lock backing.
+  for (const order of state.constructionOrders) {
+    if (
+      order.action !== 'build' &&
+      order.action !== 'upgrade' &&
+      order.action !== 'demolish'
+    ) {
+      throw new Error(
+        `ConstructionOrder ${order.id} has invalid action "${String(order.action)}"`,
+      );
+    }
+    if (order.isContractLocked) {
+      const hasContract = state.buildContractAuthorizations.some(
+        (c) => c.consumedByOrderId === order.id && c.tileIndex === order.tileIndex,
+      );
+      if (!hasContract) {
+        throw new Error(
+          `Contract-locked ConstructionOrder ${order.id} lacks a matching BuildContractAuthorization`,
+        );
+      }
+    }
   }
 }

@@ -230,6 +230,30 @@ export interface CoInvestorCommitment {
   readonly holdId: string;
 }
 
+export interface CoInvestorApproval {
+  readonly id: string;
+  readonly year: number;
+  readonly tileIndex: number;
+  readonly action: 'build' | 'upgrade';
+  readonly buildingType: BuildingType | null;
+  readonly orderingPlayerId: PlayerId;
+  readonly investorId: PlayerId;
+  readonly maxContribution: number;
+  readonly consumedByOrderId: string | null;
+}
+
+export interface BuildContractAuthorization {
+  readonly id: string;
+  readonly year: number;
+  readonly tileIndex: number;
+  readonly action: 'build' | 'upgrade';
+  readonly buildingType: BuildingType | null;
+  readonly builderPlayerId: PlayerId;
+  readonly funderPlayerId: PlayerId;
+  readonly escrowAmount: number;
+  readonly consumedByOrderId: string | null;
+}
+
 export type ConstructionActionKind = 'build' | 'upgrade' | 'demolish';
 
 export interface ConstructionOrder {
@@ -280,6 +304,8 @@ export type LedgerEntryKind =
   | 'land_draft_timeout_selection'
   | 'year_started'
   | 'auto_fund_limit_updated'
+  | 'co_investment_approved'
+  | 'build_contract_authorized'
   | 'ap_spent'
   | 'ap_refunded'
   | 'escrow_locked'
@@ -322,6 +348,7 @@ export interface CommandRecord {
 
 export interface GameState {
   readonly seed: string;
+  readonly config: GameConfig;
   readonly configVersion: string;
   readonly gddVersion: string;
   readonly rngState: RngState;
@@ -341,6 +368,8 @@ export interface GameState {
   readonly players: Readonly<Record<PlayerId, PlayerState>>;
   readonly tiles: readonly TileState[];
   readonly escrowHolds: readonly EscrowHold[];
+  readonly coInvestorApprovals: readonly CoInvestorApproval[];
+  readonly buildContractAuthorizations: readonly BuildContractAuthorization[];
   readonly sealedBids: readonly SealedBidOrder[];
   readonly constructionOrders: readonly ConstructionOrder[];
   readonly nextOrderSeq: number;
@@ -363,6 +392,15 @@ export type GameCommand =
       readonly type: 'set_auto_fund_limit';
       readonly playerId: PlayerId;
       readonly limit: number;
+    }
+  | {
+      readonly type: 'approve_co_investment';
+      readonly playerId: PlayerId;
+      readonly tileIndex: number;
+      readonly orderingPlayerId: PlayerId;
+      readonly action: 'build' | 'upgrade';
+      readonly buildingType?: BuildingType;
+      readonly maxContribution: number;
     }
   | {
       readonly type: 'submit_sealed_bid';
@@ -422,6 +460,7 @@ export interface ReplayBundle {
   readonly seed: string;
   readonly configVersion: string;
   readonly gddVersion: string;
+  readonly config?: GameConfig;
   readonly players: readonly PlayerInput[];
   readonly commands: readonly GameCommand[];
 }

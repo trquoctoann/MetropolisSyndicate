@@ -15,9 +15,29 @@ import type {
 } from './types.ts';
 
 export const BANK_BUCKET_KEY = '__BANK__';
+export const RESERVED_PLAYER_IDS: readonly string[] = [
+  BANK_BUCKET_KEY,
+  '__proto__',
+  'constructor',
+  'prototype',
+];
+
+const HAMILTON_BANK_KEY = 'BANK';
+const HAMILTON_PLAYER_PREFIX = 'P:';
+
+/**
+ * Own-property lookup preventing Object.prototype methods (e.g. toString, valueOf, hasOwnProperty)
+ * from leaking when player-keyed records are queried for a missing key.
+ */
+export function getOwnValue<T>(
+  record: Readonly<Record<string, T>>,
+  key: string,
+): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
 
 export function getPlayerShares(tile: TileState, playerId: PlayerId): number {
-  return tile.shares[playerId] ?? 0;
+  return getOwnValue(tile.shares, playerId) ?? 0;
 }
 
 export function getPlayerOwnershipRatio(tile: TileState, playerId: PlayerId): Rational {
@@ -61,8 +81,8 @@ export function compareStandardTieBreak(
   if (playerA === playerB) return 0;
 
   if (snapshot !== null) {
-    const snapA = snapshot.players[playerA];
-    const snapB = snapshot.players[playerB];
+    const snapA = getOwnValue(snapshot.players, playerA);
+    const snapB = getOwnValue(snapshot.players, playerB);
     if (snapA && snapB) {
       const nwCmp = compareRational(snapA.netWorth, snapB.netWorth);
       if (nwCmp !== 0) {
@@ -96,8 +116,8 @@ export function compareAuctionTieBreak(
 ): number {
   if (playerA === playerB) return 0;
   if (config.modules.rolesEnabled) {
-    const isAShark = state.players[playerA]?.role === 'shark';
-    const isBShark = state.players[playerB]?.role === 'shark';
+    const isAShark = getOwnValue(state.players, playerA)?.role === 'shark';
+    const isBShark = getOwnValue(state.players, playerB)?.role === 'shark';
     if (isAShark !== isBShark) {
       return isAShark ? -1 : 1;
     }
@@ -191,14 +211,14 @@ export function computeInvitedContributions(
     if (shares <= 0) continue;
     const rank = tieOrder.indexOf(playerId);
     items.push({
-      key: playerId,
+      key: `${HAMILTON_PLAYER_PREFIX}${playerId}`,
       weight: shares,
       priorityRank: rank >= 0 ? rank : Number.MAX_SAFE_INTEGER - 1,
     });
   }
   if (tile.bankShares > 0) {
     items.push({
-      key: BANK_BUCKET_KEY,
+      key: HAMILTON_BANK_KEY,
       weight: tile.bankShares,
       priorityRank: Number.MAX_SAFE_INTEGER,
     });
@@ -209,10 +229,10 @@ export function computeInvitedContributions(
   let bankUnfundedShare = 0;
 
   for (const [key, amount] of allocated.entries()) {
-    if (key === BANK_BUCKET_KEY) {
+    if (key === HAMILTON_BANK_KEY) {
       bankUnfundedShare = amount;
-    } else {
-      playerInvites[key] = amount;
+    } else if (key.startsWith(HAMILTON_PLAYER_PREFIX)) {
+      playerInvites[key.slice(HAMILTON_PLAYER_PREFIX.length)] = amount;
     }
   }
 

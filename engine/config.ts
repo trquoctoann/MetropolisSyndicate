@@ -25,6 +25,22 @@ const VALID_CORNER_IDS: readonly CornerId[] = [
 const VALID_DISTRICT_IDS: readonly DistrictId[] = ['Q1', 'Q2', 'Q3', 'Q4'];
 const VALID_BUILDING_TYPES: readonly BuildingType[] = ['R', 'I', 'C', 'P'];
 
+const REQUIRED_TILE_COUNT = 32;
+const REQUIRED_CORNERS: Readonly<Record<CornerId, number>> = {
+  central_bank: 0,
+  city_hall: 8,
+  exchange: 16,
+  courthouse: 24,
+};
+const REQUIRED_DISTRICT_LAYOUT: Readonly<
+  Record<DistrictId, { readonly hubTile: number; readonly buildableTiles: readonly number[] }>
+> = {
+  Q1: { hubTile: 4, buildableTiles: [1, 2, 3, 5, 6, 7] },
+  Q2: { hubTile: 12, buildableTiles: [9, 10, 11, 13, 14, 15] },
+  Q3: { hubTile: 20, buildableTiles: [17, 18, 19, 21, 22, 23] },
+  Q4: { hubTile: 28, buildableTiles: [25, 26, 27, 29, 30, 31] },
+};
+
 export class ConfigValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -278,7 +294,10 @@ export function validateConfig(raw: unknown): GameConfig {
   };
 
   const mapRaw = expectRecord(root.map, 'map');
-  const tileCount = expectInteger(mapRaw.tileCount, 'map.tileCount', { min: 1 });
+  const tileCount = expectInteger(mapRaw.tileCount, 'map.tileCount', {
+    min: REQUIRED_TILE_COUNT,
+    max: REQUIRED_TILE_COUNT,
+  });
   const attractionMin = expectInteger(mapRaw.attractionMin, 'map.attractionMin');
   const attractionMax = expectInteger(mapRaw.attractionMax, 'map.attractionMax', { min: attractionMin });
   const ownedHubAttractionBonus = expectInteger(mapRaw.ownedHubAttractionBonus, 'map.ownedHubAttractionBonus', {
@@ -289,11 +308,24 @@ export function validateConfig(raw: unknown): GameConfig {
   if (!Array.isArray(mapRaw.corners) || mapRaw.corners.length !== 4) {
     throw new ConfigValidationError('map.corners must contain exactly 4 corners');
   }
+  const seenCornerIds = new Set<CornerId>();
   const corners: CornerConfig[] = mapRaw.corners.map((rawCorner, idx) => {
     const c = expectRecord(rawCorner, `map.corners[${idx}]`);
+    const id = expectOneOf(c.id, VALID_CORNER_IDS, `map.corners[${idx}].id`);
+    if (seenCornerIds.has(id)) {
+      throw new ConfigValidationError(`Duplicate corner id "${id}"`);
+    }
+    seenCornerIds.add(id);
+    const index = expectInteger(c.index, `map.corners[${idx}].index`, { min: 0, max: tileCount - 1 });
+    const requiredIdx = REQUIRED_CORNERS[id];
+    if (index !== requiredIdx) {
+      throw new ConfigValidationError(
+        `Corner "${id}" must be at tile index ${requiredIdx}, got ${index}`,
+      );
+    }
     return {
-      index: expectInteger(c.index, `map.corners[${idx}].index`, { min: 0, max: tileCount - 1 }),
-      id: expectOneOf(c.id, VALID_CORNER_IDS, `map.corners[${idx}].id`),
+      index,
+      id,
       name: expectNonEmptyString(c.name, `map.corners[${idx}].name`),
     };
   });
@@ -309,8 +341,14 @@ export function validateConfig(raw: unknown): GameConfig {
       throw new ConfigValidationError(`Duplicate district id "${id}"`);
     }
     seenDistrictIds.add(id);
-    if (!Array.isArray(d.buildableTiles) || d.buildableTiles.length === 0) {
-      throw new ConfigValidationError(`map.districts[${idx}].buildableTiles must be a non-empty array`);
+    const expectedLayout = REQUIRED_DISTRICT_LAYOUT[id];
+    if (
+      !Array.isArray(d.buildableTiles) ||
+      d.buildableTiles.length !== expectedLayout.buildableTiles.length
+    ) {
+      throw new ConfigValidationError(
+        `map.districts[${idx}].buildableTiles for ${id} must contain exactly ${expectedLayout.buildableTiles.length} tiles`,
+      );
     }
     const buildableTiles = d.buildableTiles.map((t, tIdx) =>
       expectInteger(t, `map.districts[${idx}].buildableTiles[${tIdx}]`, {
@@ -318,14 +356,35 @@ export function validateConfig(raw: unknown): GameConfig {
         max: tileCount - 1,
       }),
     );
+    const sortedActual = [...buildableTiles].sort((a, b) => a - b);
+    for (let i = 0; i < expectedLayout.buildableTiles.length; i++) {
+      if (sortedActual[i] !== expectedLayout.buildableTiles[i]) {
+        throw new ConfigValidationError(
+          `District ${id} buildableTiles must be [${expectedLayout.buildableTiles.join(', ')}], got [${sortedActual.join(', ')}]`,
+        );
+      }
+    }
+    const hubTile = expectInteger(d.hubTile, `map.districts[${idx}].hubTile`, {
+      min: 0,
+      max: tileCount - 1,
+    });
+    if (hubTile !== expectedLayout.hubTile) {
+      throw new ConfigValidationError(
+        `District ${id} hubTile must be at tile index ${expectedLayout.hubTile}, got ${hubTile}`,
+      );
+    }
+    const year0Draftable = expectBoolean(d.year0Draftable, `map.districts[${idx}].year0Draftable`);
+    const expectedDraftable = id === 'Q1' || id === 'Q2';
+    if (year0Draftable !== expectedDraftable) {
+      throw new ConfigValidationError(
+        `District ${id} year0Draftable must be ${String(expectedDraftable)} under v2.2.1 rules`,
+      );
+    }
     return {
       id,
       name: expectNonEmptyString(d.name, `map.districts[${idx}].name`),
       buildableTiles,
-      hubTile: expectInteger(d.hubTile, `map.districts[${idx}].hubTile`, {
-        min: 0,
-        max: tileCount - 1,
-      }),
+      hubTile,
       landBasePrice: expectInteger(d.landBasePrice, `map.districts[${idx}].landBasePrice`, { min: 1 }),
       kNumerator: expectInteger(d.kNumerator, `map.districts[${idx}].kNumerator`, { min: 1 }),
       kDenominator: expectInteger(d.kDenominator, `map.districts[${idx}].kDenominator`, { min: 1 }),
@@ -333,7 +392,7 @@ export function validateConfig(raw: unknown): GameConfig {
       npcLabor: expectInteger(d.npcLabor, `map.districts[${idx}].npcLabor`, { min: 0 }),
       npcGoodsSupply: expectInteger(d.npcGoodsSupply, `map.districts[${idx}].npcGoodsSupply`, { min: 0 }),
       npcGoodsDemand: expectInteger(d.npcGoodsDemand, `map.districts[${idx}].npcGoodsDemand`, { min: 0 }),
-      year0Draftable: expectBoolean(d.year0Draftable, `map.districts[${idx}].year0Draftable`),
+      year0Draftable,
     };
   });
 

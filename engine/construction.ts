@@ -4,6 +4,8 @@ import {
   computeInvitedContributions,
   computeNewSharesToIssue,
   distributeMintedShares,
+  getOwnValue,
+  getPlayerShares,
   normalizeSharesRecord,
   resolveOwnerCEO,
 } from './shares.ts';
@@ -16,8 +18,10 @@ import {
   updateTile,
 } from './state.ts';
 import type {
+  BuildContractAuthorization,
   BuildingState,
   BuildingType,
+  CoInvestorApproval,
   CoInvestorCommitment,
   CoInvestorInput,
   CommandResult,
@@ -39,6 +43,189 @@ export interface SubmitConstructionInput {
   readonly buildingType?: BuildingType;
   readonly coInvestors?: readonly CoInvestorInput[];
   readonly isContractLocked?: boolean;
+}
+
+export interface ApproveCoInvestmentInput {
+  readonly playerId: PlayerId;
+  readonly tileIndex: number;
+  readonly orderingPlayerId: PlayerId;
+  readonly action: 'build' | 'upgrade';
+  readonly buildingType?: BuildingType;
+  readonly maxContribution: number;
+}
+
+/**
+ * Records an explicit, payer-originated co-investment commitment for a specific construction project.
+ * A CEO cannot draw on another player's funds in submit_construction without a matching approval.
+ */
+export function approveCoInvestment(
+  state: GameState,
+  input: ApproveCoInvestmentInput,
+  config: GameConfig,
+): CommandResult {
+  if (state.year < 1 || state.phase !== 'phase2_negotiation') {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_PHASE',
+        message: 'Co-investment approvals can only be submitted during Phase 2 of Year 1+',
+      },
+      state,
+    };
+  }
+
+  const investor = Object.hasOwn(state.players, input.playerId)
+    ? state.players[input.playerId]
+    : undefined;
+  if (!investor) {
+    return {
+      ok: false,
+      error: { code: 'UNKNOWN_PLAYER', message: `Unknown player "${input.playerId}"` },
+      state,
+    };
+  }
+
+  if (!Object.hasOwn(state.players, input.orderingPlayerId)) {
+    return {
+      ok: false,
+      error: {
+        code: 'UNKNOWN_ORDERING_PLAYER',
+        message: `Unknown ordering player "${input.orderingPlayerId}"`,
+      },
+      state,
+    };
+  }
+
+  if (input.playerId === input.orderingPlayerId) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_COINVESTOR',
+        message: 'A player cannot approve a co-investment commitment to themselves',
+      },
+      state,
+    };
+  }
+
+  if (typeof input.tileIndex !== 'number' || !Number.isSafeInteger(input.tileIndex)) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_TILE', message: 'Tile index must be a safe integer' },
+      state,
+    };
+  }
+
+  const tile = state.tiles[input.tileIndex];
+  if (!tile || tile.kind !== 'buildable') {
+    return {
+      ok: false,
+      error: {
+        code: 'TILE_NOT_BUILDABLE',
+        message: `Tile ${input.tileIndex} is not a buildable tile`,
+      },
+      state,
+    };
+  }
+
+  if (!isTileOwned(tile) || tile.ownerCEO === null || tile.actingCEO === null) {
+    return {
+      ok: false,
+      error: {
+        code: 'TILE_UNOWNED',
+        message: `Tile ${input.tileIndex} cannot receive construction commitments`,
+      },
+      state,
+    };
+  }
+
+  if (tile.acquiredYear === null || tile.acquiredYear >= state.year) {
+    return {
+      ok: false,
+      error: {
+        code: 'TILE_ACQUIRED_THIS_YEAR',
+        message: `Tile ${input.tileIndex} cannot be constructed on in the year it was acquired`,
+      },
+      state,
+    };
+  }
+
+  if (input.action !== 'build' && input.action !== 'upgrade') {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_CONSTRUCTION_ACTION',
+        message: 'Co-investment approval action must be "build" or "upgrade"',
+      },
+      state,
+    };
+  }
+
+  const costInfo = getConstructionCost(tile, input.action, input.buildingType, config);
+  if (!costInfo.ok) {
+    return {
+      ok: false,
+      error: { code: costInfo.code, message: costInfo.message },
+      state,
+    };
+  }
+
+  if (typeof input.maxContribution !== 'number' || !Number.isSafeInteger(input.maxContribution) || input.maxContribution <= 0) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_COINVESTOR_AMOUNT',
+        message: 'maxContribution must be a positive safe integer',
+      },
+      state,
+    };
+  }
+
+  if (getFreeCash(investor) < input.maxContribution) {
+    return {
+      ok: false,
+      error: {
+        code: 'INSUFFICIENT_FREE_CASH',
+        message: `Player "${input.playerId}" needs $${input.maxContribution} free cash to approve commitment (available $${getFreeCash(investor)})`,
+      },
+      state,
+    };
+  }
+
+  const approvalId = `coapprove-y${state.year}-${state.nextOrderSeq}`;
+  const approval: CoInvestorApproval = {
+    id: approvalId,
+    year: state.year,
+    tileIndex: input.tileIndex,
+    action: input.action,
+    buildingType: costInfo.resolvedType,
+    orderingPlayerId: input.orderingPlayerId,
+    investorId: input.playerId,
+    maxContribution: input.maxContribution,
+    consumedByOrderId: null,
+  };
+
+  let next: GameState = {
+    ...state,
+    nextOrderSeq: state.nextOrderSeq + 1,
+    coInvestorApprovals: [...state.coInvestorApprovals, approval],
+  };
+
+  const entry = appendLedger(next, {
+    step: 'phase2_approve_coinvest',
+    kind: 'co_investment_approved',
+    playerId: input.playerId,
+    tileIndex: input.tileIndex,
+    detail: {
+      approvalId,
+      orderingPlayerId: input.orderingPlayerId,
+      action: input.action,
+      buildingType: costInfo.resolvedType,
+      maxContribution: input.maxContribution,
+    },
+  });
+  next = entry.state;
+
+  return { ok: true, state: next, ledgerEntries: [entry.entry] };
 }
 
 export function getConstructionCost(
@@ -101,15 +288,22 @@ export function getConstructionCost(
     };
   }
 
-  // demolish
-  if (tile.building === null) {
-    return {
-      ok: false,
-      code: 'TILE_EMPTY',
-      message: `Tile ${tile.index} has no building to demolish`,
-    };
+  if (action === 'demolish') {
+    if (tile.building === null) {
+      return {
+        ok: false,
+        code: 'TILE_EMPTY',
+        message: `Tile ${tile.index} has no building to demolish`,
+      };
+    }
+    return { ok: true, cost: 0, resolvedType: null };
   }
-  return { ok: true, cost: 0, resolvedType: null };
+
+  return {
+    ok: false,
+    code: 'INVALID_CONSTRUCTION_ACTION',
+    message: `Unsupported construction action "${String(action)}"`,
+  };
 }
 
 export function submitConstructionOrder(
@@ -128,7 +322,9 @@ export function submitConstructionOrder(
     };
   }
 
-  const player = state.players[input.playerId];
+  const player = Object.hasOwn(state.players, input.playerId)
+    ? state.players[input.playerId]
+    : undefined;
   if (!player) {
     return {
       ok: false,
@@ -143,6 +339,32 @@ export function submitConstructionOrder(
       error: {
         code: 'INSUFFICIENT_AP',
         message: `Player "${input.playerId}" has 0 AP remaining`,
+      },
+      state,
+    };
+  }
+
+  if (typeof input.tileIndex !== 'number' || !Number.isSafeInteger(input.tileIndex)) {
+    return {
+      ok: false,
+      error: {
+        code: 'TILE_NOT_BUILDABLE',
+        message: `Tile index must be a safe integer`,
+      },
+      state,
+    };
+  }
+
+  if (
+    input.action !== 'build' &&
+    input.action !== 'upgrade' &&
+    input.action !== 'demolish'
+  ) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_CONSTRUCTION_ACTION',
+        message: `Unsupported construction action "${String(input.action)}"`,
       },
       state,
     };
@@ -276,7 +498,10 @@ export function submitConstructionOrder(
   }
 
   const seenCoInvestors = new Set<PlayerId>();
+  const matchedApprovalIds = new Set<string>();
+  const matchedContractIdsForCoInvest = new Set<string>();
   let totalCoInvestorCommit = 0;
+
   for (const ci of rawCoInvestors) {
     if (ci.playerId === input.playerId) {
       return {
@@ -299,7 +524,9 @@ export function submitConstructionOrder(
       };
     }
     seenCoInvestors.add(ci.playerId);
-    const coPlayer = state.players[ci.playerId];
+    const coPlayer = Object.hasOwn(state.players, ci.playerId)
+      ? state.players[ci.playerId]
+      : undefined;
     if (!coPlayer) {
       return {
         ok: false,
@@ -310,7 +537,11 @@ export function submitConstructionOrder(
         state,
       };
     }
-    if (!Number.isSafeInteger(ci.maxContribution) || ci.maxContribution <= 0) {
+    if (
+      typeof ci.maxContribution !== 'number' ||
+      !Number.isSafeInteger(ci.maxContribution) ||
+      ci.maxContribution <= 0
+    ) {
       return {
         ok: false,
         error: {
@@ -320,6 +551,54 @@ export function submitConstructionOrder(
         state,
       };
     }
+
+    // Require an explicit payer-approved co-investment commitment or matching build contract
+    // tied to this exact year, tile, action, building type, ordering player, investor, and amount.
+    const matchingApproval = state.coInvestorApprovals.find(
+      (a) =>
+        a.consumedByOrderId === null &&
+        !matchedApprovalIds.has(a.id) &&
+        a.year === state.year &&
+        a.tileIndex === input.tileIndex &&
+        a.action === input.action &&
+        a.buildingType === costInfo.resolvedType &&
+        a.orderingPlayerId === input.playerId &&
+        a.investorId === ci.playerId &&
+        a.maxContribution >= ci.maxContribution,
+    );
+
+    const matchingContract =
+      matchingApproval === undefined && input.isContractLocked === true
+        ? state.buildContractAuthorizations.find(
+            (c) =>
+              c.consumedByOrderId === null &&
+              c.year === state.year &&
+              c.tileIndex === input.tileIndex &&
+              c.action === input.action &&
+              c.buildingType === costInfo.resolvedType &&
+              c.builderPlayerId === input.playerId &&
+              c.funderPlayerId === ci.playerId &&
+              c.escrowAmount >= ci.maxContribution,
+          )
+        : undefined;
+
+    if (matchingApproval === undefined && matchingContract === undefined) {
+      return {
+        ok: false,
+        error: {
+          code: 'UNAPPROVED_COINVESTOR',
+          message: `Co-investor "${ci.playerId}" has not approved a $${ci.maxContribution} commitment for ${input.action} on tile ${input.tileIndex} in year ${state.year}`,
+        },
+        state,
+      };
+    }
+
+    if (matchingApproval !== undefined) {
+      matchedApprovalIds.add(matchingApproval.id);
+    } else if (matchingContract !== undefined) {
+      matchedContractIdsForCoInvest.add(matchingContract.id);
+    }
+
     if (getFreeCash(coPlayer) < ci.maxContribution) {
       return {
         ok: false,
@@ -354,6 +633,50 @@ export function submitConstructionOrder(
       },
       state,
     };
+  }
+
+  // Contract lock requires a verified BuildContractAuthorization tied to this exact project and escrow.
+  let matchedContractAuth: BuildContractAuthorization | null = null;
+  if (input.isContractLocked === true) {
+    if (input.action !== 'build' && input.action !== 'upgrade') {
+      return {
+        ok: false,
+        error: {
+          code: 'UNAPPROVED_CONTRACT_LOCK',
+          message: 'Contract lock is only valid for build or upgrade orders backed by a contract authorization',
+        },
+        state,
+      };
+    }
+    const found = state.buildContractAuthorizations.find((c) => {
+      if (
+        c.consumedByOrderId !== null ||
+        c.year !== state.year ||
+        c.tileIndex !== input.tileIndex ||
+        c.action !== input.action ||
+        c.buildingType !== costInfo.resolvedType ||
+        c.builderPlayerId !== input.playerId
+      ) {
+        return false;
+      }
+      if (c.funderPlayerId === input.playerId) {
+        return orderingPlayerLocked >= c.escrowAmount;
+      }
+      const backing = rawCoInvestors.find((ci) => ci.playerId === c.funderPlayerId);
+      return backing !== undefined && backing.maxContribution >= c.escrowAmount;
+    });
+
+    if (!found) {
+      return {
+        ok: false,
+        error: {
+          code: 'UNAPPROVED_CONTRACT_LOCK',
+          message: `No matching escrow-backed build contract authorizes locking control on tile ${input.tileIndex} in year ${state.year}`,
+        },
+        state,
+      };
+    }
+    matchedContractAuth = found;
   }
 
   // Commit order cleanly: deduct 1 AP, lock escrow holds, record order.
@@ -409,7 +732,7 @@ export function submitConstructionOrder(
     });
   }
 
-  const isContractLocked = input.isContractLocked === true;
+  const isContractLocked = matchedContractAuth !== null;
   if (isContractLocked) {
     next = updateTile(next, input.tileIndex, (t) => ({
       ...t,
@@ -417,8 +740,30 @@ export function submitConstructionOrder(
     }));
   }
 
+  const consumedContractIds = new Set<string>(matchedContractIdsForCoInvest);
+  if (matchedContractAuth !== null) {
+    consumedContractIds.add(matchedContractAuth.id);
+  }
+
+  if (matchedApprovalIds.size > 0) {
+    next = {
+      ...next,
+      coInvestorApprovals: next.coInvestorApprovals.map((a) =>
+        matchedApprovalIds.has(a.id) ? { ...a, consumedByOrderId: orderId } : a,
+      ),
+    };
+  }
+  if (consumedContractIds.size > 0) {
+    next = {
+      ...next,
+      buildContractAuthorizations: next.buildContractAuthorizations.map((c) =>
+        consumedContractIds.has(c.id) ? { ...c, consumedByOrderId: orderId } : c,
+      ),
+    };
+  }
+
   const demolishVotes: Record<PlayerId, boolean> = {};
-  if (input.action === 'demolish' && (tile.shares[input.playerId] ?? 0) > 0) {
+  if (input.action === 'demolish' && getPlayerShares(tile, input.playerId) > 0) {
     demolishVotes[input.playerId] = true;
   }
 
@@ -485,8 +830,30 @@ export function recordDemolishVote(
       state,
     };
   }
+  if (typeof tileIndex !== 'number' || !Number.isSafeInteger(tileIndex)) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_TILE',
+        message: 'Tile index must be a safe integer',
+      },
+      state,
+    };
+  }
+  if (typeof approve !== 'boolean') {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_VOTE',
+        message: 'Demolish vote approve flag must be a boolean',
+      },
+      state,
+    };
+  }
   const tile = state.tiles[tileIndex];
-  if (!tile || (tile.shares[playerId] ?? 0) <= 0) {
+  const voterShares =
+    tile && Object.hasOwn(tile.shares, playerId) ? (tile.shares[playerId] ?? 0) : 0;
+  if (!tile || voterShares <= 0) {
     return {
       ok: false,
       error: {
@@ -528,7 +895,7 @@ export function recordDemolishVote(
     kind: 'demolish_vote_recorded',
     playerId,
     tileIndex,
-    detail: { orderId: targetOrder.id, approve, votingShares: tile.shares[playerId] ?? 0 },
+    detail: { orderId: targetOrder.id, approve, votingShares: getPlayerShares(tile, playerId) },
   });
   next = entry.state;
 
@@ -537,7 +904,7 @@ export function recordDemolishVote(
 
 /**
  * Per GDD Section 3.2:
- * A change of actingCEO cancels the prior manager’s ordinary builds, upgrades and security orders.
+ * A change of actingCEO cancels the prior manager's ordinary builds, upgrades and security orders.
  * Refund AP and escrow. An escrow-backed contract locks control through step 2 even if ownerCEO changes.
  */
 export function applyActingCeoChange(
@@ -546,6 +913,9 @@ export function applyActingCeoChange(
   newActingCeo: PlayerId | null,
   step: string,
 ): { readonly state: GameState; readonly entries: readonly LedgerEntry[] } {
+  if (typeof tileIndex !== 'number' || !Number.isSafeInteger(tileIndex)) {
+    throw new RangeError(`Invalid tileIndex: ${String(tileIndex)}`);
+  }
   const tile = state.tiles[tileIndex];
   if (!tile) {
     throw new RangeError(`Invalid tileIndex: ${tileIndex}`);
@@ -706,7 +1076,7 @@ export function resolveConstruction(
       let yesShares = 0;
       for (const [pid, approved] of Object.entries(order.demolishVotes)) {
         if (approved) {
-          yesShares += tile.shares[pid] ?? 0;
+          yesShares += getPlayerShares(tile, pid);
         }
       }
       const num = BigInt(config.construction.demolishApprovalThresholdNumerator);
@@ -753,8 +1123,17 @@ export function resolveConstruction(
       } else {
         approvedDemolishes.push(order);
       }
-    } else {
+    } else if (order.action === 'build' || order.action === 'upgrade') {
       fundingOrders.push(order);
+    } else {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_CONSTRUCTION_ACTION',
+          message: `Unsupported construction action "${String(order.action)}" on order ${order.id}`,
+        },
+        state,
+      };
     }
   }
 
@@ -780,7 +1159,7 @@ export function resolveConstruction(
         orderId: order.id,
         tileIndex: order.tileIndex,
         playerId,
-        shares: tile.shares[playerId] ?? 0,
+        shares: getPlayerShares(tile, playerId),
         totalShares: tile.totalShares,
         invitedAmount,
       });
@@ -865,7 +1244,7 @@ export function resolveConstruction(
     }
 
     const backerSlots: BackerSlot[] = [];
-    const orderingOwnInvite = playerInvites[order.playerId] ?? 0;
+    const orderingOwnInvite = getOwnValue(playerInvites, order.playerId) ?? 0;
     const orderingBasePay = Math.min(orderingOwnInvite, order.orderingPlayerLocked);
     backerSlots.push({
       playerId: order.playerId,
@@ -877,7 +1256,7 @@ export function resolveConstruction(
     });
 
     for (const ci of order.coInvestors) {
-      const ciOwnInvite = playerInvites[ci.playerId] ?? 0;
+      const ciOwnInvite = getOwnValue(playerInvites, ci.playerId) ?? 0;
       const ciBasePay = Math.min(ciOwnInvite, ci.maxContribution);
       backerSlots.push({
         playerId: ci.playerId,
@@ -930,7 +1309,7 @@ export function resolveConstruction(
         detail: {
           orderId: order.id,
           role: 'passive_autofund',
-          invitedAmount: playerInvites[pid] ?? 0,
+          invitedAmount: getOwnValue(playerInvites, pid) ?? 0,
           paidAmount: amount,
         },
       });
@@ -999,7 +1378,7 @@ export function resolveConstruction(
     const nextSharesRecord: Record<PlayerId, number> = { ...currentTile.shares };
     for (const [pid, minted] of Object.entries(mintedMap)) {
       if (minted <= 0) continue;
-      nextSharesRecord[pid] = (nextSharesRecord[pid] ?? 0) + minted;
+      nextSharesRecord[pid] = (getOwnValue(nextSharesRecord, pid) ?? 0) + minted;
     }
 
     let newBuilding: BuildingState;
@@ -1011,7 +1390,7 @@ export function resolveConstruction(
         cumulativeListCost: bCfg.listPrices[0]!,
         profitHistory: [],
       };
-    } else {
+    } else if (order.action === 'upgrade') {
       const old = currentTile.building!;
       const bCfg = config.buildings[old.type];
       const nextLevel = old.level + 1;
@@ -1021,6 +1400,10 @@ export function resolveConstruction(
         cumulativeListCost: bCfg.listPrices[nextLevel - 1]!,
         profitHistory: [...old.profitHistory],
       };
+    } else {
+      throw new Error(
+        `Internal invariant error: unsupported funding action "${String(order.action)}" on order ${order.id}`,
+      );
     }
 
     const updatedTileCandidate: TileState = {
@@ -1065,7 +1448,7 @@ export function resolveConstruction(
           totalSharesBefore,
           totalNewShares: newShares,
           totalSharesAfter: currentTile.totalShares + newShares,
-          playerSharesAfter: nextSharesRecord[pid],
+          playerSharesAfter: getOwnValue(nextSharesRecord, pid),
         },
       });
       next = mintEntry.state;

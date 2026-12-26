@@ -1,4 +1,4 @@
-import { applyCommand } from './commands.ts';
+import { applyCommand, cloneCommand } from './commands.ts';
 import { DEFAULT_CONFIG, validateConfig } from './config.ts';
 import { deserializeExactJson, serializeExactJson } from './math.ts';
 import { assertStateInvariants, createGame } from './state.ts';
@@ -12,12 +12,21 @@ import type {
 
 export const REPLAY_FORMAT_VERSION = '1.0.0';
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Exports a completely detached replay bundle including a detached copy of the bound
+ * GameConfig so playback either reproduces the exact original rules or rejects any
+ * conflicting configuration before running commands.
+ */
 export function createReplayBundle(
   state: GameState,
   players?: readonly PlayerInput[],
 ): ReplayBundle {
   const resolvedPlayers: PlayerInput[] = players
-    ? [...players]
+    ? players.map((p) => ({ id: p.id, name: p.name }))
     : state.playerOrder.map((id) => ({
         id,
         name: state.players[id]!.name,
@@ -28,8 +37,9 @@ export function createReplayBundle(
     seed: state.seed,
     configVersion: state.configVersion,
     gddVersion: state.gddVersion,
+    config: validateConfig(state.config),
     players: resolvedPlayers,
-    commands: state.commandLog.map((rec) => rec.command),
+    commands: state.commandLog.map((rec) => cloneCommand(rec.command)),
   };
 }
 
@@ -46,29 +56,52 @@ export function replayCommands(params: {
   readonly verifyInvariantsAtEachStep?: boolean;
 }): ReplayExecutionResult {
   const config = params.config ? validateConfig(params.config) : DEFAULT_CONFIG;
+  if (!Array.isArray(params.players)) {
+    throw new Error('Invalid replay players list: expected an array');
+  }
+  if (!Array.isArray(params.commands)) {
+    throw new Error('Invalid replay commands list: expected an array');
+  }
+
+  const detachedPlayers: PlayerInput[] = params.players.map((p, idx) => {
+    if (!isPlainRecord(p) || typeof p.id !== 'string' || typeof p.name !== 'string') {
+      throw new Error(`Invalid replay player at index ${idx}: expected { id, name } strings`);
+    }
+    return {
+      id: p.id,
+      name: p.name,
+    };
+  });
+
+  // Bind the validated config once at game creation, then replay commands against state.config
+  // directly to avoid redundant per-command config validation and serialization.
   let state = createGame({
     seed: params.seed,
-    players: params.players,
+    players: detachedPlayers,
     config,
   });
 
   if (params.verifyInvariantsAtEachStep) {
-    assertStateInvariants(state, config);
+    assertStateInvariants(state);
   }
 
   const snapshots: GameState[] = [state];
 
   for (let i = 0; i < params.commands.length; i++) {
-    const command = params.commands[i]!;
-    const res = applyCommand(state, command, config);
+    const command = params.commands[i] as GameCommand;
+    const res = applyCommand(state, command);
     if (!res.ok) {
+      const cmdLabel =
+        isPlainRecord(command) && typeof command.type === 'string'
+          ? command.type
+          : typeof command;
       throw new Error(
-        `Replay failed at command #${i + 1} (${command.type}): [${res.error.code}] ${res.error.message}`,
+        `Replay failed at command #${i + 1} (${cmdLabel}): [${res.error.code}] ${res.error.message}`,
       );
     }
     state = res.state;
     if (params.verifyInvariantsAtEachStep) {
-      assertStateInvariants(state, config);
+      assertStateInvariants(state);
     }
     snapshots.push(state);
   }
@@ -78,24 +111,72 @@ export function replayCommands(params: {
 
 export function replayFromBundle(
   bundle: ReplayBundle,
-  config: GameConfig = DEFAULT_CONFIG,
+  providedConfig?: GameConfig,
   verifyInvariantsAtEachStep = true,
 ): ReplayExecutionResult {
+  if (!isPlainRecord(bundle)) {
+    throw new Error('Invalid replay bundle: expected an object');
+  }
+
   if (bundle.formatVersion !== REPLAY_FORMAT_VERSION) {
     throw new Error(
-      `Unsupported replay formatVersion "${bundle.formatVersion}", expected "${REPLAY_FORMAT_VERSION}"`,
+      `Unsupported replay formatVersion "${String(bundle.formatVersion)}", expected "${REPLAY_FORMAT_VERSION}"`,
     );
   }
-  if (bundle.configVersion !== config.configVersion) {
+
+  const bundleConfig =
+    bundle.config !== undefined ? validateConfig(bundle.config) : undefined;
+  const explicitConfig =
+    providedConfig !== undefined ? validateConfig(providedConfig) : undefined;
+  const effectiveConfig = explicitConfig ?? bundleConfig ?? DEFAULT_CONFIG;
+
+  if (bundle.configVersion !== effectiveConfig.configVersion) {
     throw new Error(
-      `Config version mismatch: bundle has "${bundle.configVersion}", engine config has "${config.configVersion}"`,
+      `Config version mismatch: bundle has "${String(bundle.configVersion)}", engine config has "${effectiveConfig.configVersion}"`,
     );
   }
+  if (bundle.gddVersion !== effectiveConfig.gddVersion) {
+    throw new Error(
+      `GDD version mismatch: bundle has "${String(bundle.gddVersion)}", engine config has "${effectiveConfig.gddVersion}"`,
+    );
+  }
+
+  if (bundleConfig !== undefined) {
+    if (bundleConfig.configVersion !== bundle.configVersion) {
+      throw new Error(
+        `Config version mismatch: bundle metadata "${String(bundle.configVersion)}" disagrees with embedded config "${bundleConfig.configVersion}"`,
+      );
+    }
+    if (bundleConfig.gddVersion !== bundle.gddVersion) {
+      throw new Error(
+        `GDD version mismatch: bundle metadata "${String(bundle.gddVersion)}" disagrees with embedded config "${bundleConfig.gddVersion}"`,
+      );
+    }
+    if (
+      explicitConfig !== undefined &&
+      serializeExactJson(bundleConfig) !== serializeExactJson(explicitConfig)
+    ) {
+      throw new Error(
+        'Config mismatch: provided configuration differs from the rules embedded in the replay bundle',
+      );
+    }
+  }
+
+  if (typeof bundle.seed !== 'string' || bundle.seed.trim().length === 0) {
+    throw new Error('Invalid replay bundle: seed must be a non-empty string');
+  }
+  if (!Array.isArray(bundle.players)) {
+    throw new Error('Invalid replay bundle: players must be an array');
+  }
+  if (!Array.isArray(bundle.commands)) {
+    throw new Error('Invalid replay bundle: commands must be an array');
+  }
+
   return replayCommands({
     seed: bundle.seed,
     players: bundle.players,
     commands: bundle.commands,
-    config,
+    config: effectiveConfig,
     verifyInvariantsAtEachStep,
   });
 }
@@ -113,5 +194,9 @@ export function serializeReplayBundle(bundle: ReplayBundle, space?: number): str
 }
 
 export function deserializeReplayBundle(json: string): ReplayBundle {
-  return deserializeExactJson<ReplayBundle>(json);
+  const parsed: unknown = deserializeExactJson<unknown>(json);
+  if (!isPlainRecord(parsed)) {
+    throw new Error('Invalid replay bundle JSON: expected a top-level object');
+  }
+  return parsed as unknown as ReplayBundle;
 }

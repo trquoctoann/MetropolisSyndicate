@@ -52,11 +52,19 @@ function executeYear0LandPick(
     };
   }
 
-  const player = state.players[playerId];
+  const player = Object.hasOwn(state.players, playerId) ? state.players[playerId] : undefined;
   if (!player) {
     return {
       ok: false,
       error: { code: 'UNKNOWN_PLAYER', message: `Unknown player "${playerId}"` },
+      state,
+    };
+  }
+
+  if (typeof tileIndex !== 'number' || !Number.isSafeInteger(tileIndex)) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_TILE', message: 'Tile index must be a safe integer' },
       state,
     };
   }

@@ -8,6 +8,7 @@ import {
   createGame,
   getFreeCash,
   type CommandResult,
+  type GameConfig,
   type GameState,
 } from '../engine/index.ts';
 
@@ -24,11 +25,11 @@ const PLAYERS = [
   { id: 'p4', name: 'Dung' },
 ] as const;
 
-function startYear1State(seed = 'auction-base-seed'): GameState {
-  let state = createGame({ seed, players: PLAYERS });
+function startYear1State(seed = 'auction-base-seed', config: GameConfig = DEFAULT_CONFIG): GameState {
+  let state = createGame({ seed, players: PLAYERS, config });
   // Draft tiles 1, 2, 3, 5 via timeout so Q2/Q3/Q4 and Hubs remain completely unowned.
   for (const pid of state.draftOrder) {
-    const res = applyCommand(state, { type: 'year0_draft_land_timeout', playerId: pid });
+    const res = applyCommand(state, { type: 'year0_draft_land_timeout', playerId: pid }, config);
     assert.equal(res.ok, true);
     state = res.state;
   }
@@ -297,7 +298,7 @@ describe('Sealed-Bid Auction (AC02, AC03, Two Rounds, Tie-Breaks, Rejections)', 
       ...DEFAULT_CONFIG,
       modules: { ...DEFAULT_CONFIG.modules, rolesEnabled: true },
     };
-    let sharkState = startYear1State('shark-tie-seed');
+    let sharkState = startYear1State('shark-tie-seed', rolesConfig);
     const [s0, s1] = sharkState.draftOrder as [string, string];
     sharkState = configureScenarioPlayer(sharkState, s1, { cash: 3000, role: 'shark' }, rolesConfig);
     sharkState = configureScenarioPlayer(sharkState, s0, { cash: 2000, role: null }, rolesConfig);

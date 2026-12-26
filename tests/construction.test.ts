@@ -12,6 +12,7 @@ import {
   getFreeCash,
   getPlayerTileBookValueRatio,
   rational,
+  registerScenarioBuildContract,
   type CommandResult,
   type GameState,
 } from '../engine/index.ts';
@@ -240,6 +241,19 @@ describe('Construction, CEO Control, Co-Funding & Dilution (AC01, AC04)', () => 
       acquiredYear: 0,
     });
 
+    // pB explicitly approves a $250 co-investment commitment for pA's C1 build on tile 9.
+    const approval = applyCommand(state, {
+      type: 'approve_co_investment',
+      playerId: 'pB',
+      tileIndex: 9,
+      orderingPlayerId: 'pA',
+      action: 'build',
+      buildingType: 'C',
+      maxContribution: 250,
+    });
+    assert.equal(approval.ok, true);
+    state = approval.state;
+
     const submit = applyCommand(state, {
       type: 'submit_construction',
       playerId: 'pA',
@@ -365,16 +379,26 @@ describe('Construction, CEO Control, Co-Funding & Dilution (AC01, AC04)', () => 
       acquiredYear: 0,
       building: { type: 'R', level: 2, cumulativeListCost: 350, profitHistory: [120, 140] },
     });
-    // Contract-locked order on tile 13 stays locked even if applyActingCeoChange is attempted!
+    // Contract-locked order on tile 13 backed by an authorized build contract locks actingCEO through Step 2.
     state = configureScenarioTile(state, { tileIndex: 13, shares: { pC: 10000 }, acquiredYear: 0 });
-    state = applyCommand(state, {
+    state = registerScenarioBuildContract(state, {
+      tileIndex: 13,
+      action: 'build',
+      buildingType: 'P',
+      builderPlayerId: 'pC',
+      funderPlayerId: 'pC',
+      escrowAmount: 150,
+    });
+    const contractSubmit = applyCommand(state, {
       type: 'submit_construction',
       playerId: 'pC',
       tileIndex: 13,
       action: 'build',
       buildingType: 'P',
       isContractLocked: true,
-    }).state;
+    });
+    assert.equal(contractSubmit.ok, true);
+    state = contractSubmit.state;
     const blockedCeoChange = applyActingCeoChange(state, 13, 'pD', 'phase2_ceo_change');
     assert.equal(blockedCeoChange.state.tiles[13]!.actingCEO, 'pC'); // Locked through Step 2!
 
