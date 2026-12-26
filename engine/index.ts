@@ -8,5 +8,6 @@ export * from './state.ts';
 export * from './draft.ts';
 export * from './auction.ts';
 export * from './construction.ts';
+export * from './market.ts';
 export * from './commands.ts';
 export * from './replay.ts';

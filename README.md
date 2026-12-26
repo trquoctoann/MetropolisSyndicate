@@ -1,10 +1,10 @@
-# Metropolis Syndicate · Core engine, Wave 01
+# Metropolis Syndicate · Core engine (Waves 01–02)
 
-A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md) and [first independent review](reviews/01-r1.md) for scope and known issues.
+A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md) and [Wave 01 acceptance review](reviews/01-r4.md) for scope and verification status.
 
 ## Run on Windows
 
-Use Node.js 26 or later. The first submission was tested with Node.js v26.12.0 and npm 11.20.0. From the project root in PowerShell, run the following commands.
+Use Node.js 26 or later (tested on Node.js v26.12.0 and npm 11.20.0). From the project root in PowerShell, run the following commands.
 
 ```powershell
 # Install the dependencies pinned in package.json and package-lock.json
@@ -13,11 +13,14 @@ npm.cmd ci
 # Check the browser engine and the entire project separately
 npm.cmd run typecheck
 
-# Run the Wave 01 game suite, including AC01, AC02, AC03, AC04, AC06 and AC18
+# Run the full game test suite (Waves 01–02, including AC01–AC07, AC18, AC21, AC22 and 27-CSV checks)
 npm.cmd test
 
-# Replay a fixed seed and command sequence
+# Replay the Wave 01 fixed-seed construction sample
 npm.cmd run example
+
+# Replay the Wave 02 multi-district market and hub transport sample
+npm.cmd run example:wave02
 ```
 
 The sample ends in year 2 after construction. The script compares two runs and prints `REPLAY_DETERMINISTIC_OK` if they match. Independent review probes have their own command in the review report.
@@ -36,6 +39,15 @@ The sample ends in year 2 after construction. The script compares two runs and p
 - Allocate contributions by Hamilton. Apply `autoFundLimit` to higher ownership percentages first, then lower tile indices. Reserve committed cash once. Issue `round(S × 0.70 × C / max(pre-build Book, 100))` whole shares and apportion them by Hamilton (AC04, AC06, AC18).
 - Use `bigint` and reduced `Rational` fractions, lossless JSON serialization, seeded randomness independent of the system clock and `Math.random()`, a transaction ledger and command replay.
 
+## Wave 02 scope
+
+- Run exact `Rational` / `bigint` four-district markets (`resolveMarket`, `resolve_market`, `resolve_year_through_market`) across all four macro states (`recovery`, `boom`, `overheat`, `recession`). All `Rational` values and `DEFAULT_CONFIG` are frozen to prevent cross-game mutation by JavaScript callers.
+- Distinguish configuration schemas explicitly (`schemaVersion: "1.1.0"` adds mandatory `macro` and `market` sections for Wave 02; `replayFromBundle` recognizes and strictly validates historical Wave 01 `"1.0.0"` construction-only exports while rejecting incomplete `"1.1.0"` rules or `"1.0.0"` bundles that invoke market commands). Once a game settles a market, advancing to the next year requires market settlement every subsequent year (`MARKET_SETTLEMENT_REQUIRED`), while pure Wave 01 construction-only games retain their advance path.
+- Model local and inter-district labor and goods transfers across active hubs (25% surplus offers, proportional receipts, NPC supply and surplus purchases, exact `LF`, `GF` and `SellThrough`).
+- Calculate design capacity `D`, district purchasing power with industrial pollution penalties, exact-rational commercial water-filling by weight `W` under cap `E`, 15% commercial spot fees, Hamilton source splits (local factories, imports, NPC city budget), 15% import transport fees (receiving hub `floor(1/2)`, sending hubs Hamilton remainder), exporting factory proceeds and 6% Bank-funded active hub base fees (8% role hook), asserting zero fee discrepancy (AC05, AC07).
+- Compute `actingCEO` administration counts `m` (operating R/I/C only, excluding hubs, parks and vacant plots; 3% step over 4 free tiles up to 30%, ceiling per tile — AC22), maintenance, tile profit `P`, profit history recording before compensation, 10% self-managed CEO fees (zero on losses), hired CEO compensation hooks, Hamilton dividend/loss distribution and Park Prestige splits.
+- Evaluate exact unrounded antitrust eligibility (`>= 35%` owned revenue under all four `pre_fee`/`post_fee` × `exclude_hub`/`include_hub` combinations independently of board hub activity, plus `>= 5/6` district majority ownership control — AC21, 249/250 hub boundary and all 27 combinations in `docs/reference/market-27.csv`), plus shared Section 4.3 portfolio profit-impact evaluation (`evaluatePortfolioMarketImpact`).
+
 ## Project layout
 
 `config/default-v2.2.1.json` contains the versioned game configuration. `engine/` is shared with the browser and type-checked without Node types by `tsconfig.engine.json`.
@@ -52,6 +64,7 @@ The sample ends in year 2 after construction. The script compares two runs and p
 | `draft.ts` | Year 0 land selection and timeouts |
 | `auction.ts` | Sealed bid submission and settlement |
 | `construction.ts` | Building, upgrades, demolition votes, joint funding and dilution |
+| `market.ts` | Four-district labor/goods market, hub transport, fee tracing, administration, profit allocation, antitrust eligibility and portfolio impact preview |
 | `commands.ts` | Command dispatch and atomic rejection |
 | `replay.ts` | Replay bundles, playback and exact JSON serialization |
 | `index.ts` | Public exports |

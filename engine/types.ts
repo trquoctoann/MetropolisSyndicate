@@ -33,7 +33,8 @@ export type GamePhase =
   | 'year0_land_draft'
   | 'phase2_negotiation'
   | 'phase3_after_auction'
-  | 'phase3_after_construction';
+  | 'phase3_after_construction'
+  | 'phase3_after_market';
 
 export interface Rational {
   readonly n: bigint;
@@ -77,6 +78,54 @@ export interface BuildingConfig {
   readonly prestigePerYear: readonly number[];
   readonly adjacencyEffect: readonly number[];
   readonly adjacencyTargetOnly: BuildingType | null;
+}
+
+export interface MacroMultipliersConfig {
+  readonly rNumerator: number;
+  readonly cNumerator: number;
+  readonly iNumerator: number;
+  readonly demandNumerator: number;
+  readonly maintenanceNumerator: number;
+  readonly denominator: number;
+  readonly baseRatePct: number;
+}
+
+export interface MarketConfig {
+  readonly hubSurplusShareNumerator: number;
+  readonly hubSurplusShareDenominator: number;
+  readonly spotFeeNumerator: number;
+  readonly spotFeeDenominator: number;
+  readonly importTransportFeeNumerator: number;
+  readonly importTransportFeeDenominator: number;
+  readonly receivingHubTransportShareNumerator: number;
+  readonly receivingHubTransportShareDenominator: number;
+  readonly hubBaseFeeNumerator: number;
+  readonly hubBaseFeeDenominator: number;
+  readonly infrastructureKingHubBaseFeeNumerator: number;
+  readonly industrialBaseFloorNumerator: number;
+  readonly industrialBaseSellNumerator: number;
+  readonly industrialBaseDenominator: number;
+  readonly pollutionPenaltyPerILevelNumerator: number;
+  readonly pollutionPenaltyClimateSummitNumerator: number;
+  readonly pollutionPenaltyFloorNumerator: number;
+  readonly pollutionPenaltyDenominator: number;
+  readonly commercialAttractionStepNumerator: number;
+  readonly commercialCapFloorNumerator: number;
+  readonly commercialWeightFloorNumerator: number;
+  readonly commercialDenominator: number;
+  readonly residentialAttractionStepNumerator: number;
+  readonly residentialFloorNumerator: number;
+  readonly residentialDenominator: number;
+  readonly adminFreeTilesDefault: number;
+  readonly adminFreeTilesInfrastructureKing: number;
+  readonly adminFeeStepNumerator: number;
+  readonly adminFeeCapNumerator: number;
+  readonly adminFeeDenominator: number;
+  readonly ceoSelfManagedFeeNumerator: number;
+  readonly ceoSelfManagedFeeDenominator: number;
+  readonly antitrustRevenueThresholdNumerator: number;
+  readonly antitrustRevenueThresholdDenominator: number;
+  readonly antitrustDistrictControlPlots: number;
 }
 
 export interface GameConfig {
@@ -136,6 +185,8 @@ export interface GameConfig {
     readonly districts: readonly DistrictConfig[];
   };
   readonly buildings: Readonly<Record<BuildingType, BuildingConfig>>;
+  readonly macro: Readonly<Record<MacroState, MacroMultipliersConfig>>;
+  readonly market: MarketConfig;
 }
 
 export interface PlayerInput {
@@ -172,6 +223,9 @@ export interface CeoDelegation {
   readonly hiredCeo: PlayerId;
   readonly spendLimit: number | null;
   readonly expiresYear: number;
+  readonly fixedSalary?: number;
+  readonly profitShareNumerator?: number;
+  readonly profitShareDenominator?: number;
 }
 
 export interface TileState {
@@ -319,7 +373,114 @@ export type LedgerEntryKind =
   | 'construction_contribution'
   | 'shares_minted'
   | 'building_changed'
-  | 'ceo_changed';
+  | 'ceo_changed'
+  | 'park_prestige_awarded'
+  | 'npc_spot_fee_to_city'
+  | 'market_tile_settled'
+  | 'ceo_fee_paid'
+  | 'tile_dividend_paid'
+  | 'tile_loss_charged';
+
+export interface DistrictMarketReport {
+  readonly districtId: DistrictId;
+  readonly hubTileIndex: number;
+  readonly hubActive: boolean;
+  readonly laborSupply: Rational;
+  readonly laborDemand: Rational;
+  readonly laborLocalFulfilled: Rational;
+  readonly laborImported: Rational;
+  readonly laborFactor: Rational;
+  readonly factoryProduction: Rational;
+  readonly storeDemand: Rational;
+  readonly localFactoryToStores: Rational;
+  readonly goodsExported: Rational;
+  readonly goodsImported: Rational;
+  readonly npcGoodsToStores: Rational;
+  readonly npcGoodsBoughtFromFactories: Rational;
+  readonly goodsFactor: Rational;
+  readonly sellThrough: Rational;
+  readonly purchasingPower: number;
+  readonly totalSpotFeesCollected: number;
+  readonly spotFeesToLocalFactories: number;
+  readonly spotFeesToImports: number;
+  readonly spotFeesToNpcBudget: number;
+  readonly importTransportFeeTotal: number;
+  readonly receivingHubTransportFee: number;
+  readonly sendingHubsTransportPool: number;
+  readonly exportingFactoriesPool: number;
+  readonly districtRICPostFeeRevenue: number;
+  readonly hubBaseFee: number;
+  readonly hubTransportFeeReceived: number;
+  readonly hubTotalRevenue: number;
+}
+
+export interface TileMarketReport {
+  readonly tileIndex: number;
+  readonly kind: TileKind;
+  readonly district: DistrictId | null;
+  readonly buildingType: BuildingType | null;
+  readonly buildingLevel: number;
+  readonly attraction: number;
+  readonly designCapacity: Rational;
+  readonly preFeeRevenue: number;
+  readonly spotFeePaid: number;
+  readonly spotFeeReceivedLocal: number;
+  readonly spotFeeReceivedExport: number;
+  readonly hubBaseFee: number;
+  readonly hubTransportFee: number;
+  readonly postFeeRevenue: number;
+  readonly maintenance: number;
+  readonly adminRatePct: number;
+  readonly adminFee: number;
+  readonly profitP: number;
+  readonly ceoFee: number;
+  readonly ceoFeeRecipient: PlayerId | null;
+  readonly shareholderCashDeltas: Readonly<Record<PlayerId, number>>;
+  readonly bankRetainedProfit: number;
+  readonly parkPrestigeAwarded: Readonly<Record<PlayerId, number>>;
+}
+
+export interface PlayerAntitrustStatus {
+  readonly playerId: PlayerId;
+  readonly ownedRevenue: Rational;
+  readonly totalCityRevenue: number;
+  readonly revenueShare: Rational;
+  readonly qualifiesByRevenue: boolean;
+  readonly controlledDistricts: readonly DistrictId[];
+  readonly qualifiesByDistrictControl: boolean;
+  readonly qualifies: boolean;
+}
+
+export interface AntitrustAssessment {
+  readonly revenueBasis: AntitrustRevenueBasis;
+  readonly includeHubs: boolean;
+  readonly totalCityRevenue: number;
+  readonly players: Readonly<Record<PlayerId, PlayerAntitrustStatus>>;
+}
+
+export interface MarketFeeReconciliation {
+  readonly totalCommercialSpotFees: number;
+  readonly totalLocalIndustrialFees: number;
+  readonly totalExportIndustrialFees: number;
+  readonly totalHubTransportFees: number;
+  readonly totalNpcBudgetFees: number;
+  readonly discrepancy: number;
+}
+
+export interface MarketSettlementReport {
+  readonly year: number;
+  readonly macroState: MacroState;
+  readonly cityEconomicRevenue: number;
+  readonly cityDesignCapacity: Rational;
+  readonly districts: Readonly<Record<DistrictId, DistrictMarketReport>>;
+  readonly tiles: Readonly<Record<number, TileMarketReport>>;
+  readonly adminManagedCounts: Readonly<Record<PlayerId, number>>;
+  readonly adminRatesPct: Readonly<Record<PlayerId, number>>;
+  readonly playerCashDeltas: Readonly<Record<PlayerId, number>>;
+  readonly playerPrestigeDeltas: Readonly<Record<PlayerId, number>>;
+  readonly feeReconciliation: MarketFeeReconciliation;
+  readonly antitrust: AntitrustAssessment;
+}
 
 export interface LedgerEntry {
   readonly id: number;
@@ -372,6 +533,7 @@ export interface GameState {
   readonly buildContractAuthorizations: readonly BuildContractAuthorization[];
   readonly sealedBids: readonly SealedBidOrder[];
   readonly constructionOrders: readonly ConstructionOrder[];
+  readonly lastMarketReport: MarketSettlementReport | null;
   readonly nextOrderSeq: number;
   readonly nextLedgerId: number;
   readonly ledger: readonly LedgerEntry[];
@@ -433,6 +595,12 @@ export type GameCommand =
     }
   | {
       readonly type: 'resolve_year_through_construction';
+    }
+  | {
+      readonly type: 'resolve_market';
+    }
+  | {
+      readonly type: 'resolve_year_through_market';
     }
   | {
       readonly type: 'advance_next_year';

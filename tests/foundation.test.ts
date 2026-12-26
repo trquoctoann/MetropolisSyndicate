@@ -49,7 +49,7 @@ describe('Foundation, Config, Math, Map & AC06 / AC18', () => {
 
   it('loads and validates versioned JSON config from disk with prototype defaults', () => {
     const loaded = loadConfigFromFile(resolve('config/default-v2.2.1.json'));
-    assert.equal(loaded.schemaVersion, '1.0.0');
+    assert.equal(loaded.schemaVersion, '1.1.0');
     assert.equal(loaded.configVersion, '2.2.1');
     assert.equal(loaded.gddVersion, '2.2.1');
     assert.deepEqual(loaded.rules, {
@@ -80,6 +80,18 @@ describe('Foundation, Config, Math, Map & AC06 / AC18', () => {
     const mapObj2 = overlapTiles.map as { corners: Array<{ index: number }> };
     mapObj2.corners[1]!.index = 0;
     assert.throws(() => validateConfig(overlapTiles), ConfigValidationError);
+
+    const badMarketSplit = structuredClone(DEFAULT_CONFIG) as unknown as {
+      market: { industrialBaseFloorNumerator: number };
+    };
+    badMarketSplit.market.industrialBaseFloorNumerator = 50; // 50 + 60 != 100
+    assert.throws(() => validateConfig(badMarketSplit), ConfigValidationError);
+
+    const badMacro = structuredClone(DEFAULT_CONFIG) as unknown as {
+      macro: { boom: { denominator: number } };
+    };
+    badMacro.macro.boom.denominator = 0;
+    assert.throws(() => validateConfig(badMacro), ConfigValidationError);
   });
 
   it('initializes 4, 5, and 6-player boards with exact 32-tile layout and starting values', () => {

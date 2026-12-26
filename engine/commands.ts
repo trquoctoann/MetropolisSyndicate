@@ -6,6 +6,7 @@ import {
   submitConstructionOrder,
 } from './construction.ts';
 import { handleYear0DraftLand, handleYear0DraftLandTimeout } from './draft.ts';
+import { settleMarketAndDistribution } from './market.ts';
 import { appendLedger, resolveBoundConfig, transitionToYear, updatePlayer } from './state.ts';
 import type {
   BuildingType,
@@ -489,6 +490,8 @@ export function validateAndCloneCommand(
     case 'resolve_auction':
     case 'resolve_construction':
     case 'resolve_year_through_construction':
+    case 'resolve_market':
+    case 'resolve_year_through_market':
     case 'advance_next_year': {
       const extra = findUnexpectedKey(raw, ['type']);
       if (extra !== null) {
@@ -571,12 +574,47 @@ function handleSetAutoFundLimit(
 }
 
 function handleAdvanceNextYear(state: GameState, config: GameConfig): CommandResult {
-  if (state.year < 1 || state.phase !== 'phase3_after_construction') {
+  if (state.year < 1) {
     return {
       ok: false,
       error: {
         code: 'INVALID_PHASE',
-        message: 'Can only advance to next year after phase3_after_construction',
+        message: 'Can only advance to next year from Year 1 or later',
+      },
+      state,
+    };
+  }
+  if (state.phase === 'phase3_after_construction') {
+    // Preserve Wave 01 construction-only path when no market settlement has occurred yet;
+    // once a game uses market settlement, every subsequent year must settle its market first.
+    if (state.lastMarketReport !== null) {
+      return {
+        ok: false,
+        error: {
+          code: 'MARKET_SETTLEMENT_REQUIRED',
+          message: `Market settlement for year ${state.year} must run before advancing to year ${state.year + 1}`,
+        },
+        state,
+      };
+    }
+  } else if (state.phase === 'phase3_after_market') {
+    if (state.lastMarketReport === null || state.lastMarketReport.year !== state.year) {
+      return {
+        ok: false,
+        error: {
+          code: 'MARKET_SETTLEMENT_REQUIRED',
+          message: `Missing market settlement report for year ${state.year}`,
+        },
+        state,
+      };
+    }
+  } else {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_PHASE',
+        message:
+          'Can only advance to next year after phase3_after_construction (Wave 01) or phase3_after_market (Wave 02)',
       },
       state,
     };
@@ -633,6 +671,28 @@ function executeCommandRaw(
         ...constructionRes.ledgerEntries,
       ];
       return { ok: true, state: constructionRes.state, ledgerEntries: combinedEntries };
+    }
+    case 'resolve_market':
+      return settleMarketAndDistribution(state, config);
+    case 'resolve_year_through_market': {
+      const auctionRes = resolveSealedAuction(state, config);
+      if (!auctionRes.ok) {
+        return auctionRes;
+      }
+      const constructionRes = resolveConstruction(auctionRes.state, config);
+      if (!constructionRes.ok) {
+        return { ok: false, error: constructionRes.error, state };
+      }
+      const marketRes = settleMarketAndDistribution(constructionRes.state, config);
+      if (!marketRes.ok) {
+        return { ok: false, error: marketRes.error, state };
+      }
+      const combinedEntries: LedgerEntry[] = [
+        ...auctionRes.ledgerEntries,
+        ...constructionRes.ledgerEntries,
+        ...marketRes.ledgerEntries,
+      ];
+      return { ok: true, state: marketRes.state, ledgerEntries: combinedEntries };
     }
     case 'advance_next_year':
       return handleAdvanceNextYear(state, config);

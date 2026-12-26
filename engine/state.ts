@@ -396,6 +396,7 @@ export function createGame(input: CreateGameInput): GameState {
     buildContractAuthorizations: [],
     sealedBids: [],
     constructionOrders: [],
+    lastMarketReport: null,
     nextOrderSeq: 1,
     nextLedgerId: 1,
     ledger: [],
@@ -535,6 +536,33 @@ export function configureScenarioTile(
   }
   if (existing.kind === 'hub' && setup.building != null) {
     throw new RangeError('Hub tile cannot have a building');
+  }
+  if (setup.ceoDelegation != null) {
+    if (!Object.hasOwn(state.players, setup.ceoDelegation.hiredCeo)) {
+      throw new RangeError(`Unknown hiredCeo "${setup.ceoDelegation.hiredCeo}" in scenario setup`);
+    }
+    if (setup.ceoDelegation.fixedSalary !== undefined) {
+      assertNonNegativeSafeInteger(setup.ceoDelegation.fixedSalary, 'ceoDelegation.fixedSalary');
+    }
+    if (setup.ceoDelegation.profitShareNumerator !== undefined) {
+      assertNonNegativeSafeInteger(
+        setup.ceoDelegation.profitShareNumerator,
+        'ceoDelegation.profitShareNumerator',
+      );
+    }
+    if (setup.ceoDelegation.profitShareDenominator !== undefined) {
+      assertPositiveSafeInteger(
+        setup.ceoDelegation.profitShareDenominator,
+        'ceoDelegation.profitShareDenominator',
+      );
+    }
+    if (
+      setup.ceoDelegation.profitShareNumerator !== undefined &&
+      setup.ceoDelegation.profitShareDenominator !== undefined &&
+      setup.ceoDelegation.profitShareNumerator > setup.ceoDelegation.profitShareDenominator
+    ) {
+      throw new RangeError('ceoDelegation profit share cannot exceed 100%');
+    }
   }
 
   const normalized = normalizeSharesRecord(cleanedShares);
@@ -789,8 +817,29 @@ export function registerScenarioBuildContract(
   }).state;
 }
 
+export function configureScenarioMacro(
+  state: GameState,
+  patch: {
+    readonly heat?: number;
+    readonly isRecession?: boolean;
+  },
+): GameState {
+  const nextHeat =
+    patch.heat !== undefined ? assertSafeInteger(patch.heat, 'heat') : state.heat;
+  if (nextHeat < 0 || nextHeat > 100) {
+    throw new RangeError(`heat must be in [0, 100], got ${nextHeat}`);
+  }
+  const nextRecession = patch.isRecession ?? state.isRecession;
+  return {
+    ...state,
+    heat: nextHeat,
+    isRecession: nextRecession,
+    macroState: deriveMacroState(nextHeat, nextRecession),
+  };
+}
+
 /**
- * Strict invariant verifier for Wave 01 state integrity and double-entry ledger reconciliation.
+ * Strict invariant verifier for Wave 01-02 state integrity and double-entry ledger reconciliation.
  */
 export function assertStateInvariants(
   state: GameState,
@@ -896,8 +945,8 @@ export function assertStateInvariants(
         `lockedCash(${playerId})=${p.lockedCash} does not match sum of active holds ${String(holdSums.get(playerId))}`,
       );
     }
-    if (getFreeCash(p) < 0) {
-      throw new Error(`Negative freeCash for ${playerId}: ${getFreeCash(p)}`);
+    if (p.lockedCash > 0 && getFreeCash(p) < 0) {
+      throw new Error(`Negative freeCash with active escrow for ${playerId}: ${getFreeCash(p)}`);
     }
     if (p.cash !== ledgerCashSums.get(playerId)) {
       throw new Error(
@@ -1044,5 +1093,67 @@ export function assertStateInvariants(
         );
       }
     }
+  }
+
+  // Reconcile city budget and player prestige against Wave 02 ledger entries.
+  let reconciledCityBudget = 0;
+  const reconciledPrestige = new Map<PlayerId, number>();
+  for (const id of state.playerOrder) {
+    reconciledPrestige.set(id, 0);
+  }
+  for (const entry of state.ledger) {
+    if (entry.kind === 'npc_spot_fee_to_city') {
+      const amount = entry.detail.amount;
+      if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < 0) {
+        throw new Error(`Invalid npc_spot_fee_to_city amount in ledger entry ${entry.id}`);
+      }
+      reconciledCityBudget += amount;
+    } else if (entry.kind === 'park_prestige_awarded' && entry.playerId !== null) {
+      const pts = entry.detail.prestigeAwarded;
+      if (typeof pts !== 'number' || !Number.isSafeInteger(pts) || pts < 0) {
+        throw new Error(`Invalid park_prestige_awarded amount in ledger entry ${entry.id}`);
+      }
+      reconciledPrestige.set(entry.playerId, (reconciledPrestige.get(entry.playerId) ?? 0) + pts);
+    }
+  }
+  if (
+    state.actualCityBudget !== reconciledCityBudget ||
+    state.publishedCityBudget !== reconciledCityBudget ||
+    state.termOperatingBudgetDelta !== reconciledCityBudget
+  ) {
+    throw new Error(
+      `City budget mismatch: actual=${state.actualCityBudget}, published=${state.publishedCityBudget}, termDelta=${state.termOperatingBudgetDelta}, ledgerReconciled=${reconciledCityBudget}`,
+    );
+  }
+  for (const id of state.playerOrder) {
+    const p = getOwnValue(state.players, id)!;
+    if (p.prestige !== reconciledPrestige.get(id)) {
+      throw new Error(
+        `Prestige mismatch for ${id}: state=${p.prestige}, ledgerReconciled=${String(reconciledPrestige.get(id))}`,
+      );
+    }
+  }
+
+  if (state.phase === 'phase3_after_market') {
+    if (state.lastMarketReport === null || state.lastMarketReport.year !== state.year) {
+      throw new Error(
+        `phase3_after_market in year ${state.year} requires lastMarketReport.year === ${state.year}`,
+      );
+    }
+  } else if (state.lastMarketReport !== null) {
+    if (state.year < 2 || state.lastMarketReport.year !== state.year - 1) {
+      throw new Error(
+        `Inconsistent lastMarketReport.year (${state.lastMarketReport.year}) during year ${state.year} phase ${state.phase}`,
+      );
+    }
+  }
+
+  if (
+    state.lastMarketReport !== null &&
+    state.lastMarketReport.feeReconciliation.discrepancy !== 0
+  ) {
+    throw new Error(
+      `lastMarketReport fee reconciliation discrepancy=${state.lastMarketReport.feeReconciliation.discrepancy}`,
+    );
   }
 }

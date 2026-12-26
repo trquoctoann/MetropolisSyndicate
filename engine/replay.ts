@@ -1,5 +1,12 @@
 import { applyCommand, cloneCommand } from './commands.ts';
-import { DEFAULT_CONFIG, validateConfig } from './config.ts';
+import {
+  ConfigValidationError,
+  DEFAULT_CONFIG,
+  WAVE01_CONFIG_SCHEMA_VERSION,
+  isHistoricalWave01Config,
+  validateConfig,
+  validateHistoricalWave01Config,
+} from './config.ts';
 import { deserializeExactJson, serializeExactJson } from './math.ts';
 import { assertStateInvariants, createGame } from './state.ts';
 import type {
@@ -11,6 +18,11 @@ import type {
 } from './types.ts';
 
 export const REPLAY_FORMAT_VERSION = '1.0.0';
+
+const MARKET_COMMAND_TYPES = new Set<string>([
+  'resolve_market',
+  'resolve_year_through_market',
+]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -123,11 +135,43 @@ export function replayFromBundle(
       `Unsupported replay formatVersion "${String(bundle.formatVersion)}", expected "${REPLAY_FORMAT_VERSION}"`,
     );
   }
+  if (typeof bundle.seed !== 'string' || bundle.seed.trim().length === 0) {
+    throw new Error('Invalid replay bundle: seed must be a non-empty string');
+  }
+  if (!Array.isArray(bundle.players)) {
+    throw new Error('Invalid replay bundle: players must be an array');
+  }
+  if (!Array.isArray(bundle.commands)) {
+    throw new Error('Invalid replay bundle: commands must be an array');
+  }
 
-  const bundleConfig =
-    bundle.config !== undefined ? validateConfig(bundle.config) : undefined;
+  const hasMarketCommand = bundle.commands.some(
+    (cmd) =>
+      isPlainRecord(cmd) &&
+      typeof cmd.type === 'string' &&
+      MARKET_COMMAND_TYPES.has(cmd.type),
+  );
+
   const explicitConfig =
     providedConfig !== undefined ? validateConfig(providedConfig) : undefined;
+
+  let bundleConfig: GameConfig | undefined;
+  if (bundle.config !== undefined) {
+    if (isHistoricalWave01Config(bundle.config)) {
+      if (hasMarketCommand) {
+        throw new ConfigValidationError(
+          `Historical Wave 01 config schema "${WAVE01_CONFIG_SCHEMA_VERSION}" cannot replay market commands without macro and market sections`,
+        );
+      }
+      bundleConfig = validateHistoricalWave01Config(
+        bundle.config,
+        explicitConfig ?? DEFAULT_CONFIG,
+      );
+    } else {
+      bundleConfig = validateConfig(bundle.config);
+    }
+  }
+
   const effectiveConfig = explicitConfig ?? bundleConfig ?? DEFAULT_CONFIG;
 
   if (bundle.configVersion !== effectiveConfig.configVersion) {
@@ -160,16 +204,6 @@ export function replayFromBundle(
         'Config mismatch: provided configuration differs from the rules embedded in the replay bundle',
       );
     }
-  }
-
-  if (typeof bundle.seed !== 'string' || bundle.seed.trim().length === 0) {
-    throw new Error('Invalid replay bundle: seed must be a non-empty string');
-  }
-  if (!Array.isArray(bundle.players)) {
-    throw new Error('Invalid replay bundle: players must be an array');
-  }
-  if (!Array.isArray(bundle.commands)) {
-    throw new Error('Invalid replay bundle: commands must be an array');
   }
 
   return replayCommands({

@@ -58,10 +58,10 @@ export function rational(n: bigint | number, d: bigint | number = 1n): Rational 
   const normN = bn * sign;
   const normD = bd * sign;
   if (normN === 0n) {
-    return { n: 0n, d: 1n };
+    return Object.freeze({ n: 0n, d: 1n });
   }
   const g = bigintGcd(normN, normD);
-  return { n: normN / g, d: normD / g };
+  return Object.freeze({ n: normN / g, d: normD / g });
 }
 
 export function addRational(a: Rational, b: Rational): Rational {
@@ -74,6 +74,43 @@ export function subRational(a: Rational, b: Rational): Rational {
 
 export function mulRational(a: Rational, b: Rational): Rational {
   return rational(a.n * b.n, a.d * b.d);
+}
+
+export function divRational(a: Rational, b: Rational): Rational {
+  if (b.n === 0n) {
+    throw new RangeError('Division by zero Rational');
+  }
+  return rational(a.n * b.d, a.d * b.n);
+}
+
+export function minRational(a: Rational, b: Rational): Rational {
+  return compareRational(a, b) <= 0 ? a : b;
+}
+
+export function maxRational(a: Rational, b: Rational): Rational {
+  return compareRational(a, b) >= 0 ? a : b;
+}
+
+export function bigintLcm(a: bigint, b: bigint): bigint {
+  const absA = bigintAbs(a);
+  const absB = bigintAbs(b);
+  if (absA === 0n || absB === 0n) return 0n;
+  return (absA / bigintGcd(absA, absB)) * absB;
+}
+
+/**
+ * Scales an array of non-negative Rational weights to exact proportional bigint integers
+ * by multiplying by the least common multiple of all denominators.
+ */
+export function scaleRationalsToBigIntWeights(values: readonly Rational[]): readonly bigint[] {
+  let commonDen = 1n;
+  for (const r of values) {
+    if (r.n < 0n) {
+      throw new RangeError('scaleRationalsToBigIntWeights requires non-negative rationals');
+    }
+    commonDen = bigintLcm(commonDen, r.d);
+  }
+  return values.map((r) => r.n * (commonDen / r.d));
 }
 
 export function compareRational(a: Rational, b: Rational): -1 | 0 | 1 {

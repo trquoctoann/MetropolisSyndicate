@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "configVersion": "2.2.1",
   "gddVersion": "2.2.1",
   "rules": {
@@ -185,5 +185,80 @@
       "adjacencyEffect": [2, 3],
       "adjacencyTargetOnly": null
     }
+  },
+  "macro": {
+    "recovery": {
+      "rNumerator": 100,
+      "cNumerator": 95,
+      "iNumerator": 100,
+      "demandNumerator": 95,
+      "maintenanceNumerator": 90,
+      "denominator": 100,
+      "baseRatePct": 6
+    },
+    "boom": {
+      "rNumerator": 110,
+      "cNumerator": 130,
+      "iNumerator": 115,
+      "demandNumerator": 125,
+      "maintenanceNumerator": 100,
+      "denominator": 100,
+      "baseRatePct": 8
+    },
+    "overheat": {
+      "rNumerator": 105,
+      "cNumerator": 120,
+      "iNumerator": 110,
+      "demandNumerator": 110,
+      "maintenanceNumerator": 130,
+      "denominator": 100,
+      "baseRatePct": 14
+    },
+    "recession": {
+      "rNumerator": 85,
+      "cNumerator": 55,
+      "iNumerator": 70,
+      "demandNumerator": 60,
+      "maintenanceNumerator": 110,
+      "denominator": 100,
+      "baseRatePct": 18
+    }
+  },
+  "market": {
+    "hubSurplusShareNumerator": 25,
+    "hubSurplusShareDenominator": 100,
+    "spotFeeNumerator": 15,
+    "spotFeeDenominator": 100,
+    "importTransportFeeNumerator": 15,
+    "importTransportFeeDenominator": 100,
+    "receivingHubTransportShareNumerator": 1,
+    "receivingHubTransportShareDenominator": 2,
+    "hubBaseFeeNumerator": 6,
+    "hubBaseFeeDenominator": 100,
+    "infrastructureKingHubBaseFeeNumerator": 8,
+    "industrialBaseFloorNumerator": 40,
+    "industrialBaseSellNumerator": 60,
+    "industrialBaseDenominator": 100,
+    "pollutionPenaltyPerILevelNumerator": 3,
+    "pollutionPenaltyClimateSummitNumerator": 6,
+    "pollutionPenaltyFloorNumerator": 60,
+    "pollutionPenaltyDenominator": 100,
+    "commercialAttractionStepNumerator": 5,
+    "commercialCapFloorNumerator": 50,
+    "commercialWeightFloorNumerator": 20,
+    "commercialDenominator": 100,
+    "residentialAttractionStepNumerator": 8,
+    "residentialFloorNumerator": 50,
+    "residentialDenominator": 100,
+    "adminFreeTilesDefault": 4,
+    "adminFreeTilesInfrastructureKing": 6,
+    "adminFeeStepNumerator": 3,
+    "adminFeeCapNumerator": 30,
+    "adminFeeDenominator": 100,
+    "ceoSelfManagedFeeNumerator": 10,
+    "ceoSelfManagedFeeDenominator": 100,
+    "antitrustRevenueThresholdNumerator": 35,
+    "antitrustRevenueThresholdDenominator": 100,
+    "antitrustDistrictControlPlots": 5
   }
 }

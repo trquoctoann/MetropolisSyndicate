@@ -10,9 +10,13 @@ import type {
   DistrictConfig,
   DistrictId,
   GameConfig,
+  MacroMultipliersConfig,
+  MacroState,
+  MarketConfig,
 } from './types.ts';
 
-export const SUPPORTED_CONFIG_SCHEMA_VERSION = '1.0.0';
+export const WAVE01_CONFIG_SCHEMA_VERSION = '1.0.0';
+export const SUPPORTED_CONFIG_SCHEMA_VERSION = '1.1.0';
 
 const VALID_CREDIT_MODES: readonly CreditCheckMode[] = ['both_ends', 'start_only'];
 const VALID_ANTITRUST_BASES: readonly AntitrustRevenueBasis[] = ['post_fee', 'pre_fee'];
@@ -24,6 +28,7 @@ const VALID_CORNER_IDS: readonly CornerId[] = [
 ];
 const VALID_DISTRICT_IDS: readonly DistrictId[] = ['Q1', 'Q2', 'Q3', 'Q4'];
 const VALID_BUILDING_TYPES: readonly BuildingType[] = ['R', 'I', 'C', 'P'];
+const VALID_MACRO_STATES: readonly MacroState[] = ['recovery', 'boom', 'overheat', 'recession'];
 
 const REQUIRED_TILE_COUNT = 32;
 const REQUIRED_CORNERS: Readonly<Record<CornerId, number>> = {
@@ -170,12 +175,106 @@ function validateBuildingConfig(
   };
 }
 
-export function validateConfig(raw: unknown): GameConfig {
+function validateMacroEntry(
+  raw: unknown,
+  stateName: MacroState,
+): MacroMultipliersConfig {
+  const path = `macro.${stateName}`;
+  const obj = expectRecord(raw, path);
+  return {
+    rNumerator: expectInteger(obj.rNumerator, `${path}.rNumerator`, { min: 1 }),
+    cNumerator: expectInteger(obj.cNumerator, `${path}.cNumerator`, { min: 1 }),
+    iNumerator: expectInteger(obj.iNumerator, `${path}.iNumerator`, { min: 1 }),
+    demandNumerator: expectInteger(obj.demandNumerator, `${path}.demandNumerator`, { min: 1 }),
+    maintenanceNumerator: expectInteger(obj.maintenanceNumerator, `${path}.maintenanceNumerator`, { min: 1 }),
+    denominator: expectInteger(obj.denominator, `${path}.denominator`, { min: 1 }),
+    baseRatePct: expectInteger(obj.baseRatePct, `${path}.baseRatePct`, { min: 0, max: 100 }),
+  };
+}
+
+function validateMarketConfig(raw: unknown): MarketConfig {
+  const obj = expectRecord(raw, 'market');
+  const hubSurplusShareDenominator = expectInteger(obj.hubSurplusShareDenominator, 'market.hubSurplusShareDenominator', { min: 1 });
+  const spotFeeDenominator = expectInteger(obj.spotFeeDenominator, 'market.spotFeeDenominator', { min: 1 });
+  const importTransportFeeDenominator = expectInteger(obj.importTransportFeeDenominator, 'market.importTransportFeeDenominator', { min: 1 });
+  const receivingHubTransportShareDenominator = expectInteger(obj.receivingHubTransportShareDenominator, 'market.receivingHubTransportShareDenominator', { min: 1 });
+  const hubBaseFeeDenominator = expectInteger(obj.hubBaseFeeDenominator, 'market.hubBaseFeeDenominator', { min: 1 });
+  const industrialBaseDenominator = expectInteger(obj.industrialBaseDenominator, 'market.industrialBaseDenominator', { min: 1 });
+  const pollutionPenaltyDenominator = expectInteger(obj.pollutionPenaltyDenominator, 'market.pollutionPenaltyDenominator', { min: 1 });
+  const commercialDenominator = expectInteger(obj.commercialDenominator, 'market.commercialDenominator', { min: 1 });
+  const residentialDenominator = expectInteger(obj.residentialDenominator, 'market.residentialDenominator', { min: 1 });
+  const adminFeeDenominator = expectInteger(obj.adminFeeDenominator, 'market.adminFeeDenominator', { min: 1 });
+  const ceoSelfManagedFeeDenominator = expectInteger(obj.ceoSelfManagedFeeDenominator, 'market.ceoSelfManagedFeeDenominator', { min: 1 });
+  const antitrustRevenueThresholdDenominator = expectInteger(obj.antitrustRevenueThresholdDenominator, 'market.antitrustRevenueThresholdDenominator', { min: 1 });
+
+  const industrialBaseFloorNumerator = expectInteger(obj.industrialBaseFloorNumerator, 'market.industrialBaseFloorNumerator', { min: 0 });
+  const industrialBaseSellNumerator = expectInteger(obj.industrialBaseSellNumerator, 'market.industrialBaseSellNumerator', { min: 0 });
+  if (industrialBaseFloorNumerator + industrialBaseSellNumerator !== industrialBaseDenominator) {
+    throw new ConfigValidationError(
+      'market.industrialBaseFloorNumerator + market.industrialBaseSellNumerator must equal market.industrialBaseDenominator',
+    );
+  }
+
+  return {
+    hubSurplusShareNumerator: expectInteger(obj.hubSurplusShareNumerator, 'market.hubSurplusShareNumerator', { min: 0, max: hubSurplusShareDenominator }),
+    hubSurplusShareDenominator,
+    spotFeeNumerator: expectInteger(obj.spotFeeNumerator, 'market.spotFeeNumerator', { min: 0, max: spotFeeDenominator }),
+    spotFeeDenominator,
+    importTransportFeeNumerator: expectInteger(obj.importTransportFeeNumerator, 'market.importTransportFeeNumerator', { min: 0, max: importTransportFeeDenominator }),
+    importTransportFeeDenominator,
+    receivingHubTransportShareNumerator: expectInteger(obj.receivingHubTransportShareNumerator, 'market.receivingHubTransportShareNumerator', { min: 0, max: receivingHubTransportShareDenominator }),
+    receivingHubTransportShareDenominator,
+    hubBaseFeeNumerator: expectInteger(obj.hubBaseFeeNumerator, 'market.hubBaseFeeNumerator', { min: 0, max: hubBaseFeeDenominator }),
+    hubBaseFeeDenominator,
+    infrastructureKingHubBaseFeeNumerator: expectInteger(obj.infrastructureKingHubBaseFeeNumerator, 'market.infrastructureKingHubBaseFeeNumerator', { min: 0, max: hubBaseFeeDenominator }),
+    industrialBaseFloorNumerator,
+    industrialBaseSellNumerator,
+    industrialBaseDenominator,
+    pollutionPenaltyPerILevelNumerator: expectInteger(obj.pollutionPenaltyPerILevelNumerator, 'market.pollutionPenaltyPerILevelNumerator', { min: 0 }),
+    pollutionPenaltyClimateSummitNumerator: expectInteger(obj.pollutionPenaltyClimateSummitNumerator, 'market.pollutionPenaltyClimateSummitNumerator', { min: 0 }),
+    pollutionPenaltyFloorNumerator: expectInteger(obj.pollutionPenaltyFloorNumerator, 'market.pollutionPenaltyFloorNumerator', { min: 0, max: pollutionPenaltyDenominator }),
+    pollutionPenaltyDenominator,
+    commercialAttractionStepNumerator: expectInteger(obj.commercialAttractionStepNumerator, 'market.commercialAttractionStepNumerator', { min: 0 }),
+    commercialCapFloorNumerator: expectInteger(obj.commercialCapFloorNumerator, 'market.commercialCapFloorNumerator', { min: 0, max: commercialDenominator }),
+    commercialWeightFloorNumerator: expectInteger(obj.commercialWeightFloorNumerator, 'market.commercialWeightFloorNumerator', { min: 0, max: commercialDenominator }),
+    commercialDenominator,
+    residentialAttractionStepNumerator: expectInteger(obj.residentialAttractionStepNumerator, 'market.residentialAttractionStepNumerator', { min: 0 }),
+    residentialFloorNumerator: expectInteger(obj.residentialFloorNumerator, 'market.residentialFloorNumerator', { min: 0, max: residentialDenominator }),
+    residentialDenominator,
+    adminFreeTilesDefault: expectInteger(obj.adminFreeTilesDefault, 'market.adminFreeTilesDefault', { min: 0 }),
+    adminFreeTilesInfrastructureKing: expectInteger(obj.adminFreeTilesInfrastructureKing, 'market.adminFreeTilesInfrastructureKing', { min: 0 }),
+    adminFeeStepNumerator: expectInteger(obj.adminFeeStepNumerator, 'market.adminFeeStepNumerator', { min: 0 }),
+    adminFeeCapNumerator: expectInteger(obj.adminFeeCapNumerator, 'market.adminFeeCapNumerator', { min: 0, max: adminFeeDenominator }),
+    adminFeeDenominator,
+    ceoSelfManagedFeeNumerator: expectInteger(obj.ceoSelfManagedFeeNumerator, 'market.ceoSelfManagedFeeNumerator', { min: 0, max: ceoSelfManagedFeeDenominator }),
+    ceoSelfManagedFeeDenominator,
+    antitrustRevenueThresholdNumerator: expectInteger(obj.antitrustRevenueThresholdNumerator, 'market.antitrustRevenueThresholdNumerator', { min: 1, max: antitrustRevenueThresholdDenominator }),
+    antitrustRevenueThresholdDenominator,
+    antitrustDistrictControlPlots: expectInteger(obj.antitrustDistrictControlPlots, 'market.antitrustDistrictControlPlots', { min: 1, max: 6 }),
+  };
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object') {
+    Object.freeze(value);
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      deepFreeze((value as Record<string, unknown>)[key]);
+    }
+  }
+  return value;
+}
+
+type Wave01ConfigCore = Omit<GameConfig, 'macro' | 'market'>;
+
+function validateWave01ConfigCore(
+  raw: unknown,
+  allowedSchemaVersions: readonly string[],
+): { readonly root: Record<string, unknown>; readonly core: Wave01ConfigCore } {
   const root = expectRecord(raw, 'config');
   const schemaVersion = expectNonEmptyString(root.schemaVersion, 'schemaVersion');
-  if (schemaVersion !== SUPPORTED_CONFIG_SCHEMA_VERSION) {
+  if (!allowedSchemaVersions.includes(schemaVersion)) {
     throw new ConfigValidationError(
-      `Unsupported schemaVersion "${schemaVersion}", expected "${SUPPORTED_CONFIG_SCHEMA_VERSION}"`,
+      `Unsupported schemaVersion "${schemaVersion}", expected "${allowedSchemaVersions.join('" or "')}"`,
     );
   }
   const configVersion = expectNonEmptyString(root.configVersion, 'configVersion');
@@ -467,26 +566,87 @@ export function validateConfig(raw: unknown): GameConfig {
   }
 
   return {
-    schemaVersion,
-    configVersion,
-    gddVersion,
-    rules,
-    modules,
-    players,
-    years,
-    auction,
-    construction,
-    map: {
-      tileCount,
-      attractionMin,
-      attractionMax,
-      ownedHubAttractionBonus,
-      hubBasePrice,
-      corners,
-      districts,
+    root,
+    core: {
+      schemaVersion,
+      configVersion,
+      gddVersion,
+      rules,
+      modules,
+      players,
+      years,
+      auction,
+      construction,
+      map: {
+        tileCount,
+        attractionMin,
+        attractionMax,
+        ownedHubAttractionBonus,
+        hubBasePrice,
+        corners,
+        districts,
+      },
+      buildings,
     },
-    buildings,
   };
 }
 
-export const DEFAULT_CONFIG: GameConfig = validateConfig(defaultConfigJson);
+export function validateConfig(raw: unknown): GameConfig {
+  const { root, core } = validateWave01ConfigCore(raw, [SUPPORTED_CONFIG_SCHEMA_VERSION]);
+
+  const macroRaw = expectRecord(root.macro, 'macro');
+  const macro = {} as Record<MacroState, MacroMultipliersConfig>;
+  for (const ms of VALID_MACRO_STATES) {
+    macro[ms] = validateMacroEntry(macroRaw[ms], ms);
+  }
+
+  const market = validateMarketConfig(root.market);
+
+  return {
+    ...core,
+    macro,
+    market,
+  };
+}
+
+/**
+ * Checks whether a raw embedded replay configuration matches the historical Wave 01
+ * schema shape (schemaVersion "1.0.0" without macro or market sections).
+ */
+export function isHistoricalWave01Config(raw: unknown): boolean {
+  return (
+    isRecord(raw) &&
+    raw.schemaVersion === WAVE01_CONFIG_SCHEMA_VERSION &&
+    !Object.hasOwn(raw, 'macro') &&
+    !Object.hasOwn(raw, 'market')
+  );
+}
+
+/**
+ * Validates a historical Wave 01 embedded configuration (schemaVersion "1.0.0", lacking
+ * both macro and market sections) at the replay boundary and upgrades it into a full
+ * Wave 02 GameConfig while preserving every original Wave 01 rule and price.
+ */
+export function validateHistoricalWave01Config(
+  raw: unknown,
+  marketSectionsSource?: Pick<GameConfig, 'macro' | 'market'>,
+): GameConfig {
+  const root = expectRecord(raw, 'config');
+  if (Object.hasOwn(root, 'macro') || Object.hasOwn(root, 'market')) {
+    throw new ConfigValidationError(
+      `Historical Wave 01 config schema "${WAVE01_CONFIG_SCHEMA_VERSION}" must not partially specify macro or market sections`,
+    );
+  }
+  const { core } = validateWave01ConfigCore(raw, [WAVE01_CONFIG_SCHEMA_VERSION]);
+  const defaults = marketSectionsSource ?? DEFAULT_CONFIG;
+  const upgraded = {
+    ...core,
+    schemaVersion: SUPPORTED_CONFIG_SCHEMA_VERSION,
+    macro: defaults.macro,
+    market: defaults.market,
+  };
+  // Re-validate through validateConfig to obtain a completely detached full GameConfig.
+  return validateConfig(upgraded);
+}
+
+export const DEFAULT_CONFIG: GameConfig = deepFreeze(validateConfig(defaultConfigJson));

@@ -15,12 +15,12 @@ import type {
 } from './types.ts';
 
 export const BANK_BUCKET_KEY = '__BANK__';
-export const RESERVED_PLAYER_IDS: readonly string[] = [
+export const RESERVED_PLAYER_IDS: readonly string[] = Object.freeze([
   BANK_BUCKET_KEY,
   '__proto__',
   'constructor',
   'prototype',
-];
+]);
 
 const HAMILTON_BANK_KEY = 'BANK';
 const HAMILTON_PLAYER_PREFIX = 'P:';
