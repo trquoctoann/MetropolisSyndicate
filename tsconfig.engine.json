@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": [
+    "engine/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "docs",
+    "node",
+    "tests"
+  ]
+}

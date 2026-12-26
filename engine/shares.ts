@@ -1,0 +1,267 @@
+import {
+  allocateHamilton,
+  compareRational,
+  rational,
+  roundHalfUpBigInt,
+  toSafeNumber,
+} from './math.ts';
+import type {
+  GameConfig,
+  GameState,
+  PlayerId,
+  Rational,
+  TileState,
+  YearStartSnapshot,
+} from './types.ts';
+
+export const BANK_BUCKET_KEY = '__BANK__';
+
+export function getPlayerShares(tile: TileState, playerId: PlayerId): number {
+  return tile.shares[playerId] ?? 0;
+}
+
+export function getPlayerOwnershipRatio(tile: TileState, playerId: PlayerId): Rational {
+  if (tile.totalShares <= 0) {
+    return rational(0n, 1n);
+  }
+  return rational(getPlayerShares(tile, playerId), tile.totalShares);
+}
+
+/**
+ * Exact book value of a player's shares on a tile as a Rational (never prematurely rounded).
+ */
+export function getPlayerTileBookValueRatio(
+  tile: TileState,
+  playerId: PlayerId,
+  tileBookValue: number,
+): Rational {
+  if (tile.totalShares <= 0 || tileBookValue === 0) {
+    return rational(0n, 1n);
+  }
+  const shares = getPlayerShares(tile, playerId);
+  if (shares <= 0) {
+    return rational(0n, 1n);
+  }
+  return rational(BigInt(tileBookValue) * BigInt(shares), BigInt(tile.totalShares));
+}
+
+/**
+ * Standard tie-break per GDD Section 1:
+ * 1. Lower year-start NetWorth wins
+ * 2. Higher year-start creditScore wins
+ * 3. Earlier position in tieOrder wins
+ * Returns < 0 if playerA wins over playerB, > 0 if playerB wins, 0 if identical.
+ */
+export function compareStandardTieBreak(
+  playerA: PlayerId,
+  playerB: PlayerId,
+  snapshot: YearStartSnapshot | null,
+  fallbackTieOrder: readonly PlayerId[],
+): number {
+  if (playerA === playerB) return 0;
+
+  if (snapshot !== null) {
+    const snapA = snapshot.players[playerA];
+    const snapB = snapshot.players[playerB];
+    if (snapA && snapB) {
+      const nwCmp = compareRational(snapA.netWorth, snapB.netWorth);
+      if (nwCmp !== 0) {
+        return nwCmp;
+      }
+      if (snapA.creditScore !== snapB.creditScore) {
+        return snapB.creditScore - snapA.creditScore;
+      }
+    }
+    const orderA = snapshot.tieOrder.indexOf(playerA);
+    const orderB = snapshot.tieOrder.indexOf(playerB);
+    if (orderA !== orderB) {
+      return orderA - orderB;
+    }
+  }
+
+  const fallbackA = fallbackTieOrder.indexOf(playerA);
+  const fallbackB = fallbackTieOrder.indexOf(playerB);
+  return fallbackA - fallbackB;
+}
+
+/**
+ * Auction tie-break per GDD Section 1 & 3.1:
+ * Shark role priority (when roles are enabled), then standard tie-break.
+ */
+export function compareAuctionTieBreak(
+  playerA: PlayerId,
+  playerB: PlayerId,
+  state: GameState,
+  config: GameConfig,
+): number {
+  if (playerA === playerB) return 0;
+  if (config.modules.rolesEnabled) {
+    const isAShark = state.players[playerA]?.role === 'shark';
+    const isBShark = state.players[playerB]?.role === 'shark';
+    if (isAShark !== isBShark) {
+      return isAShark ? -1 : 1;
+    }
+  }
+  return compareStandardTieBreak(playerA, playerB, state.yearStartSnapshot, state.tieOrder);
+}
+
+/**
+ * Determine ownerCEO per GDD Section 3.2:
+ * - Player holding the most shares (no 25% floor).
+ * - Bank never votes and never becomes CEO.
+ * - On tie: keep previous ownerCEO if still tied for max, else standard tie-break.
+ */
+export function resolveOwnerCEO(
+  tile: TileState,
+  snapshot: YearStartSnapshot | null,
+  fallbackTieOrder: readonly PlayerId[],
+): PlayerId | null {
+  let maxShares = 0;
+  const tiedPlayers: PlayerId[] = [];
+
+  for (const [playerId, count] of Object.entries(tile.shares)) {
+    if (count <= 0) continue;
+    if (count > maxShares) {
+      maxShares = count;
+      tiedPlayers.length = 0;
+      tiedPlayers.push(playerId);
+    } else if (count === maxShares) {
+      tiedPlayers.push(playerId);
+    }
+  }
+
+  if (tiedPlayers.length === 0) {
+    return null;
+  }
+  if (tiedPlayers.length === 1) {
+    return tiedPlayers[0]!;
+  }
+  if (tile.ownerCEO !== null && tiedPlayers.includes(tile.ownerCEO)) {
+    return tile.ownerCEO;
+  }
+
+  const sorted = [...tiedPlayers].sort((a, b) =>
+    compareStandardTieBreak(a, b, snapshot, fallbackTieOrder),
+  );
+  return sorted[0]!;
+}
+
+/**
+ * Compute new shares to issue per GDD Section 3.2:
+ * round(S * 0.70 * C / max(Book before build, 100))
+ * Uses exact bigint half-up rounding.
+ */
+export function computeNewSharesToIssue(
+  totalSharesBefore: number,
+  buildCost: number,
+  bookBeforeBuild: number,
+  config: GameConfig,
+): number {
+  if (totalSharesBefore <= 0 || buildCost <= 0) {
+    return 0;
+  }
+  const denomBook = Math.max(bookBeforeBuild, config.construction.shareIssuanceBookFloor);
+  const num =
+    BigInt(totalSharesBefore) *
+    BigInt(config.construction.bookBuildWeightNumerator) *
+    BigInt(buildCost);
+  const den = BigInt(config.construction.bookBuildWeightDenominator) * BigInt(denomBook);
+  return toSafeNumber(roundHalfUpBigInt(num, den), 'newSharesToIssue');
+}
+
+/**
+ * Compute invited pro-rata contributions for all shareholders on a tile using Hamilton.
+ * Per GDD Section 3.2 & Section 1: tie-break by player tieOrder; Bank (if holding shares)
+ * gets its proportional bucket as unsubscribed shortfall (Bank never funds).
+ */
+export function computeInvitedContributions(
+  tile: TileState,
+  cost: number,
+  tieOrder: readonly PlayerId[],
+): {
+  readonly playerInvites: Readonly<Record<PlayerId, number>>;
+  readonly bankUnfundedShare: number;
+} {
+  if (cost === 0 || tile.totalShares <= 0) {
+    return { playerInvites: {}, bankUnfundedShare: 0 };
+  }
+
+  const items: Array<{ key: string; weight: number; priorityRank: number }> = [];
+  for (const [playerId, shares] of Object.entries(tile.shares)) {
+    if (shares <= 0) continue;
+    const rank = tieOrder.indexOf(playerId);
+    items.push({
+      key: playerId,
+      weight: shares,
+      priorityRank: rank >= 0 ? rank : Number.MAX_SAFE_INTEGER - 1,
+    });
+  }
+  if (tile.bankShares > 0) {
+    items.push({
+      key: BANK_BUCKET_KEY,
+      weight: tile.bankShares,
+      priorityRank: Number.MAX_SAFE_INTEGER,
+    });
+  }
+
+  const allocated = allocateHamilton(cost, items);
+  const playerInvites: Record<PlayerId, number> = {};
+  let bankUnfundedShare = 0;
+
+  for (const [key, amount] of allocated.entries()) {
+    if (key === BANK_BUCKET_KEY) {
+      bankUnfundedShare = amount;
+    } else {
+      playerInvites[key] = amount;
+    }
+  }
+
+  return { playerInvites, bankUnfundedShare };
+}
+
+/**
+ * Distribute newly issued shares across actual contributors using Hamilton
+ * with player tieOrder tie-breaking.
+ */
+export function distributeMintedShares(
+  newShares: number,
+  contributions: Readonly<Record<PlayerId, number>>,
+  tieOrder: readonly PlayerId[],
+): Readonly<Record<PlayerId, number>> {
+  if (newShares === 0) {
+    return {};
+  }
+  const items: Array<{ key: PlayerId; weight: number; priorityRank: number }> = [];
+  for (const [playerId, amount] of Object.entries(contributions)) {
+    if (amount <= 0) continue;
+    const rank = tieOrder.indexOf(playerId);
+    items.push({
+      key: playerId,
+      weight: amount,
+      priorityRank: rank >= 0 ? rank : Number.MAX_SAFE_INTEGER,
+    });
+  }
+  const allocated = allocateHamilton(newShares, items);
+  const out: Record<PlayerId, number> = {};
+  for (const [playerId, shares] of allocated.entries()) {
+    if (shares > 0) {
+      out[playerId] = shares;
+    }
+  }
+  return out;
+}
+
+/**
+ * Clean shares map removing any zero entries and computing exact totalShares.
+ */
+export function normalizeSharesRecord(
+  shares: Readonly<Record<PlayerId, number>>,
+): Readonly<Record<PlayerId, number>> {
+  const cleaned: Record<PlayerId, number> = {};
+  for (const [playerId, count] of Object.entries(shares)) {
+    if (count > 0) {
+      cleaned[playerId] = count;
+    }
+  }
+  return cleaned;
+}

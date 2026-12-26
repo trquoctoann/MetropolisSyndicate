@@ -1,0 +1,189 @@
+{
+  "schemaVersion": "1.0.0",
+  "configVersion": "2.2.1",
+  "gddVersion": "2.2.1",
+  "rules": {
+    "creditCheckMode": "both_ends",
+    "antitrustRevenueBasis": "post_fee",
+    "antitrustIncludeHubs": true
+  },
+  "modules": {
+    "rolesEnabled": false,
+    "objectivesEnabled": false,
+    "politicsEnabled": false,
+    "insuranceEnabled": false,
+    "eventsEnabled": false
+  },
+  "players": {
+    "minPlayers": 4,
+    "maxPlayers": 6,
+    "initialCash": 2500,
+    "initialCreditScore": 700,
+    "minCreditScore": 300,
+    "maxCreditScore": 850,
+    "apPerYear": 3,
+    "defaultAutoFundLimit": 0
+  },
+  "years": {
+    "totalYears": 12,
+    "initialHeat": 40,
+    "initialSharesPerTile": 10000
+  },
+  "auction": {
+    "minBidNumerator": 80,
+    "minBidDenominator": 100,
+    "allowDuplicatePrimaryPerPlayer": false,
+    "allowDuplicateBackupPerPlayer": false
+  },
+  "construction": {
+    "bookLandAttractionStepNumerator": 1,
+    "bookLandAttractionStepDenominator": 20,
+    "bookBuildWeightNumerator": 70,
+    "bookBuildWeightDenominator": 100,
+    "shareIssuanceBookFloor": 100,
+    "maxActionsPerTilePerYear": 1,
+    "demolishApprovalThresholdNumerator": 1,
+    "demolishApprovalThresholdDenominator": 2
+  },
+  "map": {
+    "tileCount": 32,
+    "attractionMin": -5,
+    "attractionMax": 8,
+    "ownedHubAttractionBonus": 2,
+    "hubBasePrice": 500,
+    "corners": [
+      { "index": 0, "id": "central_bank", "name": "Ngân hàng TW" },
+      { "index": 8, "id": "city_hall", "name": "Tòa thị chính" },
+      { "index": 16, "id": "exchange", "name": "Sàn giao dịch" },
+      { "index": 24, "id": "courthouse", "name": "Tòa án" }
+    ],
+    "districts": [
+      {
+        "id": "Q1",
+        "name": "Ngoại ô",
+        "buildableTiles": [1, 2, 3, 5, 6, 7],
+        "hubTile": 4,
+        "landBasePrice": 300,
+        "kNumerator": 90,
+        "kDenominator": 100,
+        "npcDemand": 450,
+        "npcLabor": 4,
+        "npcGoodsSupply": 4,
+        "npcGoodsDemand": 4,
+        "year0Draftable": true
+      },
+      {
+        "id": "Q2",
+        "name": "Khu cảng",
+        "buildableTiles": [9, 10, 11, 13, 14, 15],
+        "hubTile": 12,
+        "landBasePrice": 400,
+        "kNumerator": 100,
+        "kDenominator": 100,
+        "npcDemand": 500,
+        "npcLabor": 4,
+        "npcGoodsSupply": 4,
+        "npcGoodsDemand": 4,
+        "year0Draftable": true
+      },
+      {
+        "id": "Q3",
+        "name": "Thương mại",
+        "buildableTiles": [17, 18, 19, 21, 22, 23],
+        "hubTile": 20,
+        "landBasePrice": 500,
+        "kNumerator": 110,
+        "kDenominator": 100,
+        "npcDemand": 550,
+        "npcLabor": 4,
+        "npcGoodsSupply": 4,
+        "npcGoodsDemand": 4,
+        "year0Draftable": false
+      },
+      {
+        "id": "Q4",
+        "name": "Trung tâm",
+        "buildableTiles": [25, 26, 27, 29, 30, 31],
+        "hubTile": 28,
+        "landBasePrice": 600,
+        "kNumerator": 125,
+        "kDenominator": 100,
+        "npcDemand": 625,
+        "npcLabor": 4,
+        "npcGoodsSupply": 4,
+        "npcGoodsDemand": 4,
+        "year0Draftable": false
+      }
+    ]
+  },
+  "buildings": {
+    "R": {
+      "type": "R",
+      "name": "Dân cư",
+      "maxLevel": 3,
+      "listPrices": [200, 350, 550],
+      "maintenance": [25, 55, 100],
+      "baseCap": [120, 240, 400],
+      "laborSupply": [3, 6, 10],
+      "laborNeed": [0, 0, 0],
+      "goodsOutput": [0, 0, 0],
+      "goodsNeed": [0, 0, 0],
+      "demandBonus": [200, 420, 700],
+      "votes": [0, 0, 0],
+      "prestigePerYear": [0, 0, 0],
+      "adjacencyEffect": [1, 1, 1],
+      "adjacencyTargetOnly": "C"
+    },
+    "I": {
+      "type": "I",
+      "name": "Công nghiệp",
+      "maxLevel": 3,
+      "listPrices": [150, 250, 400],
+      "maintenance": [30, 65, 120],
+      "baseCap": [140, 270, 440],
+      "laborSupply": [0, 0, 0],
+      "laborNeed": [2, 4, 7],
+      "goodsOutput": [3, 6, 10],
+      "goodsNeed": [0, 0, 0],
+      "demandBonus": [0, 0, 0],
+      "votes": [0, 0, 0],
+      "prestigePerYear": [0, 0, 0],
+      "adjacencyEffect": [-2, -3, -4],
+      "adjacencyTargetOnly": null
+    },
+    "C": {
+      "type": "C",
+      "name": "Thương mại",
+      "maxLevel": 3,
+      "listPrices": [300, 500, 800],
+      "maintenance": [50, 110, 200],
+      "baseCap": [170, 340, 580],
+      "laborSupply": [0, 0, 0],
+      "laborNeed": [0, 0, 0],
+      "goodsOutput": [0, 0, 0],
+      "goodsNeed": [2, 4, 7],
+      "demandBonus": [0, 0, 0],
+      "votes": [0, 0, 0],
+      "prestigePerYear": [0, 0, 0],
+      "adjacencyEffect": [0, 0, 0],
+      "adjacencyTargetOnly": null
+    },
+    "P": {
+      "type": "P",
+      "name": "Công viên",
+      "maxLevel": 2,
+      "listPrices": [150, 300],
+      "maintenance": [20, 40],
+      "baseCap": [0, 0],
+      "laborSupply": [0, 0],
+      "laborNeed": [0, 0],
+      "goodsOutput": [0, 0],
+      "goodsNeed": [0, 0],
+      "demandBonus": [80, 160],
+      "votes": [1, 2],
+      "prestigePerYear": [25, 55],
+      "adjacencyEffect": [2, 3],
+      "adjacencyTargetOnly": null
+    }
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "formatVersion": "1.0.0",
+  "seed": "metropolis-wave01-demo-seed-2026",
+  "configVersion": "2.2.1",
+  "gddVersion": "2.2.1",
+  "players": [
+    { "id": "p1", "name": "An" },
+    { "id": "p2", "name": "Binh" },
+    { "id": "p3", "name": "Chi" },
+    { "id": "p4", "name": "Dung" }
+  ],
+  "commands": [
+    { "type": "year0_draft_land", "playerId": "p1", "tileIndex": 9 },
+    { "type": "year0_draft_land", "playerId": "p4", "tileIndex": 11 },
+    { "type": "year0_draft_land", "playerId": "p3", "tileIndex": 1 },
+    { "type": "year0_draft_land_timeout", "playerId": "p2" },
+    {
+      "type": "submit_sealed_bid",
+      "playerId": "p1",
+      "primaryTile": 10,
+      "primaryBid": 400,
+      "backupTile": 13,
+      "backupBid": 500
+    },
+    {
+      "type": "submit_sealed_bid",
+      "playerId": "p4",
+      "primaryTile": 10,
+      "primaryBid": 400,
+      "backupTile": 14,
+      "backupBid": 350
+    },
+    {
+      "type": "submit_sealed_bid",
+      "playerId": "p3",
+      "primaryTile": 12,
+      "primaryBid": 500
+    },
+    {
+      "type": "submit_construction",
+      "playerId": "p1",
+      "tileIndex": 9,
+      "action": "build",
+      "buildingType": "I"
+    },
+    {
+      "type": "submit_construction",
+      "playerId": "p3",
+      "tileIndex": 1,
+      "action": "build",
+      "buildingType": "R"
+    },
+    { "type": "resolve_year_through_construction" },
+    { "type": "advance_next_year" },
+    {
+      "type": "submit_construction",
+      "playerId": "p1",
+      "tileIndex": 9,
+      "action": "upgrade"
+    },
+    {
+      "type": "submit_construction",
+      "playerId": "p4",
+      "tileIndex": 14,
+      "action": "build",
+      "buildingType": "C"
+    },
+    {
+      "type": "submit_construction",
+      "playerId": "p2",
+      "tileIndex": 2,
+      "action": "build",
+      "buildingType": "P"
+    },
+    { "type": "resolve_year_through_construction" }
+  ]
+}
