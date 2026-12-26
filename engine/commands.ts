@@ -1,4 +1,10 @@
-import { resolveSealedAuction, submitSealedBid } from './auction.ts';
+import {
+  resolveLiquidationAuctions,
+  resolveSealedAuction,
+  submitLiquidationBid,
+  submitSealedBid,
+} from './auction.ts';
+import { bankBorrow, bankRepay, buyInsurance } from './banking.ts';
 import {
   approveCoInvestment,
   recordDemolishVote,
@@ -7,27 +13,56 @@ import {
 } from './construction.ts';
 import { handleYear0DraftLand, handleYear0DraftLandTimeout } from './draft.ts';
 import { settleMarketAndDistribution } from './market.ts';
+import { rational } from './math.ts';
+import { resolveYearEnd } from './settlement.ts';
 import { appendLedger, resolveBoundConfig, transitionToYear, updatePlayer } from './state.ts';
 import type {
+  AnnualSettlementReport,
   BuildingType,
   CoInvestorInput,
   CommandError,
   CommandRecord,
   CommandResult,
   ConstructionActionKind,
+  DistrictId,
+  FinalScoringReport,
   GameCommand,
   GameConfig,
   GameState,
   LedgerEntry,
+  MarketModifiers,
+  MarketSettlementReport,
   PlayerId,
+  Rational,
+  SettleYearOptions,
+  YearEndOptions,
 } from './types.ts';
 
+export type { SettleYearOptions } from './types.ts';
+
 const VALID_BUILDING_TYPES: readonly BuildingType[] = ['R', 'I', 'C', 'P'];
+const VALID_DISTRICTS: readonly DistrictId[] = ['Q1', 'Q2', 'Q3', 'Q4'];
 const VALID_CONSTRUCTION_ACTIONS: readonly ConstructionActionKind[] = [
   'build',
   'upgrade',
   'demolish',
 ];
+
+const MAX_MODIFIER_NPC_OVERRIDE = 1_000_000;
+const MAX_RATE_ADJUSTMENT_ABS_PCT = 100;
+
+const PHASE2_ACTION_COMMAND_TYPES: ReadonlySet<GameCommand['type']> = new Set<GameCommand['type']>([
+  'set_auto_fund_limit',
+  'approve_co_investment',
+  'submit_sealed_bid',
+  'submit_liquidation_bid',
+  'close_liquidation_auctions',
+  'submit_construction',
+  'vote_demolish',
+  'bank_borrow',
+  'bank_repay',
+  'buy_insurance',
+]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -68,8 +103,374 @@ function findUnexpectedKey(
   return null;
 }
 
+function validateAndCloneRationalModifier(
+  raw: unknown,
+  label: string,
+): { readonly ok: true; readonly value: Rational } | { readonly ok: false; readonly error: CommandError } {
+  if (!isPlainRecord(raw)) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: `${label} must be a Rational object { n, d }` },
+    };
+  }
+  const extra = findUnexpectedKey(raw, ['n', 'd']);
+  if (extra !== null) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${label}` },
+    };
+  }
+  if (typeof raw.n !== 'bigint' || typeof raw.d !== 'bigint' || raw.d <= 0n || raw.n < 0n) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_COMMAND',
+        message: `${label} must have non-negative bigint numerator n and positive bigint denominator d`,
+      },
+    };
+  }
+  return { ok: true, value: rational(raw.n, raw.d) };
+}
+
+function validateAndCloneMarketModifiers(
+  raw: unknown,
+  label: string,
+): { readonly ok: true; readonly value: MarketModifiers | undefined } | { readonly ok: false; readonly error: CommandError } {
+  if (raw === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (!isPlainRecord(raw)) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: `${label} must be a plain object` },
+    };
+  }
+  const extra = findUnexpectedKey(raw, [
+    'climateSummitActive',
+    'districtPolicyMultipliers',
+    'buildingPolicyMultipliers',
+    'districtDemandEventMultipliers',
+    'tileCapacityEventMultipliers',
+    'overrideNpcLabor',
+    'overrideNpcGoodsSupply',
+  ]);
+  if (extra !== null) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${label}` },
+    };
+  }
+
+  let hasAny = false;
+  let climateSummitActive: boolean | undefined;
+  if (raw.climateSummitActive !== undefined) {
+    if (typeof raw.climateSummitActive !== 'boolean') {
+      return {
+        ok: false,
+        error: { code: 'INVALID_COMMAND', message: `${label}.climateSummitActive must be a boolean` },
+      };
+    }
+    climateSummitActive = raw.climateSummitActive;
+    hasAny = true;
+  }
+
+  let overrideNpcLabor: number | undefined;
+  if (raw.overrideNpcLabor !== undefined) {
+    if (
+      !isSafeInt(raw.overrideNpcLabor) ||
+      raw.overrideNpcLabor < 0 ||
+      raw.overrideNpcLabor > MAX_MODIFIER_NPC_OVERRIDE
+    ) {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: `${label}.overrideNpcLabor must be a safe integer in [0, ${MAX_MODIFIER_NPC_OVERRIDE}]`,
+        },
+      };
+    }
+    overrideNpcLabor = normInt(raw.overrideNpcLabor);
+    hasAny = true;
+  }
+
+  let overrideNpcGoodsSupply: number | undefined;
+  if (raw.overrideNpcGoodsSupply !== undefined) {
+    if (
+      !isSafeInt(raw.overrideNpcGoodsSupply) ||
+      raw.overrideNpcGoodsSupply < 0 ||
+      raw.overrideNpcGoodsSupply > MAX_MODIFIER_NPC_OVERRIDE
+    ) {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: `${label}.overrideNpcGoodsSupply must be a safe integer in [0, ${MAX_MODIFIER_NPC_OVERRIDE}]`,
+        },
+      };
+    }
+    overrideNpcGoodsSupply = normInt(raw.overrideNpcGoodsSupply);
+    hasAny = true;
+  }
+
+  const parseDistrictMap = (
+    src: unknown,
+    subLabel: string,
+  ):
+    | { readonly ok: true; readonly value: Partial<Record<DistrictId, Rational>> | undefined }
+    | { readonly ok: false; readonly error: CommandError } => {
+    if (src === undefined) return { ok: true, value: undefined };
+    if (!isPlainRecord(src)) {
+      return {
+        ok: false,
+        error: { code: 'INVALID_COMMAND', message: `${subLabel} must be a plain object` },
+      };
+    }
+    const out: Partial<Record<DistrictId, Rational>> = {};
+    let count = 0;
+    for (const key of Object.keys(src)) {
+      if (src[key] === undefined) continue;
+      if (!VALID_DISTRICTS.includes(key as DistrictId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Invalid district "${key}" in ${subLabel}` },
+        };
+      }
+      const checked = validateAndCloneRationalModifier(src[key], `${subLabel}.${key}`);
+      if (!checked.ok) return checked;
+      out[key as DistrictId] = checked.value;
+      count++;
+    }
+    return { ok: true, value: count > 0 ? out : undefined };
+  };
+
+  const dPol = parseDistrictMap(raw.districtPolicyMultipliers, `${label}.districtPolicyMultipliers`);
+  if (!dPol.ok) return dPol;
+  if (dPol.value !== undefined) hasAny = true;
+
+  const dDem = parseDistrictMap(
+    raw.districtDemandEventMultipliers,
+    `${label}.districtDemandEventMultipliers`,
+  );
+  if (!dDem.ok) return dDem;
+  if (dDem.value !== undefined) hasAny = true;
+
+  let bPol: Partial<Record<BuildingType, Rational>> | undefined;
+  if (raw.buildingPolicyMultipliers !== undefined) {
+    if (!isPlainRecord(raw.buildingPolicyMultipliers)) {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: `${label}.buildingPolicyMultipliers must be a plain object`,
+        },
+      };
+    }
+    const out: Partial<Record<BuildingType, Rational>> = {};
+    let count = 0;
+    for (const key of Object.keys(raw.buildingPolicyMultipliers)) {
+      const val = raw.buildingPolicyMultipliers[key];
+      if (val === undefined) continue;
+      if (!isBuildingType(key)) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_COMMAND',
+            message: `Invalid building type "${key}" in ${label}.buildingPolicyMultipliers`,
+          },
+        };
+      }
+      const checked = validateAndCloneRationalModifier(
+        val,
+        `${label}.buildingPolicyMultipliers.${key}`,
+      );
+      if (!checked.ok) return checked;
+      out[key] = checked.value;
+      count++;
+    }
+    if (count > 0) {
+      bPol = out;
+      hasAny = true;
+    }
+  }
+
+  let tCap: Record<number, Rational> | undefined;
+  if (raw.tileCapacityEventMultipliers !== undefined) {
+    if (!isPlainRecord(raw.tileCapacityEventMultipliers)) {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: `${label}.tileCapacityEventMultipliers must be a plain object`,
+        },
+      };
+    }
+    const out: Record<number, Rational> = {};
+    let count = 0;
+    for (const key of Object.keys(raw.tileCapacityEventMultipliers)) {
+      const val = raw.tileCapacityEventMultipliers[key];
+      if (val === undefined) continue;
+      if (!/^\d+$/.test(key)) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_COMMAND',
+            message: `Invalid tile index "${key}" in ${label}.tileCapacityEventMultipliers`,
+          },
+        };
+      }
+      const idx = Number(key);
+      if (!Number.isSafeInteger(idx) || idx < 0 || idx >= 32) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_COMMAND',
+            message: `Out-of-range tile index "${key}" in ${label}.tileCapacityEventMultipliers`,
+          },
+        };
+      }
+      const checked = validateAndCloneRationalModifier(
+        val,
+        `${label}.tileCapacityEventMultipliers.${key}`,
+      );
+      if (!checked.ok) return checked;
+      out[idx] = checked.value;
+      count++;
+    }
+    if (count > 0) {
+      tCap = out;
+      hasAny = true;
+    }
+  }
+
+  if (!hasAny) {
+    return { ok: true, value: undefined };
+  }
+
+  return {
+    ok: true,
+    value: {
+      ...(climateSummitActive !== undefined ? { climateSummitActive } : {}),
+      ...(dPol.value !== undefined ? { districtPolicyMultipliers: dPol.value } : {}),
+      ...(bPol !== undefined ? { buildingPolicyMultipliers: bPol } : {}),
+      ...(dDem.value !== undefined ? { districtDemandEventMultipliers: dDem.value } : {}),
+      ...(tCap !== undefined ? { tileCapacityEventMultipliers: tCap } : {}),
+      ...(overrideNpcLabor !== undefined ? { overrideNpcLabor } : {}),
+      ...(overrideNpcGoodsSupply !== undefined ? { overrideNpcGoodsSupply } : {}),
+    },
+  };
+}
+
+function validateAndCloneYearEndOptions(
+  raw: unknown,
+  label: string,
+): { readonly ok: true; readonly value: YearEndOptions | undefined } | { readonly ok: false; readonly error: CommandError } {
+  if (raw === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (!isPlainRecord(raw)) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: `${label} must be a plain object` },
+    };
+  }
+  const extra = findUnexpectedKey(raw, ['rateAdjustmentPct', 'qualifyingStimulusInRecession']);
+  if (extra !== null) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${label}` },
+    };
+  }
+
+  let hasAny = false;
+  let rateAdjustmentPct: number | undefined;
+  if (raw.rateAdjustmentPct !== undefined) {
+    if (
+      !isSafeInt(raw.rateAdjustmentPct) ||
+      raw.rateAdjustmentPct < -MAX_RATE_ADJUSTMENT_ABS_PCT ||
+      raw.rateAdjustmentPct > MAX_RATE_ADJUSTMENT_ABS_PCT
+    ) {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: `${label}.rateAdjustmentPct must be a safe integer in [-${MAX_RATE_ADJUSTMENT_ABS_PCT}, ${MAX_RATE_ADJUSTMENT_ABS_PCT}]`,
+        },
+      };
+    }
+    rateAdjustmentPct = normInt(raw.rateAdjustmentPct);
+    hasAny = true;
+  }
+
+  let qualifyingStimulusInRecession: boolean | undefined;
+  if (raw.qualifyingStimulusInRecession !== undefined) {
+    if (typeof raw.qualifyingStimulusInRecession !== 'boolean') {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: `${label}.qualifyingStimulusInRecession must be a boolean`,
+        },
+      };
+    }
+    qualifyingStimulusInRecession = raw.qualifyingStimulusInRecession;
+    hasAny = true;
+  }
+
+  if (!hasAny) {
+    return { ok: true, value: undefined };
+  }
+
+  return {
+    ok: true,
+    value: {
+      ...(rateAdjustmentPct !== undefined ? { rateAdjustmentPct } : {}),
+      ...(qualifyingStimulusInRecession !== undefined ? { qualifyingStimulusInRecession } : {}),
+    },
+  };
+}
+
+function validateAndCloneSettleYearOptions(
+  raw: unknown,
+  label: string,
+): { readonly ok: true; readonly value: SettleYearOptions | undefined } | { readonly ok: false; readonly error: CommandError } {
+  if (raw === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (!isPlainRecord(raw)) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: `${label} must be a plain object` },
+    };
+  }
+  const extra = findUnexpectedKey(raw, ['marketModifiers', 'yearEndOptions']);
+  if (extra !== null) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${label}` },
+    };
+  }
+
+  const mm = validateAndCloneMarketModifiers(raw.marketModifiers, `${label}.marketModifiers`);
+  if (!mm.ok) return mm;
+
+  const ye = validateAndCloneYearEndOptions(raw.yearEndOptions, `${label}.yearEndOptions`);
+  if (!ye.ok) return ye;
+
+  if (mm.value === undefined && ye.value === undefined) {
+    return { ok: true, value: undefined };
+  }
+
+  return {
+    ok: true,
+    value: {
+      ...(mm.value !== undefined ? { marketModifiers: mm.value } : {}),
+      ...(ye.value !== undefined ? { yearEndOptions: ye.value } : {}),
+    },
+  };
+}
+
 /**
- * Runtime structural validator and deep cloner for all Wave 01 commands.
+ * Runtime structural validator and deep cloner for all Wave 01-03 commands.
  * Rejects malformed variants, wrong field types (e.g. string tile indices, non-boolean flags,
  * unknown actions), and returns a detached snapshot immune to post-submission caller mutation.
  */
@@ -487,11 +888,125 @@ export function validateAndCloneCommand(
       };
     }
 
+    case 'bank_borrow': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'amount']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` },
+        };
+      }
+      if (!isSafeInt(raw.amount)) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_LOAN_AMOUNT',
+            message: `${type}.amount must be a safe integer`,
+          },
+        };
+      }
+      return {
+        ok: true,
+        command: { type, playerId: raw.playerId, amount: normInt(raw.amount) },
+      };
+    }
+
+    case 'bank_repay': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'amount']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` },
+        };
+      }
+      if (!isSafeInt(raw.amount)) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_REPAY_AMOUNT',
+            message: `${type}.amount must be a safe integer`,
+          },
+        };
+      }
+      return {
+        ok: true,
+        command: { type, playerId: raw.playerId, amount: normInt(raw.amount) },
+      };
+    }
+
+    case 'buy_insurance': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` },
+        };
+      }
+      return {
+        ok: true,
+        command: { type, playerId: raw.playerId },
+      };
+    }
+
+    case 'submit_liquidation_bid': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'tileIndex', 'bidAmount']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` },
+        };
+      }
+      if (!isSafeInt(raw.tileIndex)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_TILE', message: `${type}.tileIndex must be a safe integer` },
+        };
+      }
+      if (!isSafeInt(raw.bidAmount)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_BID_AMOUNT', message: `${type}.bidAmount must be a safe integer` },
+        };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          playerId: raw.playerId,
+          tileIndex: normInt(raw.tileIndex),
+          bidAmount: normInt(raw.bidAmount),
+        },
+      };
+    }
+
+    case 'close_liquidation_auctions':
     case 'resolve_auction':
     case 'resolve_construction':
     case 'resolve_year_through_construction':
-    case 'resolve_market':
-    case 'resolve_year_through_market':
     case 'advance_next_year': {
       const extra = findUnexpectedKey(raw, ['type']);
       if (extra !== null) {
@@ -501,6 +1016,55 @@ export function validateAndCloneCommand(
         };
       }
       return { ok: true, command: { type } };
+    }
+
+    case 'resolve_market':
+    case 'resolve_year_through_market': {
+      const extra = findUnexpectedKey(raw, ['type', 'modifiers']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      const checked = validateAndCloneMarketModifiers(raw.modifiers, `${type}.modifiers`);
+      if (!checked.ok) return checked;
+      return {
+        ok: true,
+        command: checked.value !== undefined ? { type, modifiers: checked.value } : { type },
+      };
+    }
+
+    case 'resolve_year_end': {
+      const extra = findUnexpectedKey(raw, ['type', 'options']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      const checked = validateAndCloneYearEndOptions(raw.options, `${type}.options`);
+      if (!checked.ok) return checked;
+      return {
+        ok: true,
+        command: checked.value !== undefined ? { type, options: checked.value } : { type },
+      };
+    }
+
+    case 'settle_year': {
+      const extra = findUnexpectedKey(raw, ['type', 'options']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      const checked = validateAndCloneSettleYearOptions(raw.options, `${type}.options`);
+      if (!checked.ok) return checked;
+      return {
+        ok: true,
+        command: checked.value !== undefined ? { type, options: checked.value } : { type },
+      };
     }
 
     default:
@@ -584,8 +1148,28 @@ function handleAdvanceNextYear(state: GameState, config: GameConfig): CommandRes
       state,
     };
   }
+  if (state.phase === 'game_over') {
+    return {
+      ok: false,
+      error: {
+        code: 'FINAL_YEAR_REACHED',
+        message: `Game has already ended at final year ${config.years.totalYears}`,
+      },
+      state,
+    };
+  }
   if (state.phase === 'phase3_after_construction') {
-    // Preserve Wave 01 construction-only path when no market settlement has occurred yet;
+    if (state.financialCycleActive || state.lastAnnualSettlement !== null) {
+      return {
+        ok: false,
+        error: {
+          code: 'YEAR_END_SETTLEMENT_REQUIRED',
+          message: `Annual settlement for year ${state.year} must run before advancing to year ${state.year + 1}`,
+        },
+        state,
+      };
+    }
+    // Preserve Wave 01 construction-only path when no market/annual settlement has occurred yet;
     // once a game uses market settlement, every subsequent year must settle its market first.
     if (state.lastMarketReport !== null) {
       return {
@@ -598,6 +1182,16 @@ function handleAdvanceNextYear(state: GameState, config: GameConfig): CommandRes
       };
     }
   } else if (state.phase === 'phase3_after_market') {
+    if (state.financialCycleActive || state.lastAnnualSettlement !== null) {
+      return {
+        ok: false,
+        error: {
+          code: 'YEAR_END_SETTLEMENT_REQUIRED',
+          message: `Annual settlement (Steps 8-12) for year ${state.year} must run before advancing to year ${state.year + 1}`,
+        },
+        state,
+      };
+    }
     if (state.lastMarketReport === null || state.lastMarketReport.year !== state.year) {
       return {
         ok: false,
@@ -608,13 +1202,24 @@ function handleAdvanceNextYear(state: GameState, config: GameConfig): CommandRes
         state,
       };
     }
+  } else if (state.phase === 'phase3_year_complete') {
+    if (state.lastAnnualSettlement === null || state.lastAnnualSettlement.year !== state.year) {
+      return {
+        ok: false,
+        error: {
+          code: 'YEAR_END_SETTLEMENT_REQUIRED',
+          message: `Missing annual settlement report for year ${state.year}`,
+        },
+        state,
+      };
+    }
   } else {
     return {
       ok: false,
       error: {
         code: 'INVALID_PHASE',
         message:
-          'Can only advance to next year after phase3_after_construction (Wave 01) or phase3_after_market (Wave 02)',
+          'Can only advance to next year after phase3_after_construction (Wave 01), phase3_after_market (Wave 02), or phase3_year_complete (Wave 03)',
       },
       state,
     };
@@ -648,17 +1253,27 @@ function executeCommandRaw(
     case 'approve_co_investment':
       return approveCoInvestment(state, command, config);
     case 'submit_sealed_bid':
-      return submitSealedBid(state, command, config);
+      return submitSealedBid(state, command);
+    case 'submit_liquidation_bid':
+      return submitLiquidationBid(state, command);
+    case 'close_liquidation_auctions':
+      return resolveLiquidationAuctions(state);
     case 'submit_construction':
       return submitConstructionOrder(state, command, config);
     case 'vote_demolish':
       return recordDemolishVote(state, command.playerId, command.tileIndex, command.approve);
+    case 'bank_borrow':
+      return bankBorrow(state, command.playerId, command.amount);
+    case 'bank_repay':
+      return bankRepay(state, command.playerId, command.amount);
+    case 'buy_insurance':
+      return buyInsurance(state, command.playerId);
     case 'resolve_auction':
-      return resolveSealedAuction(state, config);
+      return resolveSealedAuction(state);
     case 'resolve_construction':
       return resolveConstruction(state, config);
     case 'resolve_year_through_construction': {
-      const auctionRes = resolveSealedAuction(state, config);
+      const auctionRes = resolveSealedAuction(state);
       if (!auctionRes.ok) {
         return auctionRes;
       }
@@ -673,9 +1288,9 @@ function executeCommandRaw(
       return { ok: true, state: constructionRes.state, ledgerEntries: combinedEntries };
     }
     case 'resolve_market':
-      return settleMarketAndDistribution(state, config);
+      return settleMarketAndDistribution(state, undefined, command.modifiers);
     case 'resolve_year_through_market': {
-      const auctionRes = resolveSealedAuction(state, config);
+      const auctionRes = resolveSealedAuction(state);
       if (!auctionRes.ok) {
         return auctionRes;
       }
@@ -683,7 +1298,11 @@ function executeCommandRaw(
       if (!constructionRes.ok) {
         return { ok: false, error: constructionRes.error, state };
       }
-      const marketRes = settleMarketAndDistribution(constructionRes.state, config);
+      const marketRes = settleMarketAndDistribution(
+        constructionRes.state,
+        undefined,
+        command.modifiers,
+      );
       if (!marketRes.ok) {
         return { ok: false, error: marketRes.error, state };
       }
@@ -693,6 +1312,41 @@ function executeCommandRaw(
         ...marketRes.ledgerEntries,
       ];
       return { ok: true, state: marketRes.state, ledgerEntries: combinedEntries };
+    }
+    case 'resolve_year_end':
+      return resolveYearEnd(state, undefined, command.options);
+    case 'settle_year': {
+      const auctionRes = resolveSealedAuction(state);
+      if (!auctionRes.ok) {
+        return auctionRes;
+      }
+      const constructionRes = resolveConstruction(auctionRes.state, config);
+      if (!constructionRes.ok) {
+        return { ok: false, error: constructionRes.error, state };
+      }
+      const marketRes = settleMarketAndDistribution(
+        constructionRes.state,
+        undefined,
+        command.options?.marketModifiers,
+      );
+      if (!marketRes.ok) {
+        return { ok: false, error: marketRes.error, state };
+      }
+      const yearEndRes = resolveYearEnd(
+        marketRes.state,
+        undefined,
+        command.options?.yearEndOptions,
+      );
+      if (!yearEndRes.ok) {
+        return { ok: false, error: yearEndRes.error, state };
+      }
+      const combinedEntries: LedgerEntry[] = [
+        ...auctionRes.ledgerEntries,
+        ...constructionRes.ledgerEntries,
+        ...marketRes.ledgerEntries,
+        ...yearEndRes.ledgerEntries,
+      ];
+      return { ok: true, state: yearEndRes.state, ledgerEntries: combinedEntries };
     }
     case 'advance_next_year':
       return handleAdvanceNextYear(state, config);
@@ -745,5 +1399,133 @@ export function applyCommand(
       commandLog: [...state.commandLog, record],
     },
     ledgerEntries: result.ledgerEntries,
+  };
+}
+
+export type SettleYearResult =
+  | {
+      readonly ok: true;
+      readonly state: GameState;
+      readonly ledgerEntries: readonly LedgerEntry[];
+      readonly marketReport: MarketSettlementReport;
+      readonly annualReport: AnnualSettlementReport;
+      readonly finalScoring: FinalScoringReport | null;
+    }
+  | {
+      readonly ok: false;
+      readonly error: CommandError;
+      readonly state: GameState;
+    };
+
+/**
+ * Full annual settlement helper per GDD Section 11:
+ * - Requires a Year 1+ phase2_negotiation starting state.
+ * - Accepts only valid Phase 2 actions in the batch (rejects lifecycle/settlement/advance
+ *   commands atomically without mutating state even after valid earlier orders).
+ * - Always records every action and settle_year (preserving any effective options, while
+ *   treating empty options `{}` identically to omission) in commandLog so ReplayBundle
+ *   export and playback reproduce the exact state, ledger, and reports.
+ */
+export function settleYear(
+  state: GameState,
+  actions: readonly GameCommand[] = [],
+  config?: GameConfig,
+  options?: SettleYearOptions,
+): SettleYearResult {
+  const boundConfig = resolveBoundConfig(state, config);
+  if (!boundConfig.ok) {
+    return {
+      ok: false,
+      error: { code: boundConfig.code, message: boundConfig.message },
+      state,
+    };
+  }
+
+  if (state.year < 1 || state.phase !== 'phase2_negotiation') {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_PHASE',
+        message: 'settleYear requires phase2_negotiation in Year 1+',
+      },
+      state,
+    };
+  }
+
+  if (!Array.isArray(actions)) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_COMMAND',
+        message: 'settleYear actions must be an array of Phase 2 commands',
+      },
+      state,
+    };
+  }
+
+  const normalizedOptions = validateAndCloneSettleYearOptions(options, 'settleYear.options');
+  if (!normalizedOptions.ok) {
+    return { ok: false, error: normalizedOptions.error, state };
+  }
+
+  const validatedActions: GameCommand[] = [];
+  for (let i = 0; i < actions.length; i++) {
+    const checked = validateAndCloneCommand(actions[i] as unknown);
+    if (!checked.ok) {
+      return { ok: false, error: checked.error, state };
+    }
+    if (!PHASE2_ACTION_COMMAND_TYPES.has(checked.command.type)) {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_PHASE2_ACTION',
+          message: `Command "${checked.command.type}" at index ${i} is not a Phase 2 action and cannot be included in a settleYear batch`,
+        },
+        state,
+      };
+    }
+    validatedActions.push(checked.command);
+  }
+
+  let current = state;
+  const allEntries: LedgerEntry[] = [];
+
+  for (const action of validatedActions) {
+    const res = applyCommand(current, action);
+    if (!res.ok) {
+      return { ok: false, error: res.error, state };
+    }
+    if (res.state.year !== state.year || res.state.phase !== 'phase2_negotiation') {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_PHASE2_ACTION',
+          message: `Action "${action.type}" unexpectedly exited phase2_negotiation for year ${state.year}`,
+        },
+        state,
+      };
+    }
+    current = res.state;
+    allEntries.push(...res.ledgerEntries);
+  }
+
+  const settleCommand: GameCommand =
+    normalizedOptions.value !== undefined
+      ? { type: 'settle_year', options: normalizedOptions.value }
+      : { type: 'settle_year' };
+
+  const settled = applyCommand(current, settleCommand);
+  if (!settled.ok) {
+    return { ok: false, error: settled.error, state };
+  }
+  allEntries.push(...settled.ledgerEntries);
+
+  return {
+    ok: true,
+    state: settled.state,
+    ledgerEntries: allEntries,
+    marketReport: settled.state.lastMarketReport!,
+    annualReport: settled.state.lastAnnualSettlement!,
+    finalScoring: settled.state.finalScoring,
   };
 }

@@ -21,6 +21,7 @@ export function buildInitialTiles(config: GameConfig): readonly TileState[] {
       buildContractLockedUntilStep2: false,
       acquiredYear: null,
       building: null,
+      hubProfitHistory: [],
       attraction: 0,
       constructionActionYear: null,
     };
@@ -43,6 +44,7 @@ export function buildInitialTiles(config: GameConfig): readonly TileState[] {
       buildContractLockedUntilStep2: false,
       acquiredYear: null,
       building: null,
+      hubProfitHistory: [],
       attraction: 0,
       constructionActionYear: null,
     };
@@ -64,6 +66,7 @@ export function buildInitialTiles(config: GameConfig): readonly TileState[] {
         buildContractLockedUntilStep2: false,
         acquiredYear: null,
         building: null,
+        hubProfitHistory: [],
         attraction: 0,
         constructionActionYear: null,
       };

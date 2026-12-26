@@ -34,7 +34,9 @@ export type GamePhase =
   | 'phase2_negotiation'
   | 'phase3_after_auction'
   | 'phase3_after_construction'
-  | 'phase3_after_market';
+  | 'phase3_after_market'
+  | 'phase3_year_complete'
+  | 'game_over';
 
 export interface Rational {
   readonly n: bigint;
@@ -205,6 +207,13 @@ export interface PlayerState {
   readonly extraVotes: number;
   readonly bankruptcyCount: number;
   readonly loanBanYears: number;
+  readonly publicServiceYearsRemaining: number;
+  readonly chapter11EnteredYear: number | null;
+  readonly totalBankInterestPaid: number;
+  readonly successfulAudits: number;
+  readonly insurancePayoutsReceived: number;
+  readonly liquidationLotsBought: number;
+  readonly cumulativeHubRevenue: number;
   readonly apRemaining: number;
   readonly autoFundLimit: number;
   readonly role: RoleId | null;
@@ -244,17 +253,46 @@ export interface TileState {
   readonly buildContractLockedUntilStep2: boolean;
   readonly acquiredYear: number | null;
   readonly building: BuildingState | null;
+  readonly hubProfitHistory: readonly number[];
   readonly attraction: number;
   readonly constructionActionYear: number | null;
+}
+
+export interface InsurancePolicy {
+  readonly id: string;
+  readonly seq: number;
+  readonly playerId: PlayerId;
+  readonly purchasedYear: number;
+  readonly expiresYear: number;
+  readonly premiumPaid: number;
+  readonly status: 'active' | 'cancelled_limit' | 'paid' | 'expired';
 }
 
 export interface EscrowHold {
   readonly id: string;
   readonly playerId: PlayerId;
   readonly amount: number;
-  readonly purpose: 'sealed_bid' | 'construction_order' | 'construction_coinvest';
+  readonly purpose:
+    | 'sealed_bid'
+    | 'liquidation_bid'
+    | 'construction_order'
+    | 'construction_coinvest';
   readonly orderId: string;
   readonly year: number;
+}
+
+export interface LiquidationBidOrder {
+  readonly id: string;
+  readonly seq: number;
+  readonly year: number;
+  readonly playerId: PlayerId;
+  readonly tileIndex: number;
+  readonly bidAmount: number;
+  readonly holdId: string;
+  readonly status: 'pending' | 'won' | 'lost';
+  readonly sharesAcquired: number;
+  readonly paidAmount: number;
+  readonly sharkRefund: number;
 }
 
 export interface SealedBidOrder {
@@ -367,6 +405,9 @@ export type LedgerEntryKind =
   | 'auction_bid_submitted'
   | 'auction_won'
   | 'auction_lost'
+  | 'liquidation_bid_submitted'
+  | 'liquidation_lot_won'
+  | 'liquidation_lot_bid_lost'
   | 'construction_order_submitted'
   | 'construction_order_cancelled'
   | 'demolish_vote_recorded'
@@ -379,7 +420,42 @@ export type LedgerEntryKind =
   | 'market_tile_settled'
   | 'ceo_fee_paid'
   | 'tile_dividend_paid'
-  | 'tile_loss_charged';
+  | 'tile_loss_charged'
+  | 'public_service_benefit_paid'
+  | 'bank_borrowed'
+  | 'bank_repaid'
+  | 'insurance_purchased'
+  | 'insurance_cancelled_refund'
+  | 'bank_interest_charged'
+  | 'credit_score_changed'
+  | 'wealth_tax_paid'
+  | 'heat_updated'
+  | 'insurance_payout'
+  | 'rescue_borrowed'
+  | 'stake_liquidated'
+  | 'chapter11_restructuring'
+  | 'year12_insolvency_retained'
+  | 'final_scoring_completed';
+
+export interface MarketModifiers {
+  readonly climateSummitActive?: boolean;
+  readonly districtPolicyMultipliers?: Readonly<Partial<Record<DistrictId, Rational>>>;
+  readonly buildingPolicyMultipliers?: Readonly<Partial<Record<BuildingType, Rational>>>;
+  readonly districtDemandEventMultipliers?: Readonly<Partial<Record<DistrictId, Rational>>>;
+  readonly tileCapacityEventMultipliers?: Readonly<Record<number, Rational>>;
+  readonly overrideNpcLabor?: number;
+  readonly overrideNpcGoodsSupply?: number;
+}
+
+export interface YearEndOptions {
+  readonly rateAdjustmentPct?: number;
+  readonly qualifyingStimulusInRecession?: boolean;
+}
+
+export interface SettleYearOptions {
+  readonly marketModifiers?: MarketModifiers;
+  readonly yearEndOptions?: YearEndOptions;
+}
 
 export interface DistrictMarketReport {
   readonly districtId: DistrictId;
@@ -482,6 +558,82 @@ export interface MarketSettlementReport {
   readonly antitrust: AntitrustAssessment;
 }
 
+export interface PlayerAnnualSettlementDetail {
+  readonly playerId: PlayerId;
+  readonly openingBankDebt: number;
+  readonly lockedBankDebt: number;
+  readonly interestDue: number;
+  readonly cashBeforeInterest: number;
+  readonly cashAfterInterest: number;
+  readonly creditAwarded: number;
+  readonly creditScoreAfterStep8: number;
+  readonly netWorthBeforeTax: Rational;
+  readonly wealthTaxPaid: number;
+  readonly insurancePayoutReceived: number;
+  readonly rescueBorrowed: number;
+  readonly liquidatedTiles: readonly number[];
+  readonly liquidationProceeds: number;
+  readonly liquidationCreditPenalty: number;
+  readonly enteredChapter11: boolean;
+  readonly chapter11ReliefCash: number | null;
+  readonly year12InsolventRetained: boolean;
+  readonly endingCash: number;
+  readonly endingBankDebt: number;
+  readonly endingCreditScore: number;
+}
+
+export interface AnnualSettlementReport {
+  readonly year: number;
+  readonly openingHeat: number;
+  readonly closingHeat: number;
+  readonly wasRecession: boolean;
+  readonly recessionTriggered: boolean;
+  readonly nextIsRecession: boolean;
+  readonly nextMacroState: MacroState;
+  readonly constructionSpendB: number;
+  readonly netVoluntaryDebtL: number;
+  readonly cityEconomicRevenue: number;
+  readonly cityDesignCapacity: Rational;
+  readonly spendDebtHeatDelta: number;
+  readonly utilizationHeatDelta: number;
+  readonly totalWealthTaxCollected: number;
+  readonly totalInsurancePayout: number;
+  readonly players: Readonly<Record<PlayerId, PlayerAnnualSettlementDetail>>;
+}
+
+export interface TileFinalValuation {
+  readonly tileIndex: number;
+  readonly bookValue: number;
+  readonly recentProfitSum: number;
+  readonly vfinal: number;
+}
+
+export interface PlayerFinalScore {
+  readonly rank: number;
+  readonly playerId: PlayerId;
+  readonly cash: number;
+  readonly propertyValue: number;
+  readonly validReceivables: number;
+  readonly totalDebt: number;
+  readonly prestige: number;
+  readonly objectiveId: ObjectiveId | null;
+  readonly objectiveAchieved: boolean;
+  readonly objectiveBonus: number;
+  readonly bankruptcyCount: number;
+  readonly finalNetWorth: Rational;
+  readonly chapter11PenaltyPerEvent: number;
+  readonly chapter11PenaltyTotal: number;
+  readonly legacyScore: number;
+  readonly creditScore: number;
+}
+
+export interface FinalScoringReport {
+  readonly year: number;
+  readonly tileValuations: Readonly<Record<number, TileFinalValuation>>;
+  readonly rankings: readonly PlayerFinalScore[];
+  readonly players: Readonly<Record<PlayerId, PlayerFinalScore>>;
+}
+
 export interface LedgerEntry {
   readonly id: number;
   readonly year: number;
@@ -531,9 +683,16 @@ export interface GameState {
   readonly escrowHolds: readonly EscrowHold[];
   readonly coInvestorApprovals: readonly CoInvestorApproval[];
   readonly buildContractAuthorizations: readonly BuildContractAuthorization[];
+  readonly insurancePolicies: readonly InsurancePolicy[];
+  readonly phase2LockedBankDebt: Readonly<Record<PlayerId, number>> | null;
+  readonly liquidationAuctionsClosed: boolean;
   readonly sealedBids: readonly SealedBidOrder[];
+  readonly liquidationBids: readonly LiquidationBidOrder[];
   readonly constructionOrders: readonly ConstructionOrder[];
   readonly lastMarketReport: MarketSettlementReport | null;
+  readonly lastAnnualSettlement: AnnualSettlementReport | null;
+  readonly finalScoring: FinalScoringReport | null;
+  readonly financialCycleActive: boolean;
   readonly nextOrderSeq: number;
   readonly nextLedgerId: number;
   readonly ledger: readonly LedgerEntry[];
@@ -573,6 +732,15 @@ export type GameCommand =
       readonly backupBid?: number;
     }
   | {
+      readonly type: 'submit_liquidation_bid';
+      readonly playerId: PlayerId;
+      readonly tileIndex: number;
+      readonly bidAmount: number;
+    }
+  | {
+      readonly type: 'close_liquidation_auctions';
+    }
+  | {
       readonly type: 'submit_construction';
       readonly playerId: PlayerId;
       readonly tileIndex: number;
@@ -588,6 +756,20 @@ export type GameCommand =
       readonly approve: boolean;
     }
   | {
+      readonly type: 'bank_borrow';
+      readonly playerId: PlayerId;
+      readonly amount: number;
+    }
+  | {
+      readonly type: 'bank_repay';
+      readonly playerId: PlayerId;
+      readonly amount: number;
+    }
+  | {
+      readonly type: 'buy_insurance';
+      readonly playerId: PlayerId;
+    }
+  | {
       readonly type: 'resolve_auction';
     }
   | {
@@ -598,9 +780,19 @@ export type GameCommand =
     }
   | {
       readonly type: 'resolve_market';
+      readonly modifiers?: MarketModifiers;
     }
   | {
       readonly type: 'resolve_year_through_market';
+      readonly modifiers?: MarketModifiers;
+    }
+  | {
+      readonly type: 'resolve_year_end';
+      readonly options?: YearEndOptions;
+    }
+  | {
+      readonly type: 'settle_year';
+      readonly options?: SettleYearOptions;
     }
   | {
       readonly type: 'advance_next_year';

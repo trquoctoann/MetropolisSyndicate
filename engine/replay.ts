@@ -19,9 +19,16 @@ import type {
 
 export const REPLAY_FORMAT_VERSION = '1.0.0';
 
-const MARKET_COMMAND_TYPES = new Set<string>([
+const WAVE02_PLUS_COMMAND_TYPES = new Set<string>([
   'resolve_market',
   'resolve_year_through_market',
+  'bank_borrow',
+  'bank_repay',
+  'buy_insurance',
+  'submit_liquidation_bid',
+  'close_liquidation_auctions',
+  'resolve_year_end',
+  'settle_year',
 ]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -145,11 +152,11 @@ export function replayFromBundle(
     throw new Error('Invalid replay bundle: commands must be an array');
   }
 
-  const hasMarketCommand = bundle.commands.some(
+  const hasWave02PlusCommand = bundle.commands.some(
     (cmd) =>
       isPlainRecord(cmd) &&
       typeof cmd.type === 'string' &&
-      MARKET_COMMAND_TYPES.has(cmd.type),
+      WAVE02_PLUS_COMMAND_TYPES.has(cmd.type),
   );
 
   const explicitConfig =
@@ -158,9 +165,9 @@ export function replayFromBundle(
   let bundleConfig: GameConfig | undefined;
   if (bundle.config !== undefined) {
     if (isHistoricalWave01Config(bundle.config)) {
-      if (hasMarketCommand) {
+      if (hasWave02PlusCommand) {
         throw new ConfigValidationError(
-          `Historical Wave 01 config schema "${WAVE01_CONFIG_SCHEMA_VERSION}" cannot replay market commands without macro and market sections`,
+          `Historical Wave 01 config schema "${WAVE01_CONFIG_SCHEMA_VERSION}" cannot replay market or banking commands without macro and market sections`,
         );
       }
       bundleConfig = validateHistoricalWave01Config(

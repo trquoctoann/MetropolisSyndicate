@@ -25,13 +25,13 @@ import {
 import type {
   AntitrustAssessment,
   AntitrustRevenueBasis,
-  BuildingType,
   CommandResult,
   DistrictId,
   DistrictMarketReport,
   GameConfig,
   GameState,
   LedgerEntry,
+  MarketModifiers,
   MarketSettlementReport,
   PlayerAntitrustStatus,
   PlayerId,
@@ -39,6 +39,8 @@ import type {
   TileMarketReport,
   TileState,
 } from './types.ts';
+
+export type { MarketModifiers } from './types.ts';
 
 const ZERO = rational(0n, 1n);
 const ONE = rational(1n, 1n);
@@ -51,15 +53,7 @@ const DISTRICTS_CANONICAL: readonly DistrictId[] = ['Q1', 'Q2', 'Q3', 'Q4'];
 const HAMILTON_BANK_KEY = 'BANK';
 const HAMILTON_PLAYER_PREFIX = 'P:';
 
-export interface MarketModifiers {
-  readonly climateSummitActive?: boolean;
-  readonly districtPolicyMultipliers?: Readonly<Partial<Record<DistrictId, Rational>>>;
-  readonly buildingPolicyMultipliers?: Readonly<Partial<Record<BuildingType, Rational>>>;
-  readonly districtDemandEventMultipliers?: Readonly<Partial<Record<DistrictId, Rational>>>;
-  readonly tileCapacityEventMultipliers?: Readonly<Record<number, Rational>>;
-  readonly overrideNpcLabor?: number;
-  readonly overrideNpcGoodsSupply?: number;
-}
+const PUBLIC_SERVICE_ANNUAL_PAYOUT = 200;
 
 export interface AntitrustOptions {
   readonly revenueBasis?: AntitrustRevenueBasis;
@@ -349,17 +343,17 @@ export function resolveMarket(
     }
 
     const npcLabor = modifiers?.overrideNpcLabor ?? dCfg.npcLabor;
-    let laborSupInt = npcLabor;
+    let laborSupBig = BigInt(npcLabor);
     for (const r of rTiles) {
-      laborSupInt += config.buildings.R.laborSupply[r.building!.level - 1]!;
+      laborSupBig += BigInt(config.buildings.R.laborSupply[r.building!.level - 1]!);
     }
-    let laborDemInt = 0;
+    let laborDemBig = 0n;
     for (const i of iTiles) {
-      laborDemInt += config.buildings.I.laborNeed[i.building!.level - 1]!;
+      laborDemBig += BigInt(config.buildings.I.laborNeed[i.building!.level - 1]!);
     }
 
-    const laborSupply = rational(laborSupInt, 1);
-    const laborDemand = rational(laborDemInt, 1);
+    const laborSupply = rational(laborSupBig, 1n);
+    const laborDemand = rational(laborDemBig, 1n);
     const laborLocalFulfilled = minRational(laborSupply, laborDemand);
     const laborSurplus = maxRational(ZERO, subRational(laborSupply, laborDemand));
     const laborShortage = maxRational(ZERO, subRational(laborDemand, laborSupply));
@@ -479,7 +473,10 @@ export function resolveMarket(
 
   for (const d of districtWorkMap.values()) {
     const dCfg = config.map.districts.find((cfg) => cfg.id === d.districtId)!;
-    const npcSupplyCap = rational(modifiers?.overrideNpcGoodsSupply ?? dCfg.npcGoodsSupply, 1);
+    const npcSupplyCap = rational(
+      BigInt(modifiers?.overrideNpcGoodsSupply ?? dCfg.npcGoodsSupply),
+      1n,
+    );
     const npcDemandCap = rational(dCfg.npcGoodsDemand, 1);
 
     d.goodsExported =
@@ -1326,9 +1323,18 @@ export function evaluatePortfolioMarketImpact(
  */
 export function settleMarketAndDistribution(
   state: GameState,
-  config: GameConfig,
+  providedConfig?: GameConfig,
   modifiers?: MarketModifiers,
 ): CommandResult {
+  const bound = resolveBoundConfig(state, providedConfig);
+  if (!bound.ok) {
+    return {
+      ok: false,
+      error: { code: bound.code, message: bound.message },
+      state,
+    };
+  }
+  const config = bound.config;
   if (state.year < 1 || state.phase !== 'phase3_after_construction') {
     return {
       ok: false,
@@ -1347,7 +1353,28 @@ export function settleMarketAndDistribution(
   };
   const entries: LedgerEntry[] = [];
 
-  // Step 4: Award Park Prestige.
+  // Step 4: Pay active Chapter 11 public service contracts ($200/yr) and award Park Prestige.
+  for (const pid of next.playerOrder) {
+    const player = getOwnValue(next.players, pid)!;
+    if (player.publicServiceYearsRemaining <= 0) continue;
+    next = updatePlayer(next, pid, (p) => ({
+      ...p,
+      cash: p.cash + PUBLIC_SERVICE_ANNUAL_PAYOUT,
+    }));
+    const psEntry = appendLedger(next, {
+      step: 'step4_public_service',
+      kind: 'public_service_benefit_paid',
+      playerId: pid,
+      cashDelta: PUBLIC_SERVICE_ANNUAL_PAYOUT,
+      detail: {
+        amount: PUBLIC_SERVICE_ANNUAL_PAYOUT,
+        publicServiceYearsRemaining: player.publicServiceYearsRemaining,
+      },
+    });
+    next = psEntry.state;
+    entries.push(psEntry.entry);
+  }
+
   for (const tile of next.tiles) {
     const tr = report.tiles[tile.index];
     if (!tr || tile.building?.type !== 'P') continue;
@@ -1406,7 +1433,7 @@ export function settleMarketAndDistribution(
       (tile.kind === 'hub' && isTileOwned(tile));
     if (!isActiveTile) continue;
 
-    // Record P in profitHistory before CEO compensation (buildings only).
+    // Record P in profitHistory before CEO compensation (buildings and owned hubs).
     if (tile.kind === 'buildable' && tile.building !== null) {
       next = updateTile(next, tile.index, (t) => ({
         ...t,
@@ -1415,6 +1442,17 @@ export function settleMarketAndDistribution(
           profitHistory: [...t.building!.profitHistory, tr.profitP],
         },
       }));
+    } else if (tile.kind === 'hub' && isTileOwned(tile)) {
+      next = updateTile(next, tile.index, (t) => ({
+        ...t,
+        hubProfitHistory: [...t.hubProfitHistory, tr.profitP],
+      }));
+      if (tile.ownerCEO !== null && tr.postFeeRevenue > 0) {
+        next = updatePlayer(next, tile.ownerCEO, (p) => ({
+          ...p,
+          cumulativeHubRevenue: p.cumulativeHubRevenue + tr.postFeeRevenue,
+        }));
+      }
     }
 
     const settledEntry = appendLedger(next, {

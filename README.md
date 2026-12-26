@@ -1,6 +1,6 @@
-# Metropolis Syndicate · Core engine (Waves 01–02)
+# Metropolis Syndicate · Core engine (Waves 01–03)
 
-A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md) and [Wave 01 acceptance review](reviews/01-r4.md) for scope and verification status.
+A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md) and [Wave 02 review](reviews/02-r2.md) for scope and verification status.
 
 ## Run on Windows
 
@@ -13,7 +13,7 @@ npm.cmd ci
 # Check the browser engine and the entire project separately
 npm.cmd run typecheck
 
-# Run the full game test suite (Waves 01–02, including AC01–AC07, AC18, AC21, AC22 and 27-CSV checks)
+# Run the full game test suite (Waves 01–03, including AC01–AC13, AC18–AC25 and 27-CSV checks)
 npm.cmd test
 
 # Replay the Wave 01 fixed-seed construction sample
@@ -21,9 +21,12 @@ npm.cmd run example
 
 # Replay the Wave 02 multi-district market and hub transport sample
 npm.cmd run example:wave02
+
+# Replay the Wave 03 full 12-year banking, Heat, tax and Legacy scoring sample
+npm.cmd run example:wave03
 ```
 
-The sample ends in year 2 after construction. The script compares two runs and prints `REPLAY_DETERMINISTIC_OK` if they match. Independent review probes have their own command in the review report.
+The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`), the Wave 02 sample runs multi-district market settlement (`WAVE02_REPLAY_DETERMINISTIC_OK`) and the Wave 03 sample plays a complete 12-year game to final Legacy rankings (`WAVE03_12YEAR_REPLAY_OK`). Independent review probes have their own command in each review report.
 
 ## Wave 01 scope
 
@@ -48,6 +51,15 @@ The sample ends in year 2 after construction. The script compares two runs and p
 - Compute `actingCEO` administration counts `m` (operating R/I/C only, excluding hubs, parks and vacant plots; 3% step over 4 free tiles up to 30%, ceiling per tile — AC22), maintenance, tile profit `P`, profit history recording before compensation, 10% self-managed CEO fees (zero on losses), hired CEO compensation hooks, Hamilton dividend/loss distribution and Park Prestige splits.
 - Evaluate exact unrounded antitrust eligibility (`>= 35%` owned revenue under all four `pre_fee`/`post_fee` × `exclude_hub`/`include_hub` combinations independently of board hub activity, plus `>= 5/6` district majority ownership control — AC21, 249/250 hub boundary and all 27 combinations in `docs/reference/market-27.csv`), plus shared Section 4.3 portfolio profit-impact evaluation (`evaluatePortfolioMarketImpact`).
 
+## Wave 03 scope
+
+- Model bank credit (300–850), exact rational annual interest `baseRate + (850 - credit) / 50` (with Banker `-2pp` role hook), tiered `MaxDebt = floor((min(E, 5000) + 0.60 * max(0, E - 5000)) * credit / 1000)`, zero-AP Phase 2 `bank_borrow` and `bank_repay`, Phase 2 lock debt capture, Step 8 interest deduction and immediate credit reward evaluation under both `both_ends` (Section 6 default) and `start_only` (baseline) modes (AC09, AC24, AC25).
+- Collect exact progressive wealth tax `ceil(0.04 * min(4000, max(0, W - 4000)) + 0.08 * max(0, W - 8000))` in Step 9 into the city budget.
+- Update city Heat `H` and macro transitions in Step 10a using exact `bigint` / `Rational` utilization (`floor(max(0, 140 * X - 91 * D) / (5 * D))`, zero at `D = 0`), citywide net voluntary debt `L` excluding Step 10b rescue loans, recession triggers at `H >= 90` resetting `H = 15`, and recession recovery (`+10` annually plus optional `+10` qualifying stimulus, exiting at `H >= 35` — AC08, AC19, AC20, AC23).
+- Support optional Phase 2 recession insurance (`modules.insuranceEnabled`: tiered premiums `$100/$160/$240/$340`, closed at `H >= 85` or recession, policy cap `min(3, floor((bankDebt + C/I Book) / 1000))`, Phase 2 lock limit recheck cancelling newest policies first with 80% refund, `$500` Step 10a payout before Step 10b on new recession triggers, and expiration after year 2 without carrying into year 13).
+- Resolve Step 10b insolvency strictly in order: automatic rescue borrowing using post-10a macro state (immediately blocked on entering recession or under loan ban, restored upon exiting recession), forced liquidation of unpledged stakes at `floor(65% * Book * fraction)` sorted by lowest ownership fraction, lowest Book, lowest tile index (`-50` credit if liquidation cures deficit; next-year public Bank liquidation lot auctions via `submit_liquidation_bid` and Phase 2 `close_liquidation_auctions` — auto-closed before the Phase 2 banking and insurance lock on settlement paths while keeping ordinary sealed auctions in Step 1 — at the `floor(50% * Book * bankShares / totalShares)` floor transferring the Bank's entire stake with Speculation Shark 10% refund and Recession Hunter tracking, excluding terminal Year 12 lots once no future auction exists), Chapter 11 before year 12 (`cash = 400 + 50 * (12 - year)`, debt cleared, credit reset to 300, 2-year loan ban, `min(3, 12 - year)` years of `$200` Step 4 public service benefits, `+2` extra votes, durations preserved in entry year — AC10, AC11), and year 12 deficit retention without relief or new Chapter 11 (AC12).
+- Complete full 12-year settlement (`resolve_year_end`, `settle_year`, `settleYear`) with Phase 2 batch enforcement, replay-preserved settlement options, consistent opening Heat recession reset (`initialHeat >= 90`), bound-config validation on direct helpers, year-end completion guards (`YEAR_END_SETTLEMENT_REQUIRED`), Year 12 `Vfinal = floor(0.60 * Book + 0.40 * max(0, P10 + P11 + P12))` (AC13), `LegacyScore`, Guardian of Justice and state-verifiable objectives (AC25), reduced/standard Chapter 11 penalties, shared competition rankings and deterministic 12-year replay.
+
 ## Project layout
 
 `config/default-v2.2.1.json` contains the versioned game configuration. `engine/` is shared with the browser and type-checked without Node types by `tsconfig.engine.json`.
@@ -62,11 +74,15 @@ The sample ends in year 2 after construction. The script compares two runs and p
 | `shares.ts` | Ownership ratios, CEO selection, standard and auction ties, contributions and share issuance |
 | `state.ts` | Game creation, annual snapshots, holds, releases, invariants and ledger reconciliation |
 | `draft.ts` | Year 0 land selection and timeouts |
-| `auction.ts` | Sealed bid submission and settlement |
+| `banking.ts` | Credit rates, `MaxDebt`, Phase 2 borrowing/repayment, wealth tax, recession insurance, Phase 2 lock recheck and Bank liquidation lots |
+| `auction.ts` | Phase 2 lock hook, sealed bid submission and settlement |
 | `construction.ts` | Building, upgrades, demolition votes, joint funding and dilution |
-| `market.ts` | Four-district labor/goods market, hub transport, fee tracing, administration, profit allocation, antitrust eligibility and portfolio impact preview |
-| `commands.ts` | Command dispatch and atomic rejection |
+| `market.ts` | Step 4 public service benefits and park Prestige, four-district labor/goods market, hub transport, fee tracing, administration, profit allocation, antitrust eligibility and portfolio impact preview |
+| `heat.ts` | Exact utilization Heat, citywide voluntary debt `L`, annual construction spend `B` and macro cycle transitions |
+| `scoring.ts` | Year 12 tile `Vfinal`, secret objective evaluation (`guardian_of_justice` and state-verifiable cards), `LegacyScore` and shared competition rankings |
+| `settlement.ts` | Steps 8–12 annual settlement, Step 10b rescue borrowing, forced liquidation, Chapter 11 restructuring and Year 12 close |
+| `commands.ts` | Command dispatch, atomic rejection and `settleYear` full-year orchestrator |
 | `replay.ts` | Replay bundles, playback and exact JSON serialization |
 | `index.ts` | Public exports |
 
-`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the sample commands](examples/wave01-sample-replay.json). `tests/` exercises the real engine and Node adapters.
+`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), and `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json). `tests/` exercises the real engine and Node adapters.

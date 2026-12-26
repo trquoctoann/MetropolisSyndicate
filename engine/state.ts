@@ -39,6 +39,7 @@ import type {
   LedgerEntry,
   LedgerEntryKind,
   MacroState,
+  ObjectiveId,
   PlayerId,
   PlayerInput,
   PlayerState,
@@ -49,12 +50,35 @@ import type {
   YearStartSnapshot,
 } from './types.ts';
 
+const RECESSION_TRIGGER_HEAT = 90;
+const RECESSION_RESET_HEAT = 15;
+const RECESSION_EXIT_HEAT = 35;
+
 export function deriveMacroState(heat: number, isRecession: boolean): MacroState {
   if (isRecession) return 'recession';
   if (heat < 40) return 'recovery';
   if (heat < 70) return 'boom';
-  if (heat < 90) return 'overheat';
+  if (heat < RECESSION_TRIGGER_HEAT) return 'overheat';
   return 'recession';
+}
+
+function normalizeOpeningMacro(initialHeat: number): {
+  readonly heat: number;
+  readonly isRecession: boolean;
+  readonly macroState: MacroState;
+} {
+  if (initialHeat >= RECESSION_TRIGGER_HEAT) {
+    return {
+      heat: RECESSION_RESET_HEAT,
+      isRecession: true,
+      macroState: 'recession',
+    };
+  }
+  return {
+    heat: initialHeat,
+    isRecession: false,
+    macroState: deriveMacroState(initialHeat, false),
+  };
 }
 
 export function getFreeCash(player: PlayerState): number {
@@ -357,6 +381,13 @@ export function createGame(input: CreateGameInput): GameState {
       extraVotes: 0,
       bankruptcyCount: 0,
       loanBanYears: 0,
+      publicServiceYearsRemaining: 0,
+      chapter11EnteredYear: null,
+      totalBankInterestPaid: 0,
+      successfulAudits: 0,
+      insurancePayoutsReceived: 0,
+      liquidationLotsBought: 0,
+      cumulativeHubRevenue: 0,
       apRemaining: config.players.apPerYear,
       autoFundLimit: config.players.defaultAutoFundLimit,
       role: null,
@@ -369,6 +400,7 @@ export function createGame(input: CreateGameInput): GameState {
   const shuffled = shuffleDeterministic(initialRng, playerOrder);
   const draftOrder = shuffled.items;
   const tieOrder = [...draftOrder];
+  const openingMacro = normalizeOpeningMacro(config.years.initialHeat);
 
   const baseState: GameState = {
     seed: input.seed,
@@ -378,9 +410,9 @@ export function createGame(input: CreateGameInput): GameState {
     rngState: shuffled.state,
     year: 0,
     phase: 'year0_land_draft',
-    heat: config.years.initialHeat,
-    isRecession: false,
-    macroState: deriveMacroState(config.years.initialHeat, false),
+    heat: openingMacro.heat,
+    isRecession: openingMacro.isRecession,
+    macroState: openingMacro.macroState,
     publishedCityBudget: 0,
     actualCityBudget: 0,
     termOperatingBudgetDelta: 0,
@@ -394,9 +426,16 @@ export function createGame(input: CreateGameInput): GameState {
     escrowHolds: [],
     coInvestorApprovals: [],
     buildContractAuthorizations: [],
+    insurancePolicies: [],
+    phase2LockedBankDebt: null,
+    liquidationAuctionsClosed: false,
     sealedBids: [],
+    liquidationBids: [],
     constructionOrders: [],
     lastMarketReport: null,
+    lastAnnualSettlement: null,
+    finalScoring: null,
+    financialCycleActive: false,
     nextOrderSeq: 1,
     nextLedgerId: 1,
     ledger: [],
@@ -415,7 +454,9 @@ export function createGame(input: CreateGameInput): GameState {
       tieOrder,
       initialCash: config.players.initialCash,
       initialCreditScore: config.players.initialCreditScore,
-      initialHeat: config.years.initialHeat,
+      initialHeat: openingMacro.heat,
+      isRecession: openingMacro.isRecession,
+      macroState: openingMacro.macroState,
     },
   }).state;
 }
@@ -457,12 +498,16 @@ export function transitionToYear(
     ...state,
     year: nextYear,
     phase: 'phase2_negotiation',
+    macroState: deriveMacroState(state.heat, state.isRecession),
     tieOrder: nextTieOrder,
     players: updatedPlayers,
     tiles: updatedTiles,
     coInvestorApprovals: [],
     buildContractAuthorizations: [],
+    phase2LockedBankDebt: null,
+    liquidationAuctionsClosed: false,
     sealedBids: [],
+    liquidationBids: [],
     constructionOrders: [],
   };
 
@@ -536,6 +581,18 @@ export function configureScenarioTile(
   }
   if (existing.kind === 'hub' && setup.building != null) {
     throw new RangeError('Hub tile cannot have a building');
+  }
+  if (setup.building != null) {
+    const bCfg = config.buildings[setup.building.type];
+    if (
+      !Number.isSafeInteger(setup.building.level) ||
+      setup.building.level < 1 ||
+      setup.building.level > bCfg.maxLevel
+    ) {
+      throw new RangeError(
+        `Invalid level ${String(setup.building.level)} for building ${setup.building.type} (max ${bCfg.maxLevel})`,
+      );
+    }
   }
   if (setup.ceoDelegation != null) {
     if (!Object.hasOwn(state.players, setup.ceoDelegation.hiredCeo)) {
@@ -624,8 +681,18 @@ export function configureScenarioPlayer(
   patch: {
     readonly cash?: number;
     readonly creditScore?: number;
+    readonly bankDebt?: number;
     readonly autoFundLimit?: number;
     readonly role?: RoleId | null;
+    readonly secretObjective?: ObjectiveId | null;
+    readonly totalBankInterestPaid?: number;
+    readonly successfulAudits?: number;
+    readonly bankruptcyCount?: number;
+    readonly loanBanYears?: number;
+    readonly publicServiceYearsRemaining?: number;
+    readonly insurancePayoutsReceived?: number;
+    readonly liquidationLotsBought?: number;
+    readonly cumulativeHubRevenue?: number;
   },
   providedConfig?: GameConfig,
 ): GameState {
@@ -643,10 +710,49 @@ export function configureScenarioPlayer(
     patch.creditScore !== undefined
       ? assertSafeInteger(patch.creditScore, 'creditScore')
       : current.creditScore;
+  const nextBankDebt =
+    patch.bankDebt !== undefined
+      ? assertNonNegativeSafeInteger(patch.bankDebt, 'bankDebt')
+      : current.bankDebt;
   const nextAutoFund =
     patch.autoFundLimit !== undefined
       ? assertNonNegativeSafeInteger(patch.autoFundLimit, 'autoFundLimit')
       : current.autoFundLimit;
+  const nextInterestPaid =
+    patch.totalBankInterestPaid !== undefined
+      ? assertNonNegativeSafeInteger(patch.totalBankInterestPaid, 'totalBankInterestPaid')
+      : current.totalBankInterestPaid;
+  const nextSuccessfulAudits =
+    patch.successfulAudits !== undefined
+      ? assertNonNegativeSafeInteger(patch.successfulAudits, 'successfulAudits')
+      : current.successfulAudits;
+  const nextBankruptcyCount =
+    patch.bankruptcyCount !== undefined
+      ? assertNonNegativeSafeInteger(patch.bankruptcyCount, 'bankruptcyCount')
+      : current.bankruptcyCount;
+  const nextLoanBanYears =
+    patch.loanBanYears !== undefined
+      ? assertNonNegativeSafeInteger(patch.loanBanYears, 'loanBanYears')
+      : current.loanBanYears;
+  const nextPublicServiceYears =
+    patch.publicServiceYearsRemaining !== undefined
+      ? assertNonNegativeSafeInteger(
+          patch.publicServiceYearsRemaining,
+          'publicServiceYearsRemaining',
+        )
+      : current.publicServiceYearsRemaining;
+  const nextInsurancePayouts =
+    patch.insurancePayoutsReceived !== undefined
+      ? assertNonNegativeSafeInteger(patch.insurancePayoutsReceived, 'insurancePayoutsReceived')
+      : current.insurancePayoutsReceived;
+  const nextLiquidationLotsBought =
+    patch.liquidationLotsBought !== undefined
+      ? assertNonNegativeSafeInteger(patch.liquidationLotsBought, 'liquidationLotsBought')
+      : current.liquidationLotsBought;
+  const nextCumulativeHubRevenue =
+    patch.cumulativeHubRevenue !== undefined
+      ? assertNonNegativeSafeInteger(patch.cumulativeHubRevenue, 'cumulativeHubRevenue')
+      : current.cumulativeHubRevenue;
 
   if (nextCredit < config.players.minCreditScore || nextCredit > config.players.maxCreditScore) {
     throw new RangeError(`creditScore ${nextCredit} out of bounds`);
@@ -657,8 +763,19 @@ export function configureScenarioPlayer(
     ...p,
     cash: nextCash,
     creditScore: nextCredit,
+    bankDebt: nextBankDebt,
     autoFundLimit: nextAutoFund,
     role: patch.role !== undefined ? patch.role : p.role,
+    secretObjective:
+      patch.secretObjective !== undefined ? patch.secretObjective : p.secretObjective,
+    totalBankInterestPaid: nextInterestPaid,
+    successfulAudits: nextSuccessfulAudits,
+    bankruptcyCount: nextBankruptcyCount,
+    loanBanYears: nextLoanBanYears,
+    publicServiceYearsRemaining: nextPublicServiceYears,
+    insurancePayoutsReceived: nextInsurancePayouts,
+    liquidationLotsBought: nextLiquidationLotsBought,
+    cumulativeHubRevenue: nextCumulativeHubRevenue,
   }));
 
   if (cashDelta !== 0) {
@@ -824,22 +941,40 @@ export function configureScenarioMacro(
     readonly isRecession?: boolean;
   },
 ): GameState {
-  const nextHeat =
+  const rawHeat =
     patch.heat !== undefined ? assertSafeInteger(patch.heat, 'heat') : state.heat;
-  if (nextHeat < 0 || nextHeat > 100) {
-    throw new RangeError(`heat must be in [0, 100], got ${nextHeat}`);
+  if (rawHeat < 0 || rawHeat > 100) {
+    throw new RangeError(`heat must be in [0, 100], got ${rawHeat}`);
+  }
+  if (rawHeat >= RECESSION_TRIGGER_HEAT) {
+    if (patch.isRecession === false) {
+      throw new RangeError(
+        `Contradictory macro state: heat ${rawHeat} >= ${RECESSION_TRIGGER_HEAT} triggers recession reset and cannot set isRecession=false`,
+      );
+    }
+    return {
+      ...state,
+      heat: RECESSION_RESET_HEAT,
+      isRecession: true,
+      macroState: 'recession',
+    };
   }
   const nextRecession = patch.isRecession ?? state.isRecession;
+  if (nextRecession && rawHeat >= RECESSION_EXIT_HEAT) {
+    throw new RangeError(
+      `Contradictory macro state: recession requires heat < ${RECESSION_EXIT_HEAT}, got ${rawHeat}`,
+    );
+  }
   return {
     ...state,
-    heat: nextHeat,
+    heat: rawHeat,
     isRecession: nextRecession,
-    macroState: deriveMacroState(nextHeat, nextRecession),
+    macroState: deriveMacroState(rawHeat, nextRecession),
   };
 }
 
 /**
- * Strict invariant verifier for Wave 01-02 state integrity and double-entry ledger reconciliation.
+ * Strict invariant verifier for Wave 01-03 state integrity and double-entry ledger reconciliation.
  */
 export function assertStateInvariants(
   state: GameState,
@@ -935,8 +1070,25 @@ export function assertStateInvariants(
     }
     assertSafeInteger(p.cash, `cash(${playerId})`);
     assertNonNegativeSafeInteger(p.lockedCash, `lockedCash(${playerId})`);
+    assertNonNegativeSafeInteger(p.bankDebt, `bankDebt(${playerId})`);
+    assertNonNegativeSafeInteger(p.loanBanYears, `loanBanYears(${playerId})`);
+    assertNonNegativeSafeInteger(
+      p.publicServiceYearsRemaining,
+      `publicServiceYearsRemaining(${playerId})`,
+    );
     assertNonNegativeSafeInteger(p.autoFundLimit, `autoFundLimit(${playerId})`);
     assertNonNegativeSafeInteger(p.apRemaining, `apRemaining(${playerId})`);
+    if (
+      p.creditScore < config.players.minCreditScore ||
+      p.creditScore > config.players.maxCreditScore
+    ) {
+      throw new Error(`creditScore(${playerId})=${p.creditScore} out of bounds`);
+    }
+    if (state.phase === 'phase3_year_complete' && p.cash < 0) {
+      throw new Error(
+        `Player ${playerId} finished year ${state.year} with negative cash ${p.cash} before final year`,
+      );
+    }
     if (p.apRemaining > config.players.apPerYear) {
       throw new Error(`apRemaining(${playerId})=${p.apRemaining} exceeds ${config.players.apPerYear}`);
     }
@@ -1072,6 +1224,33 @@ export function assertStateInvariants(
     }
   }
 
+  // Verify liquidation bids have integer tile indices and no tile was awarded more than once in the year.
+  const wonLiqTilesThisYear = new Set<number>();
+  for (const lbid of state.liquidationBids) {
+    if (!Number.isSafeInteger(lbid.tileIndex)) {
+      throw new Error(`LiquidationBidOrder ${lbid.id} has non-integer tileIndex`);
+    }
+    if (!Number.isSafeInteger(lbid.bidAmount) || lbid.bidAmount <= 0) {
+      throw new Error(`LiquidationBidOrder ${lbid.id} has invalid bidAmount`);
+    }
+    if (lbid.status === 'won' && lbid.year === state.year) {
+      if (wonLiqTilesThisYear.has(lbid.tileIndex)) {
+        throw new Error(
+          `Liquidation lot on tile ${lbid.tileIndex} was awarded more than once in year ${state.year}`,
+        );
+      }
+      wonLiqTilesThisYear.add(lbid.tileIndex);
+    }
+    if (state.liquidationAuctionsClosed && lbid.year === state.year && lbid.status === 'pending') {
+      throw new Error(
+        `LiquidationBidOrder ${lbid.id} remained pending after liquidationAuctionsClosed=true in year ${state.year}`,
+      );
+    }
+  }
+  if (state.phase === 'year0_land_draft' && state.liquidationAuctionsClosed) {
+    throw new Error('liquidationAuctionsClosed cannot be true during year0_land_draft');
+  }
+
   // Verify all construction orders have valid explicit action kinds and contract-lock backing.
   for (const order of state.constructionOrders) {
     if (
@@ -1095,7 +1274,7 @@ export function assertStateInvariants(
     }
   }
 
-  // Reconcile city budget and player prestige against Wave 02 ledger entries.
+  // Reconcile city budget and player prestige against Wave 02-03 ledger entries.
   let reconciledCityBudget = 0;
   const reconciledPrestige = new Map<PlayerId, number>();
   for (const id of state.playerOrder) {
@@ -1108,6 +1287,12 @@ export function assertStateInvariants(
         throw new Error(`Invalid npc_spot_fee_to_city amount in ledger entry ${entry.id}`);
       }
       reconciledCityBudget += amount;
+    } else if (entry.kind === 'wealth_tax_paid') {
+      const taxDue = entry.detail.taxDue;
+      if (typeof taxDue !== 'number' || !Number.isSafeInteger(taxDue) || taxDue < 0) {
+        throw new Error(`Invalid wealth_tax_paid amount in ledger entry ${entry.id}`);
+      }
+      reconciledCityBudget += taxDue;
     } else if (entry.kind === 'park_prestige_awarded' && entry.playerId !== null) {
       const pts = entry.detail.prestigeAwarded;
       if (typeof pts !== 'number' || !Number.isSafeInteger(pts) || pts < 0) {
@@ -1134,10 +1319,14 @@ export function assertStateInvariants(
     }
   }
 
-  if (state.phase === 'phase3_after_market') {
+  if (
+    state.phase === 'phase3_after_market' ||
+    state.phase === 'phase3_year_complete' ||
+    state.phase === 'game_over'
+  ) {
     if (state.lastMarketReport === null || state.lastMarketReport.year !== state.year) {
       throw new Error(
-        `phase3_after_market in year ${state.year} requires lastMarketReport.year === ${state.year}`,
+        `${state.phase} in year ${state.year} requires lastMarketReport.year === ${state.year}`,
       );
     }
   } else if (state.lastMarketReport !== null) {
@@ -1145,6 +1334,89 @@ export function assertStateInvariants(
       throw new Error(
         `Inconsistent lastMarketReport.year (${state.lastMarketReport.year}) during year ${state.year} phase ${state.phase}`,
       );
+    }
+  }
+
+  if (state.phase === 'phase3_year_complete' || state.phase === 'game_over') {
+    if (state.lastAnnualSettlement === null || state.lastAnnualSettlement.year !== state.year) {
+      throw new Error(
+        `${state.phase} in year ${state.year} requires lastAnnualSettlement.year === ${state.year}`,
+      );
+    }
+  } else if (state.lastAnnualSettlement !== null) {
+    if (state.year < 2 || state.lastAnnualSettlement.year !== state.year - 1) {
+      throw new Error(
+        `Inconsistent lastAnnualSettlement.year (${state.lastAnnualSettlement.year}) during year ${state.year} phase ${state.phase}`,
+      );
+    }
+  }
+
+  if (state.phase === 'game_over') {
+    if (state.year !== config.years.totalYears || state.finalScoring === null) {
+      throw new Error(
+        `game_over requires year === ${config.years.totalYears} and non-null finalScoring`,
+      );
+    }
+    const stillActive = state.insurancePolicies.some((pol) => pol.status === 'active');
+    if (stillActive) {
+      throw new Error('Active insurance policies cannot carry beyond final year settlement');
+    }
+  } else if (state.finalScoring !== null) {
+    throw new Error(`finalScoring must be null prior to game_over (phase=${state.phase})`);
+  }
+
+  if (
+    state.heat < 0 ||
+    state.heat >= RECESSION_TRIGGER_HEAT ||
+    !Number.isSafeInteger(state.heat)
+  ) {
+    throw new Error(
+      `heat must be an integer in [0, ${RECESSION_TRIGGER_HEAT - 1}] (reaching ${RECESSION_TRIGGER_HEAT} resets to ${RECESSION_RESET_HEAT} with isRecession=true), got ${String(state.heat)}`,
+    );
+  }
+  if (state.isRecession && state.heat >= RECESSION_EXIT_HEAT) {
+    throw new Error(
+      `Contradictory recession state: isRecession=true requires heat < ${RECESSION_EXIT_HEAT}, got ${state.heat}`,
+    );
+  }
+  if (state.isRecession !== (state.macroState === 'recession')) {
+    throw new Error(
+      `Contradictory macro state: isRecession=${String(state.isRecession)} disagrees with macroState="${state.macroState}"`,
+    );
+  }
+  const expectedMacro = deriveMacroState(state.heat, state.isRecession);
+  if (state.macroState !== expectedMacro) {
+    throw new Error(
+      `macroState="${state.macroState}" does not match derived macro state "${expectedMacro}" (heat=${state.heat}, isRecession=${String(state.isRecession)})`,
+    );
+  }
+
+  const policyIds = new Set<string>();
+  for (const pol of state.insurancePolicies) {
+    if (policyIds.has(pol.id)) {
+      throw new Error(`Duplicate insurance policy id: ${pol.id}`);
+    }
+    policyIds.add(pol.id);
+    if (!Object.hasOwn(state.players, pol.playerId)) {
+      throw new Error(`Insurance policy ${pol.id} references unknown player ${pol.playerId}`);
+    }
+    assertPositiveSafeInteger(pol.premiumPaid, `insurancePolicy.premiumPaid(${pol.id})`);
+    if (pol.expiresYear > config.years.totalYears || pol.expiresYear < pol.purchasedYear) {
+      throw new Error(
+        `Insurance policy ${pol.id} has invalid active window [${pol.purchasedYear}, ${pol.expiresYear}]`,
+      );
+    }
+  }
+
+  if (state.phase === 'phase2_negotiation' && state.phase2LockedBankDebt !== null) {
+    throw new Error('phase2LockedBankDebt must be null during phase2_negotiation');
+  }
+  if (state.phase2LockedBankDebt !== null) {
+    for (const pid of state.playerOrder) {
+      const locked = getOwnValue(state.phase2LockedBankDebt, pid);
+      if (locked === undefined || !Number.isSafeInteger(locked) || locked < 0) {
+        throw new Error(`Invalid phase2LockedBankDebt for player ${pid}: ${String(locked)}`);
+      }
     }
   }
 

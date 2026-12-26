@@ -1,0 +1,95 @@
+{
+  "formatVersion": "1.0.0",
+  "seed": "metropolis-wave03-12year-seed-2026",
+  "configVersion": "2.2.1",
+  "gddVersion": "2.2.1",
+  "players": [
+    { "id": "p1", "name": "An" },
+    { "id": "p2", "name": "Binh" },
+    { "id": "p3", "name": "Chi" },
+    { "id": "p4", "name": "Dung" }
+  ],
+  "commands": [
+    { "type": "year0_draft_land", "playerId": "p2", "tileIndex": 1 },
+    { "type": "year0_draft_land", "playerId": "p4", "tileIndex": 6 },
+    { "type": "year0_draft_land", "playerId": "p3", "tileIndex": 9 },
+    { "type": "year0_draft_land", "playerId": "p1", "tileIndex": 11 },
+
+    { "type": "submit_construction", "playerId": "p2", "tileIndex": 1, "action": "build", "buildingType": "R" },
+    { "type": "submit_sealed_bid", "playerId": "p2", "primaryTile": 4, "primaryBid": 450 },
+    { "type": "submit_construction", "playerId": "p4", "tileIndex": 6, "action": "build", "buildingType": "C" },
+    { "type": "submit_sealed_bid", "playerId": "p4", "primaryTile": 2, "primaryBid": 400 },
+    { "type": "submit_construction", "playerId": "p3", "tileIndex": 9, "action": "build", "buildingType": "R" },
+    { "type": "submit_sealed_bid", "playerId": "p3", "primaryTile": 12, "primaryBid": 450 },
+    { "type": "bank_borrow", "playerId": "p1", "amount": 250 },
+    { "type": "submit_construction", "playerId": "p1", "tileIndex": 11, "action": "build", "buildingType": "I" },
+    { "type": "submit_sealed_bid", "playerId": "p1", "primaryTile": 13, "primaryBid": 360 },
+    { "type": "settle_year" },
+    { "type": "advance_next_year" },
+
+    { "type": "bank_borrow", "playerId": "p1", "amount": 250 },
+    { "type": "submit_construction", "playerId": "p1", "tileIndex": 11, "action": "upgrade" },
+    { "type": "submit_construction", "playerId": "p1", "tileIndex": 13, "action": "build", "buildingType": "C" },
+    { "type": "submit_construction", "playerId": "p2", "tileIndex": 1, "action": "upgrade" },
+    { "type": "submit_sealed_bid", "playerId": "p2", "primaryTile": 3, "primaryBid": 400 },
+    { "type": "submit_construction", "playerId": "p4", "tileIndex": 2, "action": "build", "buildingType": "P" },
+    { "type": "submit_construction", "playerId": "p4", "tileIndex": 6, "action": "upgrade" },
+    { "type": "submit_construction", "playerId": "p3", "tileIndex": 9, "action": "upgrade" },
+    { "type": "submit_sealed_bid", "playerId": "p3", "primaryTile": 14, "primaryBid": 350 },
+    { "type": "resolve_auction" },
+    { "type": "resolve_construction" },
+    { "type": "resolve_market" },
+    { "type": "resolve_year_end" },
+    { "type": "advance_next_year" },
+
+    { "type": "bank_borrow", "playerId": "p2", "amount": 450 },
+    { "type": "submit_construction", "playerId": "p2", "tileIndex": 3, "action": "build", "buildingType": "I" },
+    { "type": "submit_construction", "playerId": "p3", "tileIndex": 14, "action": "build", "buildingType": "I" },
+    { "type": "settle_year" },
+    { "type": "advance_next_year" },
+
+    { "type": "submit_construction", "playerId": "p1", "tileIndex": 13, "action": "upgrade" },
+    { "type": "submit_construction", "playerId": "p4", "tileIndex": 2, "action": "upgrade" },
+    { "type": "settle_year" },
+    { "type": "advance_next_year" },
+
+    { "type": "bank_repay", "playerId": "p1", "amount": 100 },
+    { "type": "submit_construction", "playerId": "p2", "tileIndex": 3, "action": "upgrade" },
+    { "type": "submit_construction", "playerId": "p3", "tileIndex": 14, "action": "upgrade" },
+    { "type": "settle_year" },
+    { "type": "advance_next_year" },
+
+    { "type": "bank_repay", "playerId": "p2", "amount": 50 },
+    { "type": "submit_construction", "playerId": "p1", "tileIndex": 11, "action": "upgrade" },
+    { "type": "submit_sealed_bid", "playerId": "p4", "primaryTile": 5, "primaryBid": 400 },
+    { "type": "settle_year" },
+    { "type": "advance_next_year" },
+
+    { "type": "submit_construction", "playerId": "p4", "tileIndex": 5, "action": "build", "buildingType": "R" },
+    { "type": "submit_construction", "playerId": "p3", "tileIndex": 9, "action": "upgrade" },
+    { "type": "settle_year" },
+    { "type": "advance_next_year" },
+
+    { "type": "submit_construction", "playerId": "p2", "tileIndex": 1, "action": "upgrade" },
+    { "type": "submit_construction", "playerId": "p1", "tileIndex": 13, "action": "upgrade" },
+    { "type": "settle_year" },
+    { "type": "advance_next_year" },
+
+    { "type": "submit_construction", "playerId": "p4", "tileIndex": 6, "action": "upgrade" },
+    { "type": "submit_construction", "playerId": "p3", "tileIndex": 14, "action": "upgrade" },
+    { "type": "settle_year" },
+    { "type": "advance_next_year" },
+
+    { "type": "bank_repay", "playerId": "p1", "amount": 400 },
+    { "type": "submit_construction", "playerId": "p2", "tileIndex": 3, "action": "upgrade" },
+    { "type": "settle_year" },
+    { "type": "advance_next_year" },
+
+    { "type": "bank_repay", "playerId": "p2", "amount": 400 },
+    { "type": "submit_construction", "playerId": "p4", "tileIndex": 5, "action": "upgrade" },
+    { "type": "settle_year" },
+    { "type": "advance_next_year" },
+
+    { "type": "settle_year" }
+  ]
+}
