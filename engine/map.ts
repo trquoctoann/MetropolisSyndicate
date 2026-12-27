@@ -24,6 +24,8 @@ export function buildInitialTiles(config: GameConfig): readonly TileState[] {
       hubProfitHistory: [],
       attraction: 0,
       constructionActionYear: null,
+      securityUntilYear: null,
+      strikeImmuneUntilYear: null,
     };
   }
 
@@ -47,6 +49,8 @@ export function buildInitialTiles(config: GameConfig): readonly TileState[] {
       hubProfitHistory: [],
       attraction: 0,
       constructionActionYear: null,
+      securityUntilYear: null,
+      strikeImmuneUntilYear: null,
     };
 
     for (const tileIdx of district.buildableTiles) {
@@ -69,6 +73,8 @@ export function buildInitialTiles(config: GameConfig): readonly TileState[] {
         hubProfitHistory: [],
         attraction: 0,
         constructionActionYear: null,
+        securityUntilYear: null,
+        strikeImmuneUntilYear: null,
       };
     }
   }

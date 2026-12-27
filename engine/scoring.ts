@@ -203,7 +203,10 @@ export function evaluateObjective(
       achieved = player.liquidationLotsBought >= 2 || player.insurancePayoutsReceived >= 1;
       break;
     }
-    case 'supreme_leader':
+    case 'supreme_leader': {
+      achieved = player.supremeLeaderQualified;
+      break;
+    }
     case 'city_creditor':
     case 'professional_manager': {
       achieved = false;

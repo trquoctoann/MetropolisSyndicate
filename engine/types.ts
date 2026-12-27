@@ -34,6 +34,7 @@ export type GamePhase =
   | 'phase2_negotiation'
   | 'phase3_after_auction'
   | 'phase3_after_construction'
+  | 'phase3_after_covert'
   | 'phase3_after_market'
   | 'phase3_year_complete'
   | 'game_over';
@@ -211,6 +212,9 @@ export interface PlayerState {
   readonly chapter11EnteredYear: number | null;
   readonly totalBankInterestPaid: number;
   readonly successfulAudits: number;
+  readonly supremeLeaderQualified: boolean;
+  readonly consecutiveMayorTerms: number;
+  readonly antitrustMonitored: boolean;
   readonly insurancePayoutsReceived: number;
   readonly liquidationLotsBought: number;
   readonly cumulativeHubRevenue: number;
@@ -256,6 +260,8 @@ export interface TileState {
   readonly hubProfitHistory: readonly number[];
   readonly attraction: number;
   readonly constructionActionYear: number | null;
+  readonly securityUntilYear: number | null;
+  readonly strikeImmuneUntilYear: number | null;
 }
 
 export interface InsurancePolicy {
@@ -276,7 +282,9 @@ export interface EscrowHold {
     | 'sealed_bid'
     | 'liquidation_bid'
     | 'construction_order'
-    | 'construction_coinvest';
+    | 'construction_coinvest'
+    | 'covert_action'
+    | 'election_campaign';
   readonly orderId: string;
   readonly year: number;
 }
@@ -287,6 +295,7 @@ export interface LiquidationBidOrder {
   readonly year: number;
   readonly playerId: PlayerId;
   readonly tileIndex: number;
+  readonly lotId: string;
   readonly bidAmount: number;
   readonly holdId: string;
   readonly status: 'pending' | 'won' | 'lost';
@@ -369,6 +378,143 @@ export interface ConstructionOrder {
     | 'cancelled_insufficient_votes';
 }
 
+export interface PolicyTarget {
+  readonly targetType: 'district' | 'building';
+  readonly target: DistrictId | BuildingType;
+}
+
+export type MayorDecreeInput =
+  | {
+      readonly kind: 'subsidy';
+      readonly targetType: 'district' | 'building';
+      readonly target: DistrictId | BuildingType;
+    }
+  | {
+      readonly kind: 'inspection';
+      readonly targetType: 'district' | 'building';
+      readonly target: DistrictId | BuildingType;
+    }
+  | {
+      readonly kind: 'stimulus';
+      readonly amount: number;
+    }
+  | {
+      readonly kind: 'rate_adjustment';
+      readonly deltaPct: 2 | -2;
+    }
+  | {
+      readonly kind: 'embezzlement';
+      readonly amount: number;
+    };
+
+export interface ElectionBallotOrder {
+  readonly year: number;
+  readonly voterId: PlayerId;
+  readonly candidateId: PlayerId;
+  readonly campaignSpend: number;
+  readonly holdId: string | null;
+}
+
+export interface EmbezzlementRecord {
+  readonly id: string;
+  readonly termId: number;
+  readonly year: number;
+  readonly mayorId: PlayerId;
+  readonly amount: number;
+  readonly audited: boolean;
+}
+
+export interface PoliticalTermState {
+  readonly termId: number;
+  readonly mayorId: PlayerId;
+  readonly startYear: number;
+  readonly scheduledEndYear: number;
+  readonly isSpecialTerm: boolean;
+  readonly baselineCityRevenue: number;
+  readonly operatingBudgetDelta: number;
+  readonly embezzlementTotal: number;
+  readonly auditedEmbezzlementTotal: number;
+  readonly closed: boolean;
+  readonly closedYear: number | null;
+  readonly removedMidterm: boolean;
+  readonly qualifiedForSupremeLeader: boolean;
+  readonly mediaMogulInspected: boolean;
+  readonly mediaMogulSnapshot: readonly EmbezzlementRecord[] | null;
+}
+
+export interface MayorDecreeOrder {
+  readonly id: string;
+  readonly seq: number;
+  readonly year: number;
+  readonly termId: number;
+  readonly mayorId: PlayerId;
+  readonly category: 'major' | 'minor';
+  readonly decree: MayorDecreeInput;
+  readonly reservedBudget: number;
+  readonly vetoable: boolean;
+  readonly vetoVotes: Readonly<Record<PlayerId, boolean>>;
+  readonly status: 'pending_veto' | 'enacted' | 'vetoed';
+  readonly actualSpend: number;
+}
+
+export interface ActivePolicyEffects {
+  readonly subsidyTarget: PolicyTarget | null;
+  readonly inspectionTarget: PolicyTarget | null;
+  readonly rateAdjustmentPct: number;
+  readonly stimulusActualPayout: number;
+  readonly qualifyingStimulusInRecession: boolean;
+}
+
+export type CovertActionInput =
+  | {
+      readonly kind: 'security';
+      readonly tileIndex: number;
+    }
+  | {
+      readonly kind: 'strike';
+      readonly tileIndex: number;
+    }
+  | {
+      readonly kind: 'audit';
+    }
+  | {
+      readonly kind: 'no_confidence';
+    }
+  | {
+      readonly kind: 'antitrust';
+      readonly defendantId: PlayerId;
+    };
+
+export interface CovertOrder {
+  readonly id: string;
+  readonly seq: number;
+  readonly year: number;
+  readonly playerId: PlayerId;
+  readonly action: CovertActionInput;
+  readonly feePaid: number;
+  readonly holdId: string | null;
+  readonly votes: Readonly<Record<PlayerId, boolean>>;
+  readonly status:
+    | 'pending'
+    | 'executed'
+    | 'blocked_by_security'
+    | 'clean_audit'
+    | 'failed_vote'
+    | 'cancelled_ceo_change'
+    | 'refunded_duplicate'
+    | 'skipped_no_mayor';
+}
+
+export interface AntitrustForcedLot {
+  readonly id: string;
+  readonly filedYear: number;
+  readonly auctionYear: number;
+  readonly defendantId: PlayerId;
+  readonly tileIndex: number;
+  readonly sharesLocked: number;
+  readonly status: 'pending_auction' | 'sold_to_player' | 'bought_by_bank';
+}
+
 export interface YearStartPlayerSnapshot {
   readonly playerId: PlayerId;
   readonly netWorth: Rational;
@@ -435,7 +581,37 @@ export type LedgerEntryKind =
   | 'stake_liquidated'
   | 'chapter11_restructuring'
   | 'year12_insolvency_retained'
-  | 'final_scoring_completed';
+  | 'final_scoring_completed'
+  | 'scenario_budget_adjusted'
+  | 'election_ballot_submitted'
+  | 'campaign_funds_paid'
+  | 'election_resolved'
+  | 'term_opened'
+  | 'term_closed'
+  | 'mayor_decree_issued'
+  | 'veto_vote_recorded'
+  | 'mayor_decree_enacted'
+  | 'mayor_decree_vetoed'
+  | 'decree_subsidy_paid'
+  | 'decree_stimulus_paid'
+  | 'mayor_embezzled'
+  | 'budget_reconciled'
+  | 'embezzlement_log_inspected'
+  | 'covert_order_submitted'
+  | 'covert_order_cancelled'
+  | 'covert_order_refunded'
+  | 'security_activated'
+  | 'security_blocked_strike'
+  | 'strike_executed'
+  | 'audit_clean'
+  | 'audit_mayor_removed'
+  | 'audit_reward_paid'
+  | 'audit_city_penalty_paid'
+  | 'no_confidence_vote_recorded'
+  | 'no_confidence_passed'
+  | 'antitrust_vote_recorded'
+  | 'antitrust_forced_sale_ordered'
+  | 'antitrust_lot_settled';
 
 export interface MarketModifiers {
   readonly climateSummitActive?: boolean;
@@ -686,10 +862,31 @@ export interface GameState {
   readonly insurancePolicies: readonly InsurancePolicy[];
   readonly phase2LockedBankDebt: Readonly<Record<PlayerId, number>> | null;
   readonly liquidationAuctionsClosed: boolean;
+  readonly electionPending: boolean;
+  readonly electionResolved: boolean;
+  readonly pendingSpecialElection: boolean;
+  readonly publicDecreeWindowClosed: boolean;
+  readonly mayorNegotiationStarted: boolean;
+  readonly vetoWindowClosed: boolean;
+  readonly previousYearCityRevenue: number;
+  readonly nextTermId: number;
+  readonly activeTerm: PoliticalTermState | null;
+  readonly completedTerms: readonly PoliticalTermState[];
+  readonly lastInspectionTarget: PolicyTarget | null;
+  readonly activePolicyEffects: ActivePolicyEffects;
+  readonly electionBallots: readonly ElectionBallotOrder[];
+  readonly mayorDecrees: readonly MayorDecreeOrder[];
+  readonly embezzlementLog: readonly EmbezzlementRecord[];
+  readonly covertOrders: readonly CovertOrder[];
+  readonly noConfidenceVotes: Readonly<Record<PlayerId, boolean>>;
+  readonly antitrustVotes: Readonly<Record<PlayerId, Readonly<Record<PlayerId, boolean>>>>;
+  readonly struckTilesThisYear: readonly number[];
+  readonly antitrustForcedLots: readonly AntitrustForcedLot[];
   readonly sealedBids: readonly SealedBidOrder[];
   readonly liquidationBids: readonly LiquidationBidOrder[];
   readonly constructionOrders: readonly ConstructionOrder[];
   readonly lastMarketReport: MarketSettlementReport | null;
+  readonly lastYearEndAntitrust: AntitrustAssessment | null;
   readonly lastAnnualSettlement: AnnualSettlementReport | null;
   readonly finalScoring: FinalScoringReport | null;
   readonly financialCycleActive: boolean;
@@ -735,6 +932,7 @@ export type GameCommand =
       readonly type: 'submit_liquidation_bid';
       readonly playerId: PlayerId;
       readonly tileIndex: number;
+      readonly lotId?: string;
       readonly bidAmount: number;
     }
   | {
@@ -770,10 +968,56 @@ export type GameCommand =
       readonly playerId: PlayerId;
     }
   | {
+      readonly type: 'submit_election_bid';
+      readonly playerId: PlayerId;
+      readonly candidateId: PlayerId;
+      readonly campaignSpend: number;
+    }
+  | {
+      readonly type: 'resolve_election';
+    }
+  | {
+      readonly type: 'issue_mayor_decree';
+      readonly playerId: PlayerId;
+      readonly decree: MayorDecreeInput;
+    }
+  | {
+      readonly type: 'vote_veto';
+      readonly playerId: PlayerId;
+      readonly decreeId: string;
+      readonly approve: boolean;
+    }
+  | {
+      readonly type: 'close_veto_window';
+    }
+  | {
+      readonly type: 'submit_covert_action';
+      readonly playerId: PlayerId;
+      readonly action: CovertActionInput;
+    }
+  | {
+      readonly type: 'vote_no_confidence';
+      readonly playerId: PlayerId;
+      readonly approve: boolean;
+    }
+  | {
+      readonly type: 'vote_antitrust';
+      readonly playerId: PlayerId;
+      readonly defendantId: PlayerId;
+      readonly approve: boolean;
+    }
+  | {
+      readonly type: 'inspect_embezzlement_log';
+      readonly playerId: PlayerId;
+    }
+  | {
       readonly type: 'resolve_auction';
     }
   | {
       readonly type: 'resolve_construction';
+    }
+  | {
+      readonly type: 'resolve_covert';
     }
   | {
       readonly type: 'resolve_year_through_construction';

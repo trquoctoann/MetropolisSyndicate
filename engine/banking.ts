@@ -298,6 +298,16 @@ export function bankBorrow(
       state,
     };
   }
+  if (state.electionPending && !state.electionResolved) {
+    return {
+      ok: false,
+      error: {
+        code: 'ELECTION_PENDING',
+        message: 'Phase 1 election must resolve before Phase 2 bank borrowing',
+      },
+      state,
+    };
+  }
   const player = getOwnValue(state.players, playerId);
   if (!player) {
     return {
@@ -355,7 +365,12 @@ export function bankBorrow(
     cash: p.cash + amount,
     bankDebt: p.bankDebt + amount,
   }));
-  next = { ...next, financialCycleActive: true };
+  next = {
+    ...next,
+    financialCycleActive: true,
+    mayorNegotiationStarted:
+      next.mayorNegotiationStarted || next.activeTerm?.mayorId === playerId,
+  };
 
   const entry = appendLedger(next, {
     step: 'phase2_bank_borrow',
@@ -382,6 +397,16 @@ export function bankRepay(
       error: {
         code: 'INVALID_PHASE',
         message: 'Voluntary principal repayment is only allowed during Phase 2 of Year 1+',
+      },
+      state,
+    };
+  }
+  if (state.electionPending && !state.electionResolved) {
+    return {
+      ok: false,
+      error: {
+        code: 'ELECTION_PENDING',
+        message: 'Phase 1 election must resolve before Phase 2 bank repayment',
       },
       state,
     };
@@ -430,7 +455,12 @@ export function bankRepay(
     cash: p.cash - amount,
     bankDebt: p.bankDebt - amount,
   }));
-  next = { ...next, financialCycleActive: true };
+  next = {
+    ...next,
+    financialCycleActive: true,
+    mayorNegotiationStarted:
+      next.mayorNegotiationStarted || next.activeTerm?.mayorId === playerId,
+  };
 
   const entry = appendLedger(next, {
     step: 'phase2_bank_repay',
@@ -471,6 +501,16 @@ export function buyInsurance(
       error: {
         code: 'INVALID_PHASE',
         message: 'Recession insurance can only be purchased during Phase 2 of Year 1+',
+      },
+      state,
+    };
+  }
+  if (state.electionPending && !state.electionResolved) {
+    return {
+      ok: false,
+      error: {
+        code: 'ELECTION_PENDING',
+        message: 'Phase 1 election must resolve before Phase 2 insurance purchases',
       },
       state,
     };
@@ -518,8 +558,9 @@ export function buyInsurance(
     };
   }
 
-  const seq = state.nextOrderSeq;
-  const policyId = `ins-y${state.year}-${seq}`;
+  const pIdx = state.playerOrder.indexOf(playerId);
+  const seq = state.insurancePolicies.filter((pol) => pol.playerId === playerId).length + 1;
+  const policyId = `ins-y${state.year}-p${pIdx}-${seq}`;
   const expiresYear = Math.min(config.years.totalYears, state.year + 1);
   const policy: InsurancePolicy = {
     id: policyId,
@@ -537,9 +578,10 @@ export function buyInsurance(
   }));
   next = {
     ...next,
-    nextOrderSeq: seq + 1,
     insurancePolicies: [...next.insurancePolicies, policy],
     financialCycleActive: true,
+    mayorNegotiationStarted:
+      next.mayorNegotiationStarted || next.activeTerm?.mayorId === playerId,
   };
 
   const entry = appendLedger(next, {
@@ -638,6 +680,7 @@ export function lockPhase2BankingAndInsurance(
 }
 
 export interface BankLiquidationLot {
+  readonly lotId: string;
   readonly tileIndex: number;
   readonly bankShares: number;
   readonly totalShares: number;
@@ -678,6 +721,7 @@ export function getBankLiquidationLots(
       `bankAuctionFloor(${tile.index})`,
     );
     lots.push({
+      lotId: `bank-lot-t${tile.index}`,
       tileIndex: tile.index,
       bankShares: tile.bankShares,
       totalShares: tile.totalShares,

@@ -1,10 +1,19 @@
 import { getBankLiquidationLots, lockPhase2BankingAndInsurance } from './banking.ts';
 import { applyActingCeoChange } from './construction.ts';
-import { isTileOwned, recomputeAllAttractions } from './map.ts';
-import { ceilRatio, floorRatio } from './math.ts';
+import { computeTileBookValue, isTileOwned, recomputeAllAttractions } from './map.ts';
+import {
+  addRational,
+  ceilRatio,
+  floorRatio,
+  floorRational,
+  rational,
+  toSafeNumber,
+} from './math.ts';
+import { finalizePhase2PoliticsBeforeLock } from './politics.ts';
 import {
   compareAuctionTieBreak,
   getOwnValue,
+  getPlayerShares,
   normalizeSharesRecord,
   resolveOwnerCEO,
 } from './shares.ts';
@@ -58,6 +67,16 @@ export function submitSealedBid(
       error: {
         code: 'INVALID_PHASE',
         message: 'Sealed bids can only be submitted during Phase 2 of Year 1+',
+      },
+      state,
+    };
+  }
+  if (state.electionPending && !state.electionResolved) {
+    return {
+      ok: false,
+      error: {
+        code: 'ELECTION_PENDING',
+        message: 'Phase 1 election must resolve before Phase 2 sealed bids',
       },
       state,
     };
@@ -286,8 +305,11 @@ export function submitSealedBid(
     };
   }
 
-  const seq = state.nextOrderSeq;
-  const orderId = `bid-y${state.year}-${seq}`;
+  const pIdx = state.playerOrder.indexOf(input.playerId);
+  const seq =
+    state.sealedBids.filter((b) => b.year === state.year && b.playerId === input.playerId).length +
+    1;
+  const orderId = `bid-y${state.year}-p${pIdx}-${seq}`;
 
   const entries: LedgerEntry[] = [];
   let next = updatePlayer(state, input.playerId, (p) => ({
@@ -334,8 +356,9 @@ export function submitSealedBid(
 
   next = {
     ...next,
-    nextOrderSeq: seq + 1,
     sealedBids: [...next.sealedBids, bidOrder],
+    mayorNegotiationStarted:
+      next.mayorNegotiationStarted || next.activeTerm?.mayorId === input.playerId,
   };
 
   const submitEntry = appendLedger(next, {
@@ -361,13 +384,15 @@ export function submitSealedBid(
 export interface SubmitLiquidationBidInput {
   readonly playerId: PlayerId;
   readonly tileIndex: number;
+  readonly lotId?: string;
   readonly bidAmount: number;
 }
 
 /**
- * Submits a Phase 2 public liquidation auction bid for the Bank's entire stake in a tile
- * (GDD Section 9.10b.3). Separate from ordinary unowned-land sealed bids; costs 1 AP and
- * locks the bid amount in escrow at or above floor(50% * Book * bankShares / totalShares).
+ * Submits a Phase 2 public liquidation auction bid for one specific public lot on a tile
+ * (Bank liquidation lot per GDD Section 9.10b.3 or due antitrust forced-sale lot per GDD Section 8).
+ * Optional `lotId` resolves unambiguously when only one eligible lot exists on the tile and rejects
+ * atomically with `AMBIGUOUS_LIQUIDATION_LOT` when multiple eligible lots share the same tile.
  */
 export function submitLiquidationBid(
   state: GameState,
@@ -384,6 +409,16 @@ export function submitLiquidationBid(
       error: {
         code: 'INVALID_PHASE',
         message: 'Bank liquidation bids can only be submitted during Phase 2 of Year 1+',
+      },
+      state,
+    };
+  }
+  if (state.electionPending && !state.electionResolved) {
+    return {
+      ok: false,
+      error: {
+        code: 'ELECTION_PENDING',
+        message: 'Phase 1 election must resolve before Phase 2 public liquidation auctions',
       },
       state,
     };
@@ -427,24 +462,134 @@ export function submitLiquidationBid(
     };
   }
 
-  const lots = getBankLiquidationLots(state);
-  const lot = lots.find((l) => l.tileIndex === input.tileIndex);
-  if (!lot) {
+  interface CandidatePublicLot {
+    readonly lotId: string;
+    readonly kind: 'bank' | 'antitrust';
+    readonly defendantId: PlayerId | null;
+    readonly auctionFloor: number;
+    readonly lotShares: number;
+    readonly tileTotalShares: number;
+  }
+
+  const candidates: CandidatePublicLot[] = [];
+  const bankLots = getBankLiquidationLots(state);
+  const bankLot = bankLots.find((l) => l.tileIndex === input.tileIndex);
+  if (bankLot) {
+    candidates.push({
+      lotId: bankLot.lotId,
+      kind: 'bank',
+      defendantId: null,
+      auctionFloor: bankLot.auctionFloor,
+      lotShares: bankLot.bankShares,
+      tileTotalShares: bankLot.totalShares,
+    });
+  }
+
+  const dueAntiLots = state.antitrustForcedLots
+    .filter(
+      (l) =>
+        l.auctionYear === state.year &&
+        l.status === 'pending_auction' &&
+        l.tileIndex === input.tileIndex,
+    )
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+  if (dueAntiLots.length > 0) {
+    const tiles = recomputeAllAttractions(state.tiles, state.config);
+    const tile = tiles[input.tileIndex]!;
+    const book = computeTileBookValue(tile, state.config);
+    for (const antiLot of dueAntiLots) {
+      const floor = toSafeNumber(
+        floorRational(
+          rational(
+            50n * BigInt(book) * BigInt(antiLot.sharesLocked),
+            100n * BigInt(tile.totalShares),
+          ),
+        ),
+        `antitrustFloor(${tile.index}:${antiLot.id})`,
+      );
+      candidates.push({
+        lotId: antiLot.id,
+        kind: 'antitrust',
+        defendantId: antiLot.defendantId,
+        auctionFloor: floor,
+        lotShares: antiLot.sharesLocked,
+        tileTotalShares: tile.totalShares,
+      });
+    }
+  }
+
+  if (candidates.length === 0) {
     return {
       ok: false,
       error: {
         code: 'NO_BANK_LIQUIDATION_LOT',
-        message: `Tile ${input.tileIndex} has no Bank liquidation lot eligible for auction`,
+        message: `Tile ${input.tileIndex} has no Bank liquidation or antitrust forced-sale lot eligible for auction`,
       },
       state,
     };
   }
 
+  let targetLot: CandidatePublicLot;
+  if (input.lotId !== undefined) {
+    const matched = candidates.find((c) => c.lotId === input.lotId);
+    if (!matched) {
+      return {
+        ok: false,
+        error: {
+          code: 'UNKNOWN_LIQUIDATION_LOT',
+          message: `Lot "${input.lotId}" is not an open public liquidation lot on tile ${input.tileIndex}`,
+        },
+        state,
+      };
+    }
+    if (matched.kind === 'antitrust' && input.playerId === matched.defendantId) {
+      return {
+        ok: false,
+        error: {
+          code: 'DEFENDANT_EXCLUDED_FROM_FORCED_SALE',
+          message: `Antitrust defendant "${input.playerId}" cannot bid on their own forced-sale lot "${matched.lotId}" on tile ${input.tileIndex}`,
+        },
+        state,
+      };
+    }
+    targetLot = matched;
+  } else {
+    const eligible = candidates.filter(
+      (c) => !(c.kind === 'antitrust' && c.defendantId === input.playerId),
+    );
+    if (eligible.length === 0) {
+      return {
+        ok: false,
+        error: {
+          code: 'DEFENDANT_EXCLUDED_FROM_FORCED_SALE',
+          message: `Antitrust defendant "${input.playerId}" cannot bid on their own forced-sale lot on tile ${input.tileIndex}`,
+        },
+        state,
+      };
+    }
+    if (eligible.length > 1) {
+      return {
+        ok: false,
+        error: {
+          code: 'AMBIGUOUS_LIQUIDATION_LOT',
+          message: `Tile ${input.tileIndex} has multiple eligible public lots (${eligible.map((e) => e.lotId).join(', ')}); specify lotId explicitly`,
+        },
+        state,
+      };
+    }
+    targetLot = eligible[0]!;
+  }
+
+  const auctionFloor = targetLot.auctionFloor;
+  const lotShares = targetLot.lotShares;
+  const tileTotalShares = targetLot.tileTotalShares;
+
   const duplicate = state.liquidationBids.some(
     (b) =>
       b.year === state.year &&
       b.playerId === input.playerId &&
-      b.tileIndex === input.tileIndex &&
+      b.lotId === targetLot.lotId &&
       b.status === 'pending',
   );
   if (duplicate) {
@@ -452,7 +597,7 @@ export function submitLiquidationBid(
       ok: false,
       error: {
         code: 'DUPLICATE_LIQUIDATION_BID',
-        message: `Player "${input.playerId}" already placed a liquidation bid on tile ${input.tileIndex} this year`,
+        message: `Player "${input.playerId}" already placed a liquidation bid on lot "${targetLot.lotId}" (tile ${input.tileIndex}) this year`,
       },
       state,
     };
@@ -473,12 +618,12 @@ export function submitLiquidationBid(
     };
   }
 
-  if (input.bidAmount < lot.auctionFloor) {
+  if (input.bidAmount < auctionFloor) {
     return {
       ok: false,
       error: {
         code: 'BID_BELOW_LIQUIDATION_FLOOR',
-        message: `Liquidation bid $${input.bidAmount} is below the 50% floor $${lot.auctionFloor} for tile ${input.tileIndex}`,
+        message: `Liquidation bid $${input.bidAmount} is below the 50% floor $${auctionFloor} for lot "${targetLot.lotId}" on tile ${input.tileIndex}`,
       },
       state,
     };
@@ -495,8 +640,11 @@ export function submitLiquidationBid(
     };
   }
 
-  const seq = state.nextOrderSeq;
-  const orderId = `liqbid-y${state.year}-${seq}`;
+  const pIdx = state.playerOrder.indexOf(input.playerId);
+  const seq =
+    state.liquidationBids.filter((b) => b.year === state.year && b.playerId === input.playerId)
+      .length + 1;
+  const orderId = `liqbid-y${state.year}-p${pIdx}-${seq}`;
 
   const entries: LedgerEntry[] = [];
   let next = updatePlayer(state, input.playerId, (p) => ({
@@ -510,7 +658,7 @@ export function submitLiquidationBid(
     playerId: input.playerId,
     tileIndex: input.tileIndex,
     apDelta: -1,
-    detail: { orderId },
+    detail: { orderId, lotId: targetLot.lotId },
   });
   next = apEntry.state;
   entries.push(apEntry.entry);
@@ -531,6 +679,7 @@ export function submitLiquidationBid(
     year: state.year,
     playerId: input.playerId,
     tileIndex: input.tileIndex,
+    lotId: targetLot.lotId,
     bidAmount: input.bidAmount,
     holdId: locked.holdId,
     status: 'pending',
@@ -541,9 +690,9 @@ export function submitLiquidationBid(
 
   next = {
     ...next,
-    nextOrderSeq: seq + 1,
     liquidationBids: [...next.liquidationBids, bidOrder],
     financialCycleActive: true,
+    publicDecreeWindowClosed: true,
   };
 
   const submitEntry = appendLedger(next, {
@@ -553,11 +702,12 @@ export function submitLiquidationBid(
     tileIndex: input.tileIndex,
     detail: {
       orderId,
+      lotId: targetLot.lotId,
       tileIndex: input.tileIndex,
       bidAmount: input.bidAmount,
-      auctionFloor: lot.auctionFloor,
-      bankShares: lot.bankShares,
-      totalShares: lot.totalShares,
+      auctionFloor,
+      bankShares: lotShares,
+      totalShares: tileTotalShares,
     },
   });
   next = submitEntry.state;
@@ -579,16 +729,25 @@ function settlePendingLiquidationAuctionsInternal(
   const pendingLiqBids = next.liquidationBids.filter(
     (b) => b.year === next.year && b.status === 'pending',
   );
-  const liqGroups = new Map<number, LiquidationBidOrder[]>();
+  // Group bids strictly by their specific bound lotId (W4-R1), never by tileIndex!
+  const bidsByLotId = new Map<string, LiquidationBidOrder[]>();
   for (const lb of pendingLiqBids) {
-    const group = liqGroups.get(lb.tileIndex) ?? [];
+    const group = bidsByLotId.get(lb.lotId) ?? [];
     group.push(lb);
-    liqGroups.set(lb.tileIndex, group);
+    bidsByLotId.set(lb.lotId, group);
   }
 
-  const liqTileIndices = [...liqGroups.keys()].sort((a, b) => a - b);
-  for (const tileIdx of liqTileIndices) {
-    const group = liqGroups.get(tileIdx)!;
+  // Snapshot Bank lots before settling antitrust lots so Bank sales transfer ONLY
+  // their pre-close bankShares and never sweep up newly unsold antitrust shares.
+  const bankLotsSnapshot = getBankLiquidationLots(next, config);
+  let settledBankLotCount = 0;
+
+  for (const bankLot of bankLotsSnapshot) {
+    const group = bidsByLotId.get(bankLot.lotId);
+    if (!group || group.length === 0) continue;
+    settledBankLotCount++;
+
+    const tileIdx = bankLot.tileIndex;
     const sorted = [...group].sort((a, b) => {
       if (b.bidAmount !== a.bidAmount) {
         return b.bidAmount - a.bidAmount;
@@ -598,8 +757,11 @@ function settlePendingLiquidationAuctionsInternal(
 
     const winner = sorted[0]!;
     const currentTile = next.tiles[tileIdx];
-    if (!currentTile || currentTile.kind === 'corner' || currentTile.bankShares <= 0) {
-      throw new Error(`Cannot award Bank liquidation lot on tile ${tileIdx}: no Bank shares available`);
+    const transferredShares = Math.min(bankLot.bankShares, currentTile?.bankShares ?? 0);
+    if (!currentTile || currentTile.kind === 'corner' || transferredShares <= 0) {
+      throw new Error(
+        `Cannot award Bank liquidation lot "${bankLot.lotId}" on tile ${tileIdx}: no Bank shares available`,
+      );
     }
 
     const releasedWin = releaseEscrow(
@@ -617,7 +779,6 @@ function settlePendingLiquidationAuctionsInternal(
         ? floorRatio(winner.bidAmount * 10, 100)
         : 0;
     const netPaid = winner.bidAmount - sharkRefund;
-    const transferredShares = currentTile.bankShares;
 
     next = updatePlayer(next, winner.playerId, (p) => ({
       ...p,
@@ -637,7 +798,7 @@ function settlePendingLiquidationAuctionsInternal(
       const tentative = {
         ...t,
         shares: normalizeSharesRecord(mergedShares),
-        bankShares: 0,
+        bankShares: t.bankShares - transferredShares,
       };
       nextOwnerCEO = resolveOwnerCEO(tentative, next.yearStartSnapshot, next.tieOrder);
       targetActingCEO =
@@ -657,6 +818,7 @@ function settlePendingLiquidationAuctionsInternal(
       sharesDelta: transferredShares,
       detail: {
         orderId: winner.id,
+        lotId: bankLot.lotId,
         bidAmount: winner.bidAmount,
         sharkRefund,
         netPaid,
@@ -735,6 +897,7 @@ function settlePendingLiquidationAuctionsInternal(
         tileIndex: tileIdx,
         detail: {
           orderId: loser.id,
+          lotId: bankLot.lotId,
           bidAmount: loser.bidAmount,
           depositReturned: loser.bidAmount,
         },
@@ -752,11 +915,287 @@ function settlePendingLiquidationAuctionsInternal(
     }
   }
 
+  const antiLotsDue = next.antitrustForcedLots
+    .filter((l) => l.auctionYear === next.year && l.status === 'pending_auction')
+    .sort((a, b) =>
+      a.tileIndex !== b.tileIndex
+        ? a.tileIndex - b.tileIndex
+        : a.id < b.id
+          ? -1
+          : a.id > b.id
+            ? 1
+            : 0,
+    );
+  const updatedAntiLotMap = new Map(next.antitrustForcedLots.map((l) => [l.id, l]));
+
+  // Resolve due antitrust forced-sale lots strictly against bids bound to each specific antiLot.id
+  // (85% defendant / 15% city budget; Bank buys at 50% floor if unsold).
+  for (const antiLot of antiLotsDue) {
+    const tileIdx = antiLot.tileIndex;
+    const currentTile = next.tiles[tileIdx]!;
+    const sharesToMove = Math.min(antiLot.sharesLocked, getPlayerShares(currentTile, antiLot.defendantId));
+    const group = (bidsByLotId.get(antiLot.id) ?? []).filter(
+      (b) => b.playerId !== antiLot.defendantId,
+    );
+    const sorted = [...group].sort((a, b) => {
+      if (b.bidAmount !== a.bidAmount) return b.bidAmount - a.bidAmount;
+      return compareAuctionTieBreak(a.playerId, b.playerId, state, config);
+    });
+
+    const prevOwnerCEO = currentTile.ownerCEO;
+    const prevActingCEO = currentTile.actingCEO;
+    let nextOwnerCEO: PlayerId | null = prevOwnerCEO;
+    let targetActingCEO: PlayerId | null = prevActingCEO;
+
+    if (sorted.length > 0 && sharesToMove > 0) {
+      const winner = sorted[0]!;
+      const relWin = releaseEscrow(next, winner.holdId, 'phase2_antitrust_auction', 'won_antitrust_lot');
+      next = relWin.state;
+      entries.push(relWin.entry);
+
+      const proceeds = winner.bidAmount;
+      const defendantShare = floorRatio(proceeds * 85, 100);
+      const cityShare = proceeds - defendantShare;
+
+      next = updatePlayer(next, winner.playerId, (p) => ({
+        ...p,
+        cash: p.cash - proceeds,
+      }));
+      next = updatePlayer(next, antiLot.defendantId, (p) => ({
+        ...p,
+        cash: p.cash + defendantShare,
+      }));
+      const nextDelta = next.termOperatingBudgetDelta + cityShare;
+      next = {
+        ...next,
+        actualCityBudget: next.actualCityBudget + cityShare,
+        publishedCityBudget: next.publishedCityBudget + cityShare,
+        termOperatingBudgetDelta: nextDelta,
+        activeTerm: next.activeTerm
+          ? { ...next.activeTerm, operatingBudgetDelta: nextDelta }
+          : null,
+      };
+
+      next = updateTile(next, tileIdx, (t) => {
+        const merged: Record<PlayerId, number> = { ...t.shares };
+        const defRem = (getOwnValue(merged, antiLot.defendantId) ?? 0) - sharesToMove;
+        if (defRem <= 0) delete merged[antiLot.defendantId];
+        else merged[antiLot.defendantId] = defRem;
+        merged[winner.playerId] = (getOwnValue(merged, winner.playerId) ?? 0) + sharesToMove;
+        const tentative = { ...t, shares: normalizeSharesRecord(merged) };
+        nextOwnerCEO = resolveOwnerCEO(tentative, next.yearStartSnapshot, next.tieOrder);
+        targetActingCEO = t.ceoDelegation !== null ? t.ceoDelegation.hiredCeo : nextOwnerCEO;
+        return { ...tentative, ownerCEO: nextOwnerCEO };
+      });
+
+      const winPay = appendLedger(next, {
+        step: 'phase2_antitrust_auction',
+        kind: 'liquidation_lot_won',
+        playerId: winner.playerId,
+        tileIndex: tileIdx,
+        cashDelta: -proceeds,
+        sharesDelta: sharesToMove,
+        detail: { orderId: winner.id, antitrustLotId: antiLot.id, proceeds },
+      });
+      next = winPay.state;
+      entries.push(winPay.entry);
+
+      const defPay = appendLedger(next, {
+        step: 'phase2_antitrust_auction',
+        kind: 'antitrust_lot_settled',
+        playerId: antiLot.defendantId,
+        tileIndex: tileIdx,
+        cashDelta: defendantShare,
+        sharesDelta: -sharesToMove,
+        detail: {
+          lotId: antiLot.id,
+          soldTo: winner.playerId,
+          proceeds,
+          defendantShare,
+          cityShare,
+        },
+      });
+      next = defPay.state;
+      entries.push(defPay.entry);
+
+      liqBidMap.set(winner.id, {
+        ...winner,
+        status: 'won',
+        sharesAcquired: sharesToMove,
+        paidAmount: proceeds,
+        sharkRefund: 0,
+      });
+
+      for (let i = 1; i < sorted.length; i++) {
+        const loser = sorted[i]!;
+        const relLoss = releaseEscrow(next, loser.holdId, 'phase2_antitrust_auction', 'lost_antitrust_auction');
+        next = relLoss.state;
+        entries.push(relLoss.entry);
+        const lostEntry = appendLedger(next, {
+          step: 'phase2_antitrust_auction',
+          kind: 'liquidation_lot_bid_lost',
+          playerId: loser.playerId,
+          tileIndex: tileIdx,
+          detail: { orderId: loser.id, bidAmount: loser.bidAmount, depositReturned: loser.bidAmount },
+        });
+        next = lostEntry.state;
+        entries.push(lostEntry.entry);
+        liqBidMap.set(loser.id, { ...loser, status: 'lost', sharesAcquired: 0, paidAmount: 0, sharkRefund: 0 });
+      }
+      updatedAntiLotMap.set(antiLot.id, { ...antiLot, status: 'sold_to_player' });
+    } else if (sharesToMove > 0) {
+      // Unsold antitrust lot: Bank buys at exact 50% floor (85% to defendant, 15% to city) and holds in bankShares for next year.
+      const book = computeTileBookValue(currentTile, config);
+      const proceeds = toSafeNumber(
+        floorRational(
+          rational(50n * BigInt(book) * BigInt(sharesToMove), 100n * BigInt(currentTile.totalShares)),
+        ),
+        `antitrustBankBuy(${tileIdx})`,
+      );
+      const defendantShare = floorRatio(proceeds * 85, 100);
+      const cityShare = proceeds - defendantShare;
+
+      next = updatePlayer(next, antiLot.defendantId, (p) => ({
+        ...p,
+        cash: p.cash + defendantShare,
+      }));
+      const nextDelta = next.termOperatingBudgetDelta + cityShare;
+      next = {
+        ...next,
+        actualCityBudget: next.actualCityBudget + cityShare,
+        publishedCityBudget: next.publishedCityBudget + cityShare,
+        termOperatingBudgetDelta: nextDelta,
+        activeTerm: next.activeTerm
+          ? { ...next.activeTerm, operatingBudgetDelta: nextDelta }
+          : null,
+      };
+      next = updateTile(next, tileIdx, (t) => {
+        const merged: Record<PlayerId, number> = { ...t.shares };
+        const defRem = (getOwnValue(merged, antiLot.defendantId) ?? 0) - sharesToMove;
+        if (defRem <= 0) delete merged[antiLot.defendantId];
+        else merged[antiLot.defendantId] = defRem;
+        const tentative = {
+          ...t,
+          shares: normalizeSharesRecord(merged),
+          bankShares: t.bankShares + sharesToMove,
+        };
+        nextOwnerCEO = resolveOwnerCEO(tentative, next.yearStartSnapshot, next.tieOrder);
+        targetActingCEO = t.ceoDelegation !== null ? t.ceoDelegation.hiredCeo : nextOwnerCEO;
+        return { ...tentative, ownerCEO: nextOwnerCEO };
+      });
+      const bankBuyEntry = appendLedger(next, {
+        step: 'phase2_antitrust_auction',
+        kind: 'antitrust_lot_settled',
+        playerId: antiLot.defendantId,
+        tileIndex: tileIdx,
+        cashDelta: defendantShare,
+        sharesDelta: -sharesToMove,
+        detail: {
+          lotId: antiLot.id,
+          soldTo: 'BANK',
+          proceeds,
+          defendantShare,
+          cityShare,
+        },
+      });
+      next = bankBuyEntry.state;
+      entries.push(bankBuyEntry.entry);
+      updatedAntiLotMap.set(antiLot.id, { ...antiLot, status: 'bought_by_bank' });
+    }
+
+    if (targetActingCEO !== prevActingCEO) {
+      const actingChanged = applyActingCeoChange(
+        next,
+        tileIdx,
+        targetActingCEO,
+        'phase2_antitrust_auction',
+      );
+      next = actingChanged.state;
+      entries.push(...actingChanged.entries);
+    }
+  }
+
+  // GDD Section 8 & W4-R14: Re-evaluate antitrustMonitored for EVERY affected defendant using
+  // final holdings AFTER all concurrent Bank and antitrust transfers have completed!
+  if (antiLotsDue.length > 0) {
+    const affectedDefendants = new Set<PlayerId>(antiLotsDue.map((l) => l.defendantId));
+    const prevReport = next.lastMarketReport;
+    const totalCityRev =
+      next.lastYearEndAntitrust?.totalCityRevenue ??
+      prevReport?.antitrust.totalCityRevenue ??
+      0;
+    const basis = config.rules.antitrustRevenueBasis;
+    const includeHubs = config.rules.antitrustIncludeHubs;
+    const threshNum = BigInt(config.market.antitrustRevenueThresholdNumerator);
+    const threshDen = BigInt(config.market.antitrustRevenueThresholdDenominator);
+
+    for (const defendantId of next.playerOrder) {
+      if (!affectedDefendants.has(defendantId)) continue;
+
+      let stillQualifiesByDistrict = false;
+      for (const dCfg of config.map.districts) {
+        let controlled = 0;
+        for (const bIdx of dCfg.buildableTiles) {
+          const bTile = next.tiles[bIdx]!;
+          if (bTile.totalShares <= 0) continue;
+          const sh = getPlayerShares(bTile, defendantId);
+          if (2n * BigInt(sh) > BigInt(bTile.totalShares)) {
+            controlled++;
+          }
+        }
+        if (controlled >= config.market.antitrustDistrictControlPlots) {
+          stillQualifiesByDistrict = true;
+          break;
+        }
+      }
+
+      let stillQualifiesByRevenue = false;
+      if (prevReport !== null && totalCityRev > 0) {
+        let ownedRev = rational(0n, 1n);
+        for (const t of next.tiles) {
+          if (t.kind === 'corner' || t.totalShares <= 0) continue;
+          const sh = getPlayerShares(t, defendantId);
+          if (sh <= 0) continue;
+          const tr = prevReport.tiles[t.index];
+          if (!tr) continue;
+          let tileRev = 0;
+          if (t.kind === 'hub') {
+            tileRev = includeHubs ? tr.postFeeRevenue : 0;
+          } else if (t.building !== null && t.building.type !== 'P') {
+            tileRev =
+              t.building.type === 'R'
+                ? tr.preFeeRevenue
+                : basis === 'post_fee'
+                  ? tr.postFeeRevenue
+                  : tr.preFeeRevenue;
+          }
+          if (tileRev > 0) {
+            ownedRev = addRational(
+              ownedRev,
+              rational(BigInt(tileRev) * BigInt(sh), BigInt(t.totalShares)),
+            );
+          }
+        }
+        stillQualifiesByRevenue =
+          threshDen * ownedRev.n >= threshNum * BigInt(totalCityRev) * ownedRev.d;
+      }
+
+      next = updatePlayer(next, defendantId, (p) => ({
+        ...p,
+        antitrustMonitored: stillQualifiesByDistrict || stillQualifiesByRevenue,
+      }));
+    }
+  }
+
   next = {
     ...next,
     liquidationAuctionsClosed: true,
-    tiles: liqTileIndices.length > 0 ? recomputeAllAttractions(next.tiles, config) : next.tiles,
+    tiles:
+      settledBankLotCount > 0 || antiLotsDue.length > 0
+        ? recomputeAllAttractions(next.tiles, config)
+        : next.tiles,
     liquidationBids: next.liquidationBids.map((b) => liqBidMap.get(b.id) ?? b),
+    antitrustForcedLots: next.antitrustForcedLots.map((l) => updatedAntiLotMap.get(l.id) ?? l),
   };
 
   return { state: next, entries };
@@ -787,6 +1226,16 @@ export function resolveLiquidationAuctions(
       state,
     };
   }
+  if (state.electionPending && !state.electionResolved) {
+    return {
+      ok: false,
+      error: {
+        code: 'ELECTION_PENDING',
+        message: 'Phase 1 election must resolve before closing Phase 2 liquidation auctions',
+      },
+      state,
+    };
+  }
   if (state.liquidationAuctionsClosed) {
     return {
       ok: false,
@@ -801,7 +1250,10 @@ export function resolveLiquidationAuctions(
   const closed = settlePendingLiquidationAuctionsInternal(state, config);
   return {
     ok: true,
-    state: closed.state,
+    state: {
+      ...closed.state,
+      publicDecreeWindowClosed: true,
+    },
     ledgerEntries: closed.entries,
   };
 }
@@ -836,6 +1288,11 @@ export function resolveSealedAuction(
 
   let next = state;
   const entries: LedgerEntry[] = [];
+
+  // Complete any still-open Phase 1/2 election or veto window before Phase 2 locks.
+  const polClosed = finalizePhase2PoliticsBeforeLock(next, config);
+  next = polClosed.state;
+  entries.push(...polClosed.entries);
 
   // Complete any open Phase 2 public Bank liquidation auctions before the banking & insurance lock.
   if (!next.liquidationAuctionsClosed) {

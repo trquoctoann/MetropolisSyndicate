@@ -1,6 +1,6 @@
-# Metropolis Syndicate · Core engine (Waves 01–03)
+# Metropolis Syndicate · Core engine (Waves 01–04)
 
-A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md) and [Wave 02 review](reviews/02-r2.md) for scope and verification status.
+A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md) and [Wave 03 review](reviews/03-r3.md) for scope and verification status.
 
 ## Run on Windows
 
@@ -13,7 +13,7 @@ npm.cmd ci
 # Check the browser engine and the entire project separately
 npm.cmd run typecheck
 
-# Run the full game test suite (Waves 01–03, including AC01–AC13, AC18–AC25 and 27-CSV checks)
+# Run the full game test suite (Waves 01–04, covering all 25/25 ACs and 27-CSV checks)
 npm.cmd test
 
 # Replay the Wave 01 fixed-seed construction sample
@@ -24,9 +24,12 @@ npm.cmd run example:wave02
 
 # Replay the Wave 03 full 12-year banking, Heat, tax and Legacy scoring sample
 npm.cmd run example:wave03
+
+# Replay the Wave 04 full-game politics, audit, covert and AC17 save/reload sample
+npm.cmd run example:wave04
 ```
 
-The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`), the Wave 02 sample runs multi-district market settlement (`WAVE02_REPLAY_DETERMINISTIC_OK`) and the Wave 03 sample plays a complete 12-year game to final Legacy rankings (`WAVE03_12YEAR_REPLAY_OK`). Independent review probes have their own command in each review report.
+The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`), the Wave 02 sample runs multi-district market settlement (`WAVE02_REPLAY_DETERMINISTIC_OK`), the Wave 03 sample plays a complete 12-year game (`WAVE03_12YEAR_REPLAY_OK`) and the Wave 04 sample plays a complete 12-year political game with per-settlement save/reload replay checks (`WAVE04_FULLGAME_REPLAY_OK`). Independent review probes have their own command in each review report.
 
 ## Wave 01 scope
 
@@ -60,6 +63,13 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 - Resolve Step 10b insolvency strictly in order: automatic rescue borrowing using post-10a macro state (immediately blocked on entering recession or under loan ban, restored upon exiting recession), forced liquidation of unpledged stakes at `floor(65% * Book * fraction)` sorted by lowest ownership fraction, lowest Book, lowest tile index (`-50` credit if liquidation cures deficit; next-year public Bank liquidation lot auctions via `submit_liquidation_bid` and Phase 2 `close_liquidation_auctions` — auto-closed before the Phase 2 banking and insurance lock on settlement paths while keeping ordinary sealed auctions in Step 1 — at the `floor(50% * Book * bankShares / totalShares)` floor transferring the Bank's entire stake with Speculation Shark 10% refund and Recession Hunter tracking, excluding terminal Year 12 lots once no future auction exists), Chapter 11 before year 12 (`cash = 400 + 50 * (12 - year)`, debt cleared, credit reset to 300, 2-year loan ban, `min(3, 12 - year)` years of `$200` Step 4 public service benefits, `+2` extra votes, durations preserved in entry year — AC10, AC11), and year 12 deficit retention without relief or new Chapter 11 (AC12).
 - Complete full 12-year settlement (`resolve_year_end`, `settle_year`, `settleYear`) with Phase 2 batch enforcement, replay-preserved settlement options, consistent opening Heat recession reset (`initialHeat >= 90`), bound-config validation on direct helpers, year-end completion guards (`YEAR_END_SETTLEMENT_REQUIRED`), Year 12 `Vfinal = floor(0.60 * Book + 0.40 * max(0, P10 + P11 + P12))` (AC13), `LegacyScore`, Guardian of Justice and state-verifiable objectives (AC25), reduced/standard Chapter 11 penalties, shared competition rankings and deterministic 12-year replay.
 
+## Wave 04 scope
+
+- Model regular (Years 4, 7, 10) and special elections, exact voter weights (`1 basic + park votes + underdog + floor(sqrt(campaignSpend / 100)) + Politician + restructuring extraVotes`), two-consecutive-term limits, and term budget accounting separating `actualCityBudget`, unaudited `publishedCityBudget`, and `termOperatingBudgetDelta` (ignoring campaign receipts so campaign funds alone never qualify **Supreme Leader** — AC14).
+- Implement mayor decrees (Major Subsidy `$200` / `1.15`, Major Inspection `0.85` with consecutive-target block, Major Stimulus up to `40%` actual budget with `>= $500` recession `+10` Heat bonus, Minor Rate Adjustment `±2pp`, and Minor secret Embezzlement capped on post-reserve actual budget and blocked in Year 12), veto votes (`> (N - 1) / 2` = `2/3/3`), Media Mogul free once-per-term embezzlement log inspection, and Step 11 term close with single budget reconciliation and **Supreme Leader** scoring (`+1,100` pts).
+- Implement Step 3 covert actions (`security`, `strike` with `50%` real revenue cut and 2-year immunity, simultaneous `audit` with single `2×` fine split `50/50` between auditors and city and single reconciliation never double-counting the fine — AC15, `no_confidence`, and `antitrust` forced-sale locking with next-year `85/15` public auction and 50% Bank fallback).
+- Enforce strict server/client information separation via `buildPublicState`, `buildPlayerPrivateState`, and `previewActions(publicState, myPrivateState, candidateAction, config)` sharing the exact server `resolveMarket` core so worlds differing in unseen opponent orders or hidden server state yield identical viewer previews (AC16), plus complete 12-year save/reload replay verification through final scoring (AC17 — completing all 25/25 ACs).
+
 ## Project layout
 
 `config/default-v2.2.1.json` contains the versioned game configuration. `engine/` is shared with the browser and type-checked without Node types by `tsconfig.engine.json`.
@@ -75,14 +85,17 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 | `state.ts` | Game creation, annual snapshots, holds, releases, invariants and ledger reconciliation |
 | `draft.ts` | Year 0 land selection and timeouts |
 | `banking.ts` | Credit rates, `MaxDebt`, Phase 2 borrowing/repayment, wealth tax, recession insurance, Phase 2 lock recheck and Bank liquidation lots |
-| `auction.ts` | Phase 2 lock hook, sealed bid submission and settlement |
+| `politics.ts` | Elections, voter weights, term budget tracking, mayor decrees, vetoes, embezzlement, reconciliation, Media Mogul inspection and Step 11 term close |
+| `covert.ts` | Phase 2 covert orders (security, strikes, audits, no-confidence, antitrust), voting and Step 3 resolution |
+| `auction.ts` | Phase 2 lock hook, lot-bound public Bank/antitrust liquidation auctions (optional `lotId`, rejecting ambiguous multi-lot bids with `AMBIGUOUS_LIQUIDATION_LOT`) and sealed bid settlement |
 | `construction.ts` | Building, upgrades, demolition votes, joint funding and dilution |
 | `market.ts` | Step 4 public service benefits and park Prestige, four-district labor/goods market, hub transport, fee tracing, administration, profit allocation, antitrust eligibility and portfolio impact preview |
 | `heat.ts` | Exact utilization Heat, citywide voluntary debt `L`, annual construction spend `B` and macro cycle transitions |
-| `scoring.ts` | Year 12 tile `Vfinal`, secret objective evaluation (`guardian_of_justice` and state-verifiable cards), `LegacyScore` and shared competition rankings |
-| `settlement.ts` | Steps 8–12 annual settlement, Step 10b rescue borrowing, forced liquidation, Chapter 11 restructuring and Year 12 close |
+| `scoring.ts` | Year 12 tile `Vfinal`, secret objective evaluation (`guardian_of_justice`, `supreme_leader` and state-verifiable cards), `LegacyScore` and shared competition rankings |
+| `settlement.ts` | Steps 8–12 annual settlement, Step 10b rescue borrowing, forced liquidation, Chapter 11 restructuring, Step 11 term close and Year 12 close |
 | `commands.ts` | Command dispatch, atomic rejection and `settleYear` full-year orchestrator |
+| `views.ts` | Deep-frozen detached `buildPublicState`, `buildPlayerPrivateState` and `previewActions` information-isolated forecasts |
 | `replay.ts` | Replay bundles, playback and exact JSON serialization |
 | `index.ts` | Public exports |
 
-`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), and `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json). `tests/` exercises the real engine and Node adapters.
+`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json), and `node/wave04-fullgame-example.ts` plays [the Wave 04 full-game sample](examples/wave04-fullgame-sample.json). `tests/` exercises the real engine and Node adapters.

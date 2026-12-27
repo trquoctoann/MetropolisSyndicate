@@ -73,6 +73,16 @@ export function approveCoInvestment(
       state,
     };
   }
+  if (state.electionPending && !state.electionResolved) {
+    return {
+      ok: false,
+      error: {
+        code: 'ELECTION_PENDING',
+        message: 'Phase 1 election must resolve before Phase 2 co-investment approvals',
+      },
+      state,
+    };
+  }
 
   const investor = Object.hasOwn(state.players, input.playerId)
     ? state.players[input.playerId]
@@ -191,7 +201,16 @@ export function approveCoInvestment(
     };
   }
 
-  const approvalId = `coapprove-y${state.year}-${state.nextOrderSeq}`;
+  const invIdx = state.playerOrder.indexOf(input.playerId);
+  const ordIdx = state.playerOrder.indexOf(input.orderingPlayerId);
+  const pairSeq =
+    state.coInvestorApprovals.filter(
+      (a) =>
+        a.year === state.year &&
+        a.investorId === input.playerId &&
+        a.orderingPlayerId === input.orderingPlayerId,
+    ).length + 1;
+  const approvalId = `coapprove-y${state.year}-p${invIdx}-p${ordIdx}-${pairSeq}`;
   const approval: CoInvestorApproval = {
     id: approvalId,
     year: state.year,
@@ -206,8 +225,9 @@ export function approveCoInvestment(
 
   let next: GameState = {
     ...state,
-    nextOrderSeq: state.nextOrderSeq + 1,
     coInvestorApprovals: [...state.coInvestorApprovals, approval],
+    mayorNegotiationStarted:
+      state.mayorNegotiationStarted || state.activeTerm?.mayorId === input.playerId,
   };
 
   const entry = appendLedger(next, {
@@ -317,6 +337,16 @@ export function submitConstructionOrder(
       error: {
         code: 'INVALID_PHASE',
         message: 'Construction orders can only be submitted during Phase 2 of Year 1+',
+      },
+      state,
+    };
+  }
+  if (state.electionPending && !state.electionResolved) {
+    return {
+      ok: false,
+      error: {
+        code: 'ELECTION_PENDING',
+        message: 'Phase 1 election must resolve before Phase 2 construction orders',
       },
       state,
     };
@@ -680,8 +710,12 @@ export function submitConstructionOrder(
   }
 
   // Commit order cleanly: deduct 1 AP, lock escrow holds, record order.
-  const seq = state.nextOrderSeq;
-  const orderId = `const-y${state.year}-${seq}`;
+  const pIdx = state.playerOrder.indexOf(input.playerId);
+  const seq =
+    state.constructionOrders.filter(
+      (o) => o.year === state.year && o.playerId === input.playerId,
+    ).length + 1;
+  const orderId = `const-y${state.year}-p${pIdx}-${seq}`;
   const entries: LedgerEntry[] = [];
 
   let next = updatePlayer(state, input.playerId, (p) => ({
@@ -786,8 +820,9 @@ export function submitConstructionOrder(
 
   next = {
     ...next,
-    nextOrderSeq: seq + 1,
     constructionOrders: [...next.constructionOrders, order],
+    mayorNegotiationStarted:
+      next.mayorNegotiationStarted || next.activeTerm?.mayorId === input.playerId,
   };
 
   const submitEntry = appendLedger(next, {
@@ -826,6 +861,16 @@ export function recordDemolishVote(
       error: {
         code: 'INVALID_PHASE',
         message: 'Demolish votes can only be cast during Phase 2',
+      },
+      state,
+    };
+  }
+  if (state.electionPending && !state.electionResolved) {
+    return {
+      ok: false,
+      error: {
+        code: 'ELECTION_PENDING',
+        message: 'Phase 1 election must resolve before Phase 2 demolish votes',
       },
       state,
     };
@@ -1001,6 +1046,54 @@ export function applyActingCeoChange(
       }
     }
     next = { ...next, constructionOrders: updatedOrders };
+
+    // GDD Section 3.2 & W4-R9: Immediately cancel the displaced actingCEO's pending ordinary
+    // internal security order(s) for this tile and return AP and escrow during Phase 2.
+    const updatedCovertOrders = [];
+    for (const cOrder of next.covertOrders) {
+      if (
+        cOrder.year === next.year &&
+        cOrder.status === 'pending' &&
+        cOrder.playerId === previousActingCeo &&
+        cOrder.action.kind === 'security' &&
+        cOrder.action.tileIndex === tileIndex
+      ) {
+        if (cOrder.holdId !== null) {
+          const rel = releaseEscrow(next, cOrder.holdId, step, 'acting_ceo_changed');
+          next = rel.state;
+          entries.push(rel.entry);
+        }
+        next = updatePlayer(next, cOrder.playerId, (p) => ({
+          ...p,
+          apRemaining: p.apRemaining + 1,
+        }));
+        const apRef = appendLedger(next, {
+          step,
+          kind: 'ap_refunded',
+          playerId: cOrder.playerId,
+          tileIndex,
+          apDelta: 1,
+          detail: { orderId: cOrder.id, reason: 'acting_ceo_changed' },
+        });
+        next = apRef.state;
+        entries.push(apRef.entry);
+
+        const cancelSec = appendLedger(next, {
+          step,
+          kind: 'covert_order_cancelled',
+          playerId: cOrder.playerId,
+          tileIndex,
+          detail: { orderId: cOrder.id, kind: 'security', reason: 'acting_ceo_changed' },
+        });
+        next = cancelSec.state;
+        entries.push(cancelSec.entry);
+
+        updatedCovertOrders.push({ ...cOrder, status: 'cancelled_ceo_change' as const });
+      } else {
+        updatedCovertOrders.push(cOrder);
+      }
+    }
+    next = { ...next, covertOrders: updatedCovertOrders };
   }
 
   return { state: next, entries };
@@ -1346,7 +1439,7 @@ export function resolveConstruction(
         kind: 'construction_contribution',
         playerId: slot.playerId,
         tileIndex: order.tileIndex,
-        cashDelta: -actualPay,
+        cashDelta: actualPay === 0 ? 0 : -actualPay,
         detail: {
           orderId: order.id,
           role: slot.playerId === order.playerId ? 'ordering_player' : 'co_investor',

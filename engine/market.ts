@@ -1,3 +1,4 @@
+import { resolveCovertStep3 } from './covert.ts';
 import { isTileOwned, recomputeAllAttractions } from './map.ts';
 import {
   addRational,
@@ -551,8 +552,26 @@ export function resolveMarket(
     const dCfg = config.map.districts.find((cfg) => cfg.id === districtId)!;
     const baseCap = config.buildings[bType].baseCap[tile.building!.level - 1]!;
     const distK = rational(dCfg.kNumerator, dCfg.kDenominator);
-    const distPol = modifiers?.districtPolicyMultipliers?.[districtId] ?? ONE;
-    const typePol = modifiers?.buildingPolicyMultipliers?.[bType] ?? ONE;
+    let distPol = modifiers?.districtPolicyMultipliers?.[districtId] ?? ONE;
+    let typePol = modifiers?.buildingPolicyMultipliers?.[bType] ?? ONE;
+
+    const sub = state.activePolicyEffects.subsidyTarget;
+    if (sub !== null) {
+      if (sub.targetType === 'district' && sub.target === districtId) {
+        distPol = mulRational(distPol, rational(115, 100));
+      } else if (sub.targetType === 'building' && sub.target === bType) {
+        typePol = mulRational(typePol, rational(115, 100));
+      }
+    }
+    const insp = state.activePolicyEffects.inspectionTarget;
+    if (insp !== null) {
+      if (insp.targetType === 'district' && insp.target === districtId) {
+        distPol = mulRational(distPol, rational(85, 100));
+      } else if (insp.targetType === 'building' && insp.target === bType) {
+        typePol = mulRational(typePol, rational(85, 100));
+      }
+    }
+
     const capEvt = modifiers?.tileCapacityEventMultipliers?.[tile.index] ?? ONE;
     return mulRational(
       mulRational(
@@ -562,6 +581,10 @@ export function resolveMarket(
       mulRational(mulRational(distPol, typePol), capEvt),
     );
   };
+
+  const struckTileSet = new Set<number>(state.struckTilesThisYear);
+  const applyStrikeCut = (tileIndex: number, grossRev: number): number =>
+    struckTileSet.has(tileIndex) ? floorRatio(grossRev, 2) : grossRev;
 
   for (const d of districtWorkMap.values()) {
     const dCfg = config.map.districts.find((cfg) => cfg.id === d.districtId)!;
@@ -579,7 +602,8 @@ export function resolveMarket(
           mCfg.residentialDenominator,
         ),
       );
-      const rev = toSafeNumber(floorRational(mulRational(D, adjFactor)), `revR(${rTile.index})`);
+      const rawRev = toSafeNumber(floorRational(mulRational(D, adjFactor)), `revR(${rTile.index})`);
+      const rev = applyStrikeCut(rTile.index, rawRev);
       preFeeRevByTile.set(rTile.index, rev);
       cityEconomicRevenue += rev;
     }
@@ -594,10 +618,11 @@ export function resolveMarket(
       designCapByTile.set(iTile.index, D);
       cityDesignCapacity = addRational(cityDesignCapacity, D);
 
-      const rev = toSafeNumber(
+      const rawRev = toSafeNumber(
         floorRational(mulRational(mulRational(D, d.laborFactor), sellMult)),
         `revI(${iTile.index})`,
       );
+      const rev = applyStrikeCut(iTile.index, rawRev);
       preFeeRevByTile.set(iTile.index, rev);
       cityEconomicRevenue += rev;
     }
@@ -719,7 +744,11 @@ export function resolveMarket(
     // Collect Commercial spot fees (15% ceil per store when no supply contracts exist).
     let districtSpotFees = 0;
     for (const cTile of d.cTiles) {
-      const revC = preFeeRevByTile.get(cTile.index) ?? 0;
+      const rawRevC = preFeeRevByTile.get(cTile.index) ?? 0;
+      const revC = applyStrikeCut(cTile.index, rawRevC);
+      if (revC !== rawRevC) {
+        preFeeRevByTile.set(cTile.index, revC);
+      }
       cityEconomicRevenue += revC;
       const fee = revC > 0 ? ceilRatio(revC * mCfg.spotFeeNumerator, mCfg.spotFeeDenominator) : 0;
       spotFeePaidByTile.set(cTile.index, fee);
@@ -1335,23 +1364,37 @@ export function settleMarketAndDistribution(
     };
   }
   const config = bound.config;
-  if (state.year < 1 || state.phase !== 'phase3_after_construction') {
+  if (
+    state.year < 1 ||
+    (state.phase !== 'phase3_after_construction' && state.phase !== 'phase3_after_covert')
+  ) {
     return {
       ok: false,
       error: {
         code: 'INVALID_PHASE',
-        message: 'Market settlement requires phase3_after_construction in Year 1+',
+        message: 'Market settlement requires phase3_after_construction or phase3_after_covert in Year 1+',
       },
       state,
     };
   }
 
-  const report = resolveMarket(state, config, modifiers);
-  let next: GameState = {
-    ...state,
-    tiles: recomputeAllAttractions(state.tiles, config),
-  };
+  let preMarket = state;
   const entries: LedgerEntry[] = [];
+
+  if (preMarket.phase === 'phase3_after_construction') {
+    const step3 = resolveCovertStep3(preMarket, undefined, true);
+    if (!step3.ok) {
+      return { ok: false, error: step3.error, state };
+    }
+    preMarket = step3.state;
+    entries.push(...step3.ledgerEntries);
+  }
+
+  const report = resolveMarket(preMarket, config, modifiers);
+  let next: GameState = {
+    ...preMarket,
+    tiles: recomputeAllAttractions(preMarket.tiles, config),
+  };
 
   // Step 4: Pay active Chapter 11 public service contracts ($200/yr) and award Park Prestige.
   for (const pid of next.playerOrder) {
@@ -1401,11 +1444,15 @@ export function settleMarketAndDistribution(
   for (const districtId of DISTRICTS_CANONICAL) {
     const dr = report.districts[districtId];
     if (dr.spotFeesToNpcBudget <= 0) continue;
+    const nextTermDelta = next.termOperatingBudgetDelta + dr.spotFeesToNpcBudget;
     next = {
       ...next,
       actualCityBudget: next.actualCityBudget + dr.spotFeesToNpcBudget,
       publishedCityBudget: next.publishedCityBudget + dr.spotFeesToNpcBudget,
-      termOperatingBudgetDelta: next.termOperatingBudgetDelta + dr.spotFeesToNpcBudget,
+      termOperatingBudgetDelta: nextTermDelta,
+      activeTerm: next.activeTerm
+        ? { ...next.activeTerm, operatingBudgetDelta: nextTermDelta }
+        : null,
     };
     const appended = appendLedger(next, {
       step: 'step5_market',
@@ -1521,9 +1568,24 @@ export function settleMarketAndDistribution(
     }
   }
 
+  // GDD Section 8: Clear antitrustMonitored once both thresholds cease to apply.
+  for (const pid of next.playerOrder) {
+    const p = getOwnValue(next.players, pid)!;
+    if (p.antitrustMonitored) {
+      const antiInfo = report.antitrust.players[pid];
+      if (!antiInfo || !antiInfo.qualifies) {
+        next = updatePlayer(next, pid, (cur) => ({
+          ...cur,
+          antitrustMonitored: false,
+        }));
+      }
+    }
+  }
+
   next = {
     ...next,
     phase: 'phase3_after_market',
+    previousYearCityRevenue: report.cityEconomicRevenue,
     lastMarketReport: report,
   };
 

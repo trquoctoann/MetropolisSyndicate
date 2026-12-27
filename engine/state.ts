@@ -28,6 +28,7 @@ import {
   resolveOwnerCEO,
 } from './shares.ts';
 import type {
+  ActivePolicyEffects,
   BuildContractAuthorization,
   BuildingState,
   BuildingType,
@@ -53,6 +54,18 @@ import type {
 const RECESSION_TRIGGER_HEAT = 90;
 const RECESSION_RESET_HEAT = 15;
 const RECESSION_EXIT_HEAT = 35;
+
+export const EMPTY_POLICY_EFFECTS: ActivePolicyEffects = Object.freeze({
+  subsidyTarget: null,
+  inspectionTarget: null,
+  rateAdjustmentPct: 0,
+  stimulusActualPayout: 0,
+  qualifyingStimulusInRecession: false,
+});
+
+export function isRegularElectionYear(year: number): boolean {
+  return year === 4 || year === 7 || year === 10;
+}
 
 export function deriveMacroState(heat: number, isRecession: boolean): MacroState {
   if (isRecession) return 'recession';
@@ -154,6 +167,7 @@ export function appendLedger(
   state: GameState,
   input: AppendLedgerInput,
 ): { readonly state: GameState; readonly entry: LedgerEntry } {
+  const normZero = (n: number): number => (n === 0 ? 0 : n);
   const playerId = input.playerId ?? null;
   const player = playerId !== null ? (getOwnValue(state.players, playerId) ?? null) : null;
   const entry: LedgerEntry = {
@@ -164,13 +178,13 @@ export function appendLedger(
     kind: input.kind,
     playerId,
     tileIndex: input.tileIndex ?? null,
-    cashDelta: input.cashDelta ?? 0,
-    lockedCashDelta: input.lockedCashDelta ?? 0,
-    apDelta: input.apDelta ?? 0,
-    sharesDelta: input.sharesDelta ?? 0,
-    cashAfter: player ? player.cash : null,
-    lockedCashAfter: player ? player.lockedCash : null,
-    freeCashAfter: player ? getFreeCash(player) : null,
+    cashDelta: normZero(input.cashDelta ?? 0),
+    lockedCashDelta: normZero(input.lockedCashDelta ?? 0),
+    apDelta: normZero(input.apDelta ?? 0),
+    sharesDelta: normZero(input.sharesDelta ?? 0),
+    cashAfter: player ? normZero(player.cash) : null,
+    lockedCashAfter: player ? normZero(player.lockedCash) : null,
+    freeCashAfter: player ? normZero(getFreeCash(player)) : null,
     detail: input.detail ?? {},
   };
   return {
@@ -229,7 +243,11 @@ export function lockEscrow(
   },
 ): { readonly state: GameState; readonly holdId: string; readonly entry: LedgerEntry } {
   assertNonNegativeSafeInteger(params.amount, 'escrow lock amount');
-  const holdId = `hold-${state.year}-${params.orderId}-${params.playerId}-${state.escrowHolds.length + 1}`;
+  const pIdx = state.playerOrder.indexOf(params.playerId);
+  const sameOrderPlayerCount = state.escrowHolds.filter(
+    (h) => h.orderId === params.orderId && h.playerId === params.playerId,
+  ).length;
+  const holdId = `hold-${params.orderId}-p${pIdx}-${sameOrderPlayerCount + 1}`;
   const hold: EscrowHold = {
     id: holdId,
     playerId: params.playerId,
@@ -385,6 +403,9 @@ export function createGame(input: CreateGameInput): GameState {
       chapter11EnteredYear: null,
       totalBankInterestPaid: 0,
       successfulAudits: 0,
+      supremeLeaderQualified: false,
+      consecutiveMayorTerms: 0,
+      antitrustMonitored: false,
       insurancePayoutsReceived: 0,
       liquidationLotsBought: 0,
       cumulativeHubRevenue: 0,
@@ -429,10 +450,31 @@ export function createGame(input: CreateGameInput): GameState {
     insurancePolicies: [],
     phase2LockedBankDebt: null,
     liquidationAuctionsClosed: false,
+    electionPending: false,
+    electionResolved: false,
+    pendingSpecialElection: false,
+    publicDecreeWindowClosed: false,
+    mayorNegotiationStarted: false,
+    vetoWindowClosed: false,
+    previousYearCityRevenue: 0,
+    nextTermId: 1,
+    activeTerm: null,
+    completedTerms: [],
+    lastInspectionTarget: null,
+    activePolicyEffects: EMPTY_POLICY_EFFECTS,
+    electionBallots: [],
+    mayorDecrees: [],
+    embezzlementLog: [],
+    covertOrders: [],
+    noConfidenceVotes: {},
+    antitrustVotes: {},
+    struckTilesThisYear: [],
+    antitrustForcedLots: [],
     sealedBids: [],
     liquidationBids: [],
     constructionOrders: [],
     lastMarketReport: null,
+    lastYearEndAntitrust: null,
     lastAnnualSettlement: null,
     finalScoring: null,
     financialCycleActive: false,
@@ -472,6 +514,14 @@ export function transitionToYear(
     state.tiles.map((t) => ({
       ...t,
       buildContractLockedUntilStep2: false,
+      securityUntilYear:
+        t.securityUntilYear !== null && t.securityUntilYear < nextYear
+          ? null
+          : t.securityUntilYear,
+      strikeImmuneUntilYear:
+        t.strikeImmuneUntilYear !== null && t.strikeImmuneUntilYear < nextYear
+          ? null
+          : t.strikeImmuneUntilYear,
       ceoDelegation:
         t.ceoDelegation !== null && t.ceoDelegation.expiresYear < nextYear
           ? null
@@ -494,6 +544,10 @@ export function transitionToYear(
     };
   }
 
+  const regularElection = isRegularElectionYear(nextYear);
+  const openElection =
+    config.modules.politicsEnabled && (regularElection || state.pendingSpecialElection);
+
   let next: GameState = {
     ...state,
     year: nextYear,
@@ -506,6 +560,20 @@ export function transitionToYear(
     buildContractAuthorizations: [],
     phase2LockedBankDebt: null,
     liquidationAuctionsClosed: false,
+    electionPending: openElection,
+    electionResolved: false,
+    pendingSpecialElection: false,
+    publicDecreeWindowClosed: false,
+    mayorNegotiationStarted: false,
+    vetoWindowClosed: false,
+    lastInspectionTarget: state.activePolicyEffects.inspectionTarget,
+    activePolicyEffects: EMPTY_POLICY_EFFECTS,
+    electionBallots: [],
+    mayorDecrees: [],
+    covertOrders: [],
+    noConfidenceVotes: {},
+    antitrustVotes: {},
+    struckTilesThisYear: [],
     sealedBids: [],
     liquidationBids: [],
     constructionOrders: [],
@@ -974,6 +1042,35 @@ export function configureScenarioMacro(
 }
 
 /**
+ * Validated scenario helper setting both actualCityBudget and publishedCityBudget to an exact
+ * non-negative integer while keeping termOperatingBudgetDelta unchanged and ledger-reconciled.
+ */
+export function configureScenarioCityBudget(
+  state: GameState,
+  targetBudget: number,
+): GameState {
+  assertNonNegativeSafeInteger(targetBudget, 'targetBudget');
+  if (state.actualCityBudget !== state.publishedCityBudget) {
+    throw new RangeError(
+      'configureScenarioCityBudget requires reconciled actualCityBudget === publishedCityBudget',
+    );
+  }
+  const delta = targetBudget - state.actualCityBudget;
+  if (delta === 0) return state;
+  const next: GameState = {
+    ...state,
+    actualCityBudget: targetBudget,
+    publishedCityBudget: targetBudget,
+  };
+  return appendLedger(next, {
+    step: 'scenario_setup',
+    kind: 'scenario_budget_adjusted',
+    playerId: null,
+    detail: { delta, budgetAfter: targetBudget },
+  }).state;
+}
+
+/**
  * Strict invariant verifier for Wave 01-03 state integrity and double-entry ledger reconciliation.
  */
 export function assertStateInvariants(
@@ -1224,22 +1321,25 @@ export function assertStateInvariants(
     }
   }
 
-  // Verify liquidation bids have integer tile indices and no tile was awarded more than once in the year.
-  const wonLiqTilesThisYear = new Set<number>();
+  // Verify liquidation bids have integer tile indices, non-empty lotIds, and no lot was awarded more than once in the year.
+  const wonLiqLotsThisYear = new Set<string>();
   for (const lbid of state.liquidationBids) {
     if (!Number.isSafeInteger(lbid.tileIndex)) {
       throw new Error(`LiquidationBidOrder ${lbid.id} has non-integer tileIndex`);
+    }
+    if (typeof lbid.lotId !== 'string' || lbid.lotId.length === 0) {
+      throw new Error(`LiquidationBidOrder ${lbid.id} has invalid lotId`);
     }
     if (!Number.isSafeInteger(lbid.bidAmount) || lbid.bidAmount <= 0) {
       throw new Error(`LiquidationBidOrder ${lbid.id} has invalid bidAmount`);
     }
     if (lbid.status === 'won' && lbid.year === state.year) {
-      if (wonLiqTilesThisYear.has(lbid.tileIndex)) {
+      if (wonLiqLotsThisYear.has(lbid.lotId)) {
         throw new Error(
-          `Liquidation lot on tile ${lbid.tileIndex} was awarded more than once in year ${state.year}`,
+          `Liquidation lot "${lbid.lotId}" on tile ${lbid.tileIndex} was awarded more than once in year ${state.year}`,
         );
       }
-      wonLiqTilesThisYear.add(lbid.tileIndex);
+      wonLiqLotsThisYear.add(lbid.lotId);
     }
     if (state.liquidationAuctionsClosed && lbid.year === state.year && lbid.status === 'pending') {
       throw new Error(
@@ -1274,40 +1374,95 @@ export function assertStateInvariants(
     }
   }
 
-  // Reconcile city budget and player prestige against Wave 02-03 ledger entries.
-  let reconciledCityBudget = 0;
+  // Reconcile actualCityBudget, publishedCityBudget, termOperatingBudgetDelta, and player prestige against ledger entries.
+  let reconciledActualBudget = 0;
+  let reconciledPublishedBudget = 0;
+  let reconciledTermDelta = 0;
   const reconciledPrestige = new Map<PlayerId, number>();
   for (const id of state.playerOrder) {
     reconciledPrestige.set(id, 0);
   }
+  const readNonNegInt = (entryId: number, label: string, val: unknown): number => {
+    if (typeof val !== 'number' || !Number.isSafeInteger(val) || val < 0) {
+      throw new Error(`Invalid ${label} in ledger entry ${entryId}`);
+    }
+    return val;
+  };
   for (const entry of state.ledger) {
     if (entry.kind === 'npc_spot_fee_to_city') {
-      const amount = entry.detail.amount;
-      if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < 0) {
-        throw new Error(`Invalid npc_spot_fee_to_city amount in ledger entry ${entry.id}`);
-      }
-      reconciledCityBudget += amount;
+      const amount = readNonNegInt(entry.id, 'npc_spot_fee_to_city amount', entry.detail.amount);
+      reconciledActualBudget += amount;
+      reconciledPublishedBudget += amount;
+      reconciledTermDelta += amount;
     } else if (entry.kind === 'wealth_tax_paid') {
-      const taxDue = entry.detail.taxDue;
-      if (typeof taxDue !== 'number' || !Number.isSafeInteger(taxDue) || taxDue < 0) {
-        throw new Error(`Invalid wealth_tax_paid amount in ledger entry ${entry.id}`);
+      const taxDue = readNonNegInt(entry.id, 'wealth_tax_paid taxDue', entry.detail.taxDue);
+      reconciledActualBudget += taxDue;
+      reconciledPublishedBudget += taxDue;
+      reconciledTermDelta += taxDue;
+    } else if (entry.kind === 'audit_city_penalty_paid') {
+      const amount = readNonNegInt(entry.id, 'audit_city_penalty_paid amount', entry.detail.amount);
+      reconciledActualBudget += amount;
+      reconciledPublishedBudget += amount;
+      reconciledTermDelta += amount;
+    } else if (entry.kind === 'antitrust_lot_settled') {
+      const cityShare = readNonNegInt(entry.id, 'antitrust_lot_settled cityShare', entry.detail.cityShare);
+      reconciledActualBudget += cityShare;
+      reconciledPublishedBudget += cityShare;
+      reconciledTermDelta += cityShare;
+    } else if (entry.kind === 'decree_subsidy_paid') {
+      const amount = readNonNegInt(entry.id, 'decree_subsidy_paid amount', entry.detail.amount);
+      reconciledActualBudget -= amount;
+      reconciledPublishedBudget -= amount;
+      reconciledTermDelta -= amount;
+    } else if (entry.kind === 'decree_stimulus_paid') {
+      const payout = readNonNegInt(entry.id, 'decree_stimulus_paid actualPayout', entry.detail.actualPayout);
+      reconciledActualBudget -= payout;
+      reconciledPublishedBudget -= payout;
+      reconciledTermDelta -= payout;
+    } else if (entry.kind === 'campaign_funds_paid') {
+      const amount = readNonNegInt(entry.id, 'campaign_funds_paid amount', entry.detail.amount);
+      reconciledActualBudget += amount;
+      reconciledPublishedBudget += amount;
+    } else if (entry.kind === 'scenario_budget_adjusted') {
+      const delta = entry.detail.delta;
+      if (typeof delta !== 'number' || !Number.isSafeInteger(delta)) {
+        throw new Error(`Invalid scenario_budget_adjusted delta in ledger entry ${entry.id}`);
       }
-      reconciledCityBudget += taxDue;
+      reconciledActualBudget += delta;
+      reconciledPublishedBudget += delta;
+    } else if (entry.kind === 'mayor_embezzled') {
+      const amount = readNonNegInt(entry.id, 'mayor_embezzled amount', entry.detail.amount);
+      reconciledActualBudget -= amount;
+      reconciledTermDelta -= amount;
+    } else if (entry.kind === 'budget_reconciled') {
+      reconciledPublishedBudget = reconciledActualBudget;
+    } else if (entry.kind === 'term_opened' || entry.kind === 'term_closed') {
+      reconciledTermDelta = 0;
     } else if (entry.kind === 'park_prestige_awarded' && entry.playerId !== null) {
-      const pts = entry.detail.prestigeAwarded;
-      if (typeof pts !== 'number' || !Number.isSafeInteger(pts) || pts < 0) {
-        throw new Error(`Invalid park_prestige_awarded amount in ledger entry ${entry.id}`);
-      }
+      const pts = readNonNegInt(entry.id, 'park_prestige_awarded', entry.detail.prestigeAwarded);
       reconciledPrestige.set(entry.playerId, (reconciledPrestige.get(entry.playerId) ?? 0) + pts);
     }
   }
+  if (state.actualCityBudget < 0) {
+    throw new Error(`actualCityBudget cannot be negative, got ${state.actualCityBudget}`);
+  }
   if (
-    state.actualCityBudget !== reconciledCityBudget ||
-    state.publishedCityBudget !== reconciledCityBudget ||
-    state.termOperatingBudgetDelta !== reconciledCityBudget
+    state.actualCityBudget !== reconciledActualBudget ||
+    state.publishedCityBudget !== reconciledPublishedBudget ||
+    state.termOperatingBudgetDelta !== reconciledTermDelta
   ) {
     throw new Error(
-      `City budget mismatch: actual=${state.actualCityBudget}, published=${state.publishedCityBudget}, termDelta=${state.termOperatingBudgetDelta}, ledgerReconciled=${reconciledCityBudget}`,
+      `City budget mismatch: actual=${state.actualCityBudget} (reconciled ${reconciledActualBudget}), published=${state.publishedCityBudget} (reconciled ${reconciledPublishedBudget}), termDelta=${state.termOperatingBudgetDelta} (reconciled ${reconciledTermDelta})`,
+    );
+  }
+  if (state.activeTerm !== null && state.activeTerm.operatingBudgetDelta !== state.termOperatingBudgetDelta) {
+    throw new Error(
+      `activeTerm.operatingBudgetDelta=${state.activeTerm.operatingBudgetDelta} disagrees with termOperatingBudgetDelta=${state.termOperatingBudgetDelta}`,
+    );
+  }
+  if (state.phase === 'game_over' && state.publishedCityBudget !== state.actualCityBudget) {
+    throw new Error(
+      `Final year reconciliation violated: publishedCityBudget=${state.publishedCityBudget} !== actualCityBudget=${state.actualCityBudget}`,
     );
   }
   for (const id of state.playerOrder) {

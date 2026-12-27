@@ -11,9 +11,23 @@ import {
   resolveConstruction,
   submitConstructionOrder,
 } from './construction.ts';
+import {
+  resolveCovertStep3,
+  submitCovertAction,
+  voteAntitrust,
+  voteNoConfidence,
+} from './covert.ts';
 import { handleYear0DraftLand, handleYear0DraftLandTimeout } from './draft.ts';
 import { settleMarketAndDistribution } from './market.ts';
 import { rational } from './math.ts';
+import {
+  closeVetoWindow,
+  inspectEmbezzlementLog,
+  issueMayorDecree,
+  resolveElection,
+  submitElectionBid,
+  voteVeto,
+} from './politics.ts';
 import { resolveYearEnd } from './settlement.ts';
 import { appendLedger, resolveBoundConfig, transitionToYear, updatePlayer } from './state.ts';
 import type {
@@ -24,6 +38,7 @@ import type {
   CommandRecord,
   CommandResult,
   ConstructionActionKind,
+  CovertActionInput,
   DistrictId,
   FinalScoringReport,
   GameCommand,
@@ -32,6 +47,7 @@ import type {
   LedgerEntry,
   MarketModifiers,
   MarketSettlementReport,
+  MayorDecreeInput,
   PlayerId,
   Rational,
   SettleYearOptions,
@@ -62,6 +78,15 @@ const PHASE2_ACTION_COMMAND_TYPES: ReadonlySet<GameCommand['type']> = new Set<Ga
   'bank_borrow',
   'bank_repay',
   'buy_insurance',
+  'submit_election_bid',
+  'resolve_election',
+  'issue_mayor_decree',
+  'vote_veto',
+  'close_veto_window',
+  'submit_covert_action',
+  'vote_no_confidence',
+  'vote_antitrust',
+  'inspect_embezzlement_log',
 ]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -967,7 +992,7 @@ export function validateAndCloneCommand(
     }
 
     case 'submit_liquidation_bid': {
-      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'tileIndex', 'bidAmount']);
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'tileIndex', 'lotId', 'bidAmount']);
       if (extra !== null) {
         return {
           ok: false,
@@ -986,6 +1011,15 @@ export function validateAndCloneCommand(
           error: { code: 'INVALID_TILE', message: `${type}.tileIndex must be a safe integer` },
         };
       }
+      if (raw.lotId !== undefined && !isNonEmptyString(raw.lotId)) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_LIQUIDATION_LOT',
+            message: `${type}.lotId must be a non-empty string when provided`,
+          },
+        };
+      }
       if (!isSafeInt(raw.bidAmount)) {
         return {
           ok: false,
@@ -998,14 +1032,304 @@ export function validateAndCloneCommand(
           type,
           playerId: raw.playerId,
           tileIndex: normInt(raw.tileIndex),
+          ...(raw.lotId !== undefined ? { lotId: raw.lotId } : {}),
           bidAmount: normInt(raw.bidAmount),
         },
       };
     }
 
+    case 'submit_election_bid': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'candidateId', 'campaignSpend']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` },
+        };
+      }
+      if (!isNonEmptyString(raw.candidateId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.candidateId must be a non-empty string` },
+        };
+      }
+      if (!isSafeInt(raw.campaignSpend)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_CAMPAIGN_SPEND', message: `${type}.campaignSpend must be a safe integer` },
+        };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          playerId: raw.playerId,
+          candidateId: raw.candidateId,
+          campaignSpend: normInt(raw.campaignSpend),
+        },
+      };
+    }
+
+    case 'issue_mayor_decree': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'decree']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` },
+        };
+      }
+      if (!isPlainRecord(raw.decree) || !isNonEmptyString(raw.decree.kind)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.decree must be an object with string kind` },
+        };
+      }
+      const d = raw.decree;
+      let clonedDecree: MayorDecreeInput;
+      if (d.kind === 'subsidy' || d.kind === 'inspection') {
+        const dExtra = findUnexpectedKey(d, ['kind', 'targetType', 'target']);
+        if (dExtra !== null) {
+          return {
+            ok: false,
+            error: { code: 'INVALID_COMMAND', message: `Unexpected field "${dExtra}" on ${type}.decree` },
+          };
+        }
+        if (d.targetType === 'district') {
+          if (typeof d.target !== 'string' || !VALID_DISTRICTS.includes(d.target as DistrictId)) {
+            return {
+              ok: false,
+              error: { code: 'INVALID_COMMAND', message: `${type}.decree.target must be Q1..Q4` },
+            };
+          }
+          clonedDecree = { kind: d.kind, targetType: 'district', target: d.target as DistrictId };
+        } else if (d.targetType === 'building') {
+          if (!isBuildingType(d.target)) {
+            return {
+              ok: false,
+              error: { code: 'INVALID_COMMAND', message: `${type}.decree.target must be R, I, C, or P` },
+            };
+          }
+          clonedDecree = { kind: d.kind, targetType: 'building', target: d.target };
+        } else {
+          return {
+            ok: false,
+            error: { code: 'INVALID_COMMAND', message: `${type}.decree.targetType must be "district" or "building"` },
+          };
+        }
+      } else if (d.kind === 'stimulus' || d.kind === 'embezzlement') {
+        const dExtra = findUnexpectedKey(d, ['kind', 'amount']);
+        if (dExtra !== null) {
+          return {
+            ok: false,
+            error: { code: 'INVALID_COMMAND', message: `Unexpected field "${dExtra}" on ${type}.decree` },
+          };
+        }
+        if (!isSafeInt(d.amount)) {
+          return {
+            ok: false,
+            error: { code: 'INVALID_COMMAND', message: `${type}.decree.amount must be a safe integer` },
+          };
+        }
+        clonedDecree = { kind: d.kind, amount: normInt(d.amount) };
+      } else if (d.kind === 'rate_adjustment') {
+        const dExtra = findUnexpectedKey(d, ['kind', 'deltaPct']);
+        if (dExtra !== null) {
+          return {
+            ok: false,
+            error: { code: 'INVALID_COMMAND', message: `Unexpected field "${dExtra}" on ${type}.decree` },
+          };
+        }
+        if (d.deltaPct !== 2 && d.deltaPct !== -2) {
+          return {
+            ok: false,
+            error: { code: 'INVALID_RATE_ADJUSTMENT', message: `${type}.decree.deltaPct must be 2 or -2` },
+          };
+        }
+        clonedDecree = { kind: 'rate_adjustment', deltaPct: d.deltaPct };
+      } else {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unsupported decree kind "${d.kind}"` },
+        };
+      }
+      return {
+        ok: true,
+        command: { type, playerId: raw.playerId, decree: clonedDecree },
+      };
+    }
+
+    case 'vote_veto': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'decreeId', 'approve']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId) || !isNonEmptyString(raw.decreeId) || typeof raw.approve !== 'boolean') {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type} requires playerId, decreeId strings and boolean approve` },
+        };
+      }
+      return {
+        ok: true,
+        command: { type, playerId: raw.playerId, decreeId: raw.decreeId, approve: raw.approve },
+      };
+    }
+
+    case 'submit_covert_action': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'action']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` },
+        };
+      }
+      if (!isPlainRecord(raw.action) || !isNonEmptyString(raw.action.kind)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.action must be an object with string kind` },
+        };
+      }
+      const a = raw.action;
+      let clonedAction: CovertActionInput;
+      if (a.kind === 'security' || a.kind === 'strike') {
+        const aExtra = findUnexpectedKey(a, ['kind', 'tileIndex']);
+        if (aExtra !== null) {
+          return {
+            ok: false,
+            error: { code: 'INVALID_COMMAND', message: `Unexpected field "${aExtra}" on ${type}.action` },
+          };
+        }
+        if (!isSafeInt(a.tileIndex)) {
+          return {
+            ok: false,
+            error: { code: 'INVALID_TILE', message: `${type}.action.tileIndex must be a safe integer` },
+          };
+        }
+        clonedAction = { kind: a.kind, tileIndex: normInt(a.tileIndex) };
+      } else if (a.kind === 'audit' || a.kind === 'no_confidence') {
+        const aExtra = findUnexpectedKey(a, ['kind']);
+        if (aExtra !== null) {
+          return {
+            ok: false,
+            error: { code: 'INVALID_COMMAND', message: `Unexpected field "${aExtra}" on ${type}.action` },
+          };
+        }
+        clonedAction = { kind: a.kind };
+      } else if (a.kind === 'antitrust') {
+        const aExtra = findUnexpectedKey(a, ['kind', 'defendantId']);
+        if (aExtra !== null) {
+          return {
+            ok: false,
+            error: { code: 'INVALID_COMMAND', message: `Unexpected field "${aExtra}" on ${type}.action` },
+          };
+        }
+        if (!isNonEmptyString(a.defendantId)) {
+          return {
+            ok: false,
+            error: { code: 'INVALID_COMMAND', message: `${type}.action.defendantId must be a non-empty string` },
+          };
+        }
+        clonedAction = { kind: 'antitrust', defendantId: a.defendantId };
+      } else {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unsupported covert action kind "${a.kind}"` },
+        };
+      }
+      return {
+        ok: true,
+        command: { type, playerId: raw.playerId, action: clonedAction },
+      };
+    }
+
+    case 'vote_no_confidence': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'approve']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId) || typeof raw.approve !== 'boolean') {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type} requires string playerId and boolean approve` },
+        };
+      }
+      return {
+        ok: true,
+        command: { type, playerId: raw.playerId, approve: raw.approve },
+      };
+    }
+
+    case 'vote_antitrust': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'defendantId', 'approve']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId) || !isNonEmptyString(raw.defendantId) || typeof raw.approve !== 'boolean') {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type} requires playerId, defendantId strings and boolean approve` },
+        };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          playerId: raw.playerId,
+          defendantId: raw.defendantId,
+          approve: raw.approve,
+        },
+      };
+    }
+
+    case 'inspect_embezzlement_log': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` },
+        };
+      }
+      return { ok: true, command: { type, playerId: raw.playerId } };
+    }
+
     case 'close_liquidation_auctions':
+    case 'resolve_election':
+    case 'close_veto_window':
     case 'resolve_auction':
     case 'resolve_construction':
+    case 'resolve_covert':
     case 'resolve_year_through_construction':
     case 'advance_next_year': {
       const extra = findUnexpectedKey(raw, ['type']);
@@ -1104,6 +1428,16 @@ function handleSetAutoFundLimit(
       state,
     };
   }
+  if (state.electionPending && !state.electionResolved) {
+    return {
+      ok: false,
+      error: {
+        code: 'ELECTION_PENDING',
+        message: 'Phase 1 election must resolve before updating Phase 2 autoFundLimit',
+      },
+      state,
+    };
+  }
   const player = Object.hasOwn(state.players, playerId) ? state.players[playerId] : undefined;
   if (!player) {
     return {
@@ -1124,10 +1458,14 @@ function handleSetAutoFundLimit(
   }
 
   const previous = player.autoFundLimit;
-  const next = updatePlayer(state, playerId, (p) => ({
-    ...p,
-    autoFundLimit: limit,
-  }));
+  const next: GameState = {
+    ...updatePlayer(state, playerId, (p) => ({
+      ...p,
+      autoFundLimit: limit,
+    })),
+    mayorNegotiationStarted:
+      state.mayorNegotiationStarted || state.activeTerm?.mayorId === playerId,
+  };
   const appended = appendLedger(next, {
     step: 'phase2_autofund_config',
     kind: 'auto_fund_limit_updated',
@@ -1268,10 +1606,30 @@ function executeCommandRaw(
       return bankRepay(state, command.playerId, command.amount);
     case 'buy_insurance':
       return buyInsurance(state, command.playerId);
+    case 'submit_election_bid':
+      return submitElectionBid(state, command);
+    case 'resolve_election':
+      return resolveElection(state);
+    case 'issue_mayor_decree':
+      return issueMayorDecree(state, command.playerId, command.decree);
+    case 'vote_veto':
+      return voteVeto(state, command.playerId, command.decreeId, command.approve);
+    case 'close_veto_window':
+      return closeVetoWindow(state);
+    case 'submit_covert_action':
+      return submitCovertAction(state, command.playerId, command.action);
+    case 'vote_no_confidence':
+      return voteNoConfidence(state, command.playerId, command.approve);
+    case 'vote_antitrust':
+      return voteAntitrust(state, command.playerId, command.defendantId, command.approve);
+    case 'inspect_embezzlement_log':
+      return inspectEmbezzlementLog(state, command.playerId);
     case 'resolve_auction':
       return resolveSealedAuction(state);
     case 'resolve_construction':
       return resolveConstruction(state, config);
+    case 'resolve_covert':
+      return resolveCovertStep3(state);
     case 'resolve_year_through_construction': {
       const auctionRes = resolveSealedAuction(state);
       if (!auctionRes.ok) {

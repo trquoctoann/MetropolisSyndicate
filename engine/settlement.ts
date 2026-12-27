@@ -11,7 +11,9 @@ import {
   computeNextHeatAndMacroState,
 } from './heat.ts';
 import { computeTileBookValue, isTileOwned, recomputeAllAttractions } from './map.ts';
+import { evaluateAntitrustEligibility } from './market.ts';
 import { compareRational, floorRational, rational, toSafeNumber } from './math.ts';
+import { closeActiveTerm, reconcileCityBudgetOnce } from './politics.ts';
 import { computeFinalScoring } from './scoring.ts';
 import {
   getOwnValue,
@@ -121,10 +123,10 @@ export function resolveYearEnd(
     const lockedDebt = lockedFromP2 !== undefined ? lockedFromP2 : p.bankDebt;
 
     const applyBankerDiscount = config.modules.rolesEnabled && p.role === 'banker';
+    const effectiveRateAdj =
+      next.activePolicyEffects.rateAdjustmentPct + (options?.rateAdjustmentPct ?? 0);
     const interestDue = computeBankInterestDue(lockedDebt, p.creditScore, next.macroState, config, {
-      ...(options?.rateAdjustmentPct !== undefined
-        ? { rateAdjustmentPct: options.rateAdjustmentPct }
-        : {}),
+      ...(effectiveRateAdj !== 0 ? { rateAdjustmentPct: effectiveRateAdj } : {}),
       applyBankerDiscount,
     });
 
@@ -227,11 +229,15 @@ export function resolveYearEnd(
         ...cur,
         cash: cur.cash - taxDue,
       }));
+      const nextTermDelta = next.termOperatingBudgetDelta + taxDue;
       next = {
         ...next,
         actualCityBudget: next.actualCityBudget + taxDue,
         publishedCityBudget: next.publishedCityBudget + taxDue,
-        termOperatingBudgetDelta: next.termOperatingBudgetDelta + taxDue,
+        termOperatingBudgetDelta: nextTermDelta,
+        activeTerm: next.activeTerm
+          ? { ...next.activeTerm, operatingBudgetDelta: nextTermDelta }
+          : null,
       };
       const taxEntry = appendLedger(next, {
         step: 'step9_wealth_tax',
@@ -256,6 +262,10 @@ export function resolveYearEnd(
   const netVoluntaryDebtL = computeCityNetVoluntaryDebt(next);
   const marketRep = next.lastMarketReport!;
 
+  const qualifyingStimulus =
+    next.activePolicyEffects.qualifyingStimulusInRecession ||
+    options?.qualifyingStimulusInRecession === true;
+
   const heatResult = computeNextHeatAndMacroState({
     openingHeat,
     wasRecession,
@@ -264,9 +274,7 @@ export function resolveYearEnd(
     netVoluntaryDebtL,
     cityEconomicRevenue: marketRep.cityEconomicRevenue,
     cityDesignCapacity: marketRep.cityDesignCapacity,
-    ...(options?.qualifyingStimulusInRecession !== undefined
-      ? { qualifyingStimulusInRecession: options.qualifyingStimulusInRecession }
-      : {}),
+    ...(qualifyingStimulus ? { qualifyingStimulusInRecession: true } : {}),
   });
 
   next = {
@@ -385,6 +393,11 @@ export function resolveYearEnd(
       const candidates: LiqCandidate[] = [];
       for (const tile of next.tiles) {
         if (tile.kind === 'corner' || !isTileOwned(tile) || tile.totalShares <= 0) continue;
+        // Never sell shares already locked by a pending antitrust forced sale (GDD Section 12).
+        const lockedByAntitrust = next.antitrustForcedLots.some(
+          (l) => l.status === 'pending_auction' && l.defendantId === pid && l.tileIndex === tile.index,
+        );
+        if (lockedByAntitrust) continue;
         const shares = getPlayerShares(tile, pid);
         if (shares <= 0) continue;
         candidates.push({
@@ -585,6 +598,41 @@ export function resolveYearEnd(
     }
   }
 
+  // Re-evaluate year-end antitrust eligibility using post-Step-10b ownership and same-year market revenue (W4-R3).
+  // Preserve lastMarketReport intact as historical Step 5 evidence while exposing the completed year-end snapshot.
+  const yearEndAntitrust = evaluateAntitrustEligibility(
+    next.tiles,
+    marketRep.tiles,
+    next.playerOrder,
+    config,
+  );
+  for (const pid of next.playerOrder) {
+    const p = getOwnValue(next.players, pid)!;
+    if (p.antitrustMonitored && !yearEndAntitrust.players[pid]?.qualifies) {
+      next = updatePlayer(next, pid, (cur) => ({
+        ...cur,
+        antitrustMonitored: false,
+      }));
+    }
+  }
+  next = {
+    ...next,
+    lastYearEndAntitrust: yearEndAntitrust,
+  };
+
+  // Step 11: Close any scheduled ending political term (Years 6, 9, 12), reconcile budget once,
+  // and assess Supreme Leader against post-10a recession status and closing city economic revenue.
+  if (next.activeTerm !== null && next.activeTerm.scheduledEndYear === next.year) {
+    const termClosed = closeActiveTerm(next, config, {
+      removedMidterm: false,
+      cityEconomicRevenue: marketRep.cityEconomicRevenue,
+      step: 'step11_term_close',
+      reason: 'term_completed',
+    });
+    next = termClosed.state;
+    entries.push(...termClosed.entries);
+  }
+
   // Step 12: Decrement durations for players who did NOT enter Chapter 11 this year, and expire policies.
   for (const pid of next.playerOrder) {
     const p = getOwnValue(next.players, pid)!;
@@ -661,7 +709,12 @@ export function resolveYearEnd(
   };
 
   if (next.year === config.years.totalYears) {
-    // Reconcile budget and compute Year 12 Final Legacy Scoring.
+    // Reconcile budget once at end of Year 12 if not already reconciled by Step 11 term close.
+    if (next.publishedCityBudget !== next.actualCityBudget) {
+      const rec = reconcileCityBudgetOnce(next, 'step12_final_reconciliation', 'year12_close');
+      next = rec.state;
+      entries.push(...rec.entries);
+    }
     next = {
       ...next,
       publishedCityBudget: next.actualCityBudget,
