@@ -24,6 +24,7 @@
   },
   "include": [
     "engine/**/*.ts",
+    "sim/**/*.ts",
     "node/**/*.ts",
     "tests/**/*.ts"
   ],

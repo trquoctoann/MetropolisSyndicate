@@ -1,0 +1,1407 @@
+import {
+  COVERT_CONSTANTS,
+  POLITICS_CONSTANTS,
+  ceilRatio,
+  computeBookValue,
+  floorRatio,
+  floorRational,
+  getInsurancePremium,
+  getMinimumSealedBid,
+  getOwnValue,
+  nextInt,
+  previewActions,
+  rational,
+  toSafeNumber,
+  type BuildingType,
+  type DistrictId,
+  type GameCommand,
+  type GameConfig,
+  type PlayerId,
+  type PlayerPrivateState,
+  type PolicyTarget,
+  type PublicState,
+  type PublicTileState,
+} from '../engine/index.ts';
+import type { BotDecisionContext, BotPolicy, BotStepOutput, BotStrategyId } from './types.ts';
+
+interface StrategyProfile {
+  readonly id: BotStrategyId;
+  readonly label: string;
+  readonly typeWeights: Readonly<Record<BuildingType, number>>;
+  readonly hubAppetite: number;
+  readonly borrowTarget: number;
+  readonly minCashReserve: number;
+  readonly overheatDeleverage: boolean;
+  readonly insuranceHeatMin: number;
+  readonly maxInsurancePolicies: number;
+  readonly electionAppetite: number;
+  readonly embezzlementChancePct: number;
+  readonly strikeAppetitePct: number;
+  readonly auditAppetitePct: number;
+  readonly antitrustAppetitePct: number;
+  readonly securityThresholdRev: number;
+  readonly bidPremiumPct: number;
+  readonly liquidationMaxPctBook: number;
+  readonly retainDebtBelow400ChancePct: number;
+}
+
+const STRATEGY_PROFILES: Readonly<Record<BotStrategyId, StrategyProfile>> = Object.freeze({
+  adaptive: {
+    id: 'adaptive',
+    label: 'Adaptive (GDD Balanced)',
+    typeWeights: { R: 1.05, I: 1.05, C: 1.08, P: 0.92 },
+    hubAppetite: 1.2,
+    borrowTarget: 650,
+    minCashReserve: 140,
+    overheatDeleverage: true,
+    insuranceHeatMin: 70,
+    maxInsurancePolicies: 2,
+    electionAppetite: 0.72,
+    embezzlementChancePct: 18,
+    strikeAppetitePct: 28,
+    auditAppetitePct: 22,
+    antitrustAppetitePct: 75,
+    securityThresholdRev: 180,
+    bidPremiumPct: 112,
+    liquidationMaxPctBook: 74,
+    retainDebtBelow400ChancePct: 28,
+  },
+  industrialist: {
+    id: 'industrialist',
+    label: 'Industrialist (I-Chain)',
+    typeWeights: { R: 1.02, I: 1.32, C: 0.92, P: 0.55 },
+    hubAppetite: 1.15,
+    borrowTarget: 1050,
+    minCashReserve: 90,
+    overheatDeleverage: false,
+    insuranceHeatMin: 74,
+    maxInsurancePolicies: 2,
+    electionAppetite: 0.35,
+    embezzlementChancePct: 14,
+    strikeAppetitePct: 32,
+    auditAppetitePct: 16,
+    antitrustAppetitePct: 58,
+    securityThresholdRev: 195,
+    bidPremiumPct: 118,
+    liquidationMaxPctBook: 76,
+    retainDebtBelow400ChancePct: 25,
+  },
+  merchant: {
+    id: 'merchant',
+    label: 'Merchant (C/R & Hubs)',
+    typeWeights: { R: 1.18, I: 0.85, C: 1.32, P: 0.88 },
+    hubAppetite: 1.45,
+    borrowTarget: 750,
+    minCashReserve: 120,
+    overheatDeleverage: true,
+    insuranceHeatMin: 72,
+    maxInsurancePolicies: 2,
+    electionAppetite: 0.45,
+    embezzlementChancePct: 20,
+    strikeAppetitePct: 24,
+    auditAppetitePct: 20,
+    antitrustAppetitePct: 72,
+    securityThresholdRev: 175,
+    bidPremiumPct: 120,
+    liquidationMaxPctBook: 78,
+    retainDebtBelow400ChancePct: 25,
+  },
+  credit_financier: {
+    id: 'credit_financier',
+    label: 'Credit Financier ($400 Leverage)',
+    typeWeights: { R: 1.05, I: 1.15, C: 1.14, P: 0.65 },
+    hubAppetite: 1.15,
+    borrowTarget: 2400,
+    minCashReserve: 25,
+    overheatDeleverage: false,
+    insuranceHeatMin: 74,
+    maxInsurancePolicies: 2,
+    electionAppetite: 0.35,
+    embezzlementChancePct: 20,
+    strikeAppetitePct: 22,
+    auditAppetitePct: 16,
+    antitrustAppetitePct: 62,
+    securityThresholdRev: 210,
+    bidPremiumPct: 132,
+    liquidationMaxPctBook: 85,
+    retainDebtBelow400ChancePct: 65,
+  },
+  civic_politician: {
+    id: 'civic_politician',
+    label: 'Civic Politician (Mayor & Parks)',
+    typeWeights: { R: 1.12, I: 0.9, C: 1.08, P: 1.32 },
+    hubAppetite: 1.0,
+    borrowTarget: 550,
+    minCashReserve: 160,
+    overheatDeleverage: true,
+    insuranceHeatMin: 74,
+    maxInsurancePolicies: 1,
+    electionAppetite: 0.85,
+    embezzlementChancePct: 22,
+    strikeAppetitePct: 30,
+    auditAppetitePct: 30,
+    antitrustAppetitePct: 82,
+    securityThresholdRev: 170,
+    bidPremiumPct: 112,
+    liquidationMaxPctBook: 72,
+    retainDebtBelow400ChancePct: 24,
+  },
+  conservative: {
+    id: 'conservative',
+    label: 'Conservative (Cash Fortress)',
+    typeWeights: { R: 1.18, I: 0.98, C: 1.02, P: 1.05 },
+    hubAppetite: 0.95,
+    borrowTarget: 0,
+    minCashReserve: 300,
+    overheatDeleverage: true,
+    insuranceHeatMin: 66,
+    maxInsurancePolicies: 2,
+    electionAppetite: 0.32,
+    embezzlementChancePct: 0,
+    strikeAppetitePct: 14,
+    auditAppetitePct: 26,
+    antitrustAppetitePct: 65,
+    securityThresholdRev: 155,
+    bidPremiumPct: 105,
+    liquidationMaxPctBook: 68,
+    retainDebtBelow400ChancePct: 0,
+  },
+});
+
+function getPlayerSharesOnPublicTile(tile: PublicTileState, playerId: PlayerId): number {
+  return getOwnValue(tile.shares, playerId) ?? 0;
+}
+
+function isPublicTileOwned(tile: PublicTileState): boolean {
+  return tile.totalShares > 0;
+}
+
+function computePublicTileBook(tile: PublicTileState, config: GameConfig): number {
+  if (tile.kind === 'corner') return 0;
+  const listCost = tile.building ? tile.building.cumulativeListCost : 0;
+  return computeBookValue(tile.basePrice, tile.attraction, listCost, {
+    attractionStepNum: config.construction.bookLandAttractionStepNumerator,
+    attractionStepDen: config.construction.bookLandAttractionStepDenominator,
+    buildWeightNum: config.construction.bookBuildWeightNumerator,
+    buildWeightDen: config.construction.bookBuildWeightDenominator,
+  });
+}
+
+/**
+ * Computes the viewer's own exact MaxDebt purely from PublicState + PlayerPrivateState.
+ */
+function computeViewerMaxDebt(
+  pub: PublicState,
+  priv: PlayerPrivateState,
+): number {
+  const viewerId = priv.viewerId;
+  const pubPlayer = getOwnValue(pub.publicPlayers, viewerId);
+  if (!pubPlayer) return 0;
+  let eqNum = 0n;
+  let eqDen = 1n;
+  for (const tile of pub.tiles) {
+    if (tile.kind === 'corner' || tile.totalShares <= 0) continue;
+    const sh = getPlayerSharesOnPublicTile(tile, viewerId);
+    if (sh <= 0) continue;
+    const book = computePublicTileBook(tile, pub.config);
+    const num = BigInt(book) * BigInt(sh);
+    const den = BigInt(tile.totalShares);
+    eqNum = eqNum * den + num * eqDen;
+    eqDen = eqDen * den;
+  }
+  const threshold = 5000n;
+  const tier1Num = eqNum <= threshold * eqDen ? eqNum : threshold * eqDen;
+  const tier2Num = eqNum > threshold * eqDen ? eqNum - threshold * eqDen : 0n;
+  // (tier1 + 0.60 * tier2) * credit / 1000
+  const weightedNum = (100n * tier1Num + 60n * tier2Num) * BigInt(pubPlayer.creditScore);
+  const weightedDen = 100n * 1000n * eqDen;
+  return toSafeNumber(floorRational(rational(weightedNum, weightedDen)), 'botMaxDebt');
+}
+
+function computeViewerInsuranceLimit(pub: PublicState, priv: PlayerPrivateState, bankDebt: number): number {
+  const viewerId = priv.viewerId;
+  let ciNum = BigInt(bankDebt);
+  let ciDen = 1n;
+  for (const tile of pub.tiles) {
+    if (
+      tile.kind !== 'buildable' ||
+      tile.totalShares <= 0 ||
+      tile.building === null ||
+      (tile.building.type !== 'C' && tile.building.type !== 'I')
+    ) {
+      continue;
+    }
+    const sh = getPlayerSharesOnPublicTile(tile, viewerId);
+    if (sh <= 0) continue;
+    const book = computePublicTileBook(tile, pub.config);
+    const num = BigInt(book) * BigInt(sh);
+    const den = BigInt(tile.totalShares);
+    ciNum = ciNum * den + num * ciDen;
+    ciDen = ciDen * den;
+  }
+  const raw = Number(ciNum / (1000n * ciDen));
+  return Math.min(3, Math.max(0, raw));
+}
+
+function estimatePublicAssetWealth(pub: PublicState, playerId: PlayerId): number {
+  let total = 0;
+  for (const tile of pub.tiles) {
+    if (tile.kind === 'corner' || tile.totalShares <= 0) continue;
+    const sh = getPlayerSharesOnPublicTile(tile, playerId);
+    if (sh <= 0) continue;
+    const book = computePublicTileBook(tile, pub.config);
+    total += Math.floor((book * sh) / tile.totalShares);
+  }
+  const p = getOwnValue(pub.publicPlayers, playerId);
+  return total + (p ? p.prestige : 0);
+}
+
+function findPublicLeader(pub: PublicState, excludeId?: PlayerId): PlayerId | null {
+  let bestId: PlayerId | null = null;
+  let bestScore = -Infinity;
+  for (const pid of pub.playerOrder) {
+    if (pid === excludeId) continue;
+    const assetScore = estimatePublicAssetWealth(pub, pid);
+    // Compute owned post-fee revenue directly from lastMarketReport (independent of antitrust toggles
+    // so single-variable antitrust comparisons have zero heuristic confounding).
+    let revScore = 0;
+    if (pub.lastMarketReport !== null) {
+      for (const tile of pub.tiles) {
+        if (tile.kind === 'corner' || tile.totalShares <= 0) continue;
+        const sh = getPlayerSharesOnPublicTile(tile, pid);
+        if (sh <= 0) continue;
+        const tr = pub.lastMarketReport.tiles[tile.index];
+        if (!tr) continue;
+        revScore += (tr.postFeeRevenue * sh) / tile.totalShares;
+      }
+    }
+    const combined = assetScore + revScore * 3;
+    if (combined > bestScore) {
+      bestScore = combined;
+      bestId = pid;
+    }
+  }
+  return bestId;
+}
+
+function isViewerBehindLeader(pub: PublicState, viewerId: PlayerId): boolean {
+  const leader = findPublicLeader(pub);
+  if (leader === null || leader === viewerId) return false;
+  const own = estimatePublicAssetWealth(pub, viewerId);
+  const top = estimatePublicAssetWealth(pub, leader);
+  return top > own + 150;
+}
+
+function computePublicStrikeFee(pub: PublicState, tileIndex: number): number {
+  const tile = pub.tiles[tileIndex];
+  if (!tile || tile.kind !== 'buildable' || tile.building === null) return Infinity;
+  const prevGross = pub.lastMarketReport?.tiles[tileIndex]?.preFeeRevenue ?? 0;
+  const baseCap = pub.config.buildings[tile.building.type].baseCap[tile.building.level - 1] ?? 0;
+  const refRev = Math.max(
+    prevGross,
+    ceilRatio(baseCap * COVERT_CONSTANTS.strikeCapFloorNum, COVERT_CONSTANTS.strikeCapFloorDen),
+  );
+  const regular =
+    COVERT_CONSTANTS.strikeBaseFixed +
+    ceilRatio(refRev * COVERT_CONSTANTS.strikeRefRevNum, COVERT_CONSTANTS.strikeRefRevDen);
+  if (pub.year === pub.config.years.totalYears) {
+    return ceilRatio(
+      regular * COVERT_CONSTANTS.strikeYear12MultNum,
+      COVERT_CONSTANTS.strikeYear12MultDen,
+    );
+  }
+  return regular;
+}
+
+function countDistrictBuildings(
+  pub: PublicState,
+  district: DistrictId,
+): Readonly<Record<BuildingType, number>> {
+  const counts: Record<BuildingType, number> = { R: 0, I: 0, C: 0, P: 0 };
+  for (const t of pub.tiles) {
+    if (t.district === district && t.building !== null) {
+      counts[t.building.type] += t.building.level;
+    }
+  }
+  return counts;
+}
+
+function scoreYear0Tile(
+  pub: PublicState,
+  tile: PublicTileState,
+  profile: StrategyProfile,
+): number {
+  const dCfg = pub.config.map.districts.find((d) => d.id === tile.district)!;
+  const kRatio = dCfg.kNumerator / dCfg.kDenominator;
+  const nearHub = Math.abs(tile.index - dCfg.hubTile) === 1;
+  let score = kRatio * 100 - tile.basePrice * 0.08;
+  if (nearHub) {
+    score += profile.id === 'merchant' || profile.id === 'adaptive' ? 28 : 12;
+  }
+  if (profile.id === 'industrialist' && tile.district === 'Q2') score += 22;
+  if (profile.id === 'civic_politician' && tile.district === 'Q1') score += 18;
+  if (profile.id === 'conservative' && tile.district === 'Q1') score += 15;
+  // Slight preference for plots with open neighbors for future adjacency synergy.
+  const left = pub.tiles[tile.index - 1];
+  const right = pub.tiles[tile.index + 1];
+  if (left && left.kind === 'buildable' && !isPublicTileOwned(left)) score += 4;
+  if (right && right.kind === 'buildable' && !isPublicTileOwned(right)) score += 4;
+  return score;
+}
+
+function buildPolicy(profile: StrategyProfile): BotPolicy {
+  return {
+    id: profile.id,
+    label: profile.label,
+
+    chooseYear0Draft(ctx: BotDecisionContext): BotStepOutput {
+      const { publicState: pub, privateState: priv } = ctx;
+      let rng = ctx.rng;
+      const available = pub.tiles.filter(
+        (t) =>
+          t.kind === 'buildable' &&
+          !isPublicTileOwned(t) &&
+          (t.district === 'Q1' || t.district === 'Q2') &&
+          priv.freeCash >= t.basePrice,
+      );
+      if (available.length === 0) {
+        return {
+          commands: [{ type: 'year0_draft_land_timeout', playerId: priv.viewerId }],
+          rng,
+        };
+      }
+      let bestTile = available[0]!;
+      let bestScore = -Infinity;
+      for (const tile of available) {
+        const jitter = nextInt(rng, 11);
+        rng = jitter.state;
+        const sc = scoreYear0Tile(pub, tile, profile) + jitter.value * 0.5;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestTile = tile;
+        }
+      }
+      return {
+        commands: [
+          {
+            type: 'year0_draft_land',
+            playerId: priv.viewerId,
+            tileIndex: bestTile.index,
+          },
+        ],
+        rng,
+      };
+    },
+
+    chooseElectionBallot(ctx: BotDecisionContext): BotStepOutput {
+      const { publicState: pub, privateState: priv } = ctx;
+      let rng = ctx.rng;
+      if (!pub.config.modules.politicsEnabled || !pub.electionPending || pub.electionResolved) {
+        return { commands: [], rng };
+      }
+
+      const viewerId = priv.viewerId;
+      const eligible = pub.playerOrder.filter(
+        (pid) =>
+          (getOwnValue(pub.publicPlayers, pid)?.consecutiveMayorTerms ?? 0) <
+          POLITICS_CONSTANTS.maxConsecutiveTerms,
+      );
+      if (eligible.length === 0) return { commands: [], rng };
+
+      const selfEligible = eligible.includes(viewerId);
+      const leaderId = findPublicLeader(pub);
+      const behind = isViewerBehindLeader(pub, viewerId);
+
+      let candidateId = selfEligible ? viewerId : eligible[0]!;
+      if (!selfEligible) {
+        // Vote for the weakest eligible rival (anti-leader coalition).
+        let weakest = eligible[0]!;
+        let minWealth = Infinity;
+        for (const pid of eligible) {
+          const w = estimatePublicAssetWealth(pub, pid);
+          if (w < minWealth) {
+            minWealth = w;
+            weakest = pid;
+          }
+        }
+        candidateId = weakest;
+      }
+
+      // Choose exact perfect-square campaign spend (0, 100, 400, 900) so no dollar is wasted.
+      let spend = 0;
+      if (selfEligible) {
+        const roll = nextInt(rng, 100);
+        rng = roll.state;
+        const desire =
+          profile.electionAppetite +
+          (behind ? 0.2 : 0) +
+          (leaderId === viewerId ? -0.1 : 0);
+        const budgetAvailable = Math.max(0, priv.freeCash - profile.minCashReserve);
+        if (desire >= 0.95 && budgetAvailable >= 1600 && roll.value < 35) {
+          spend = 900;
+        } else if (desire >= 0.65 && budgetAvailable >= 550 && roll.value < 55) {
+          spend = 400;
+        } else if (desire >= 0.35 && budgetAvailable >= 150 && roll.value < 55) {
+          spend = 100;
+        }
+      }
+
+      return {
+        commands: [
+          {
+            type: 'submit_election_bid',
+            playerId: viewerId,
+            candidateId,
+            campaignSpend: spend,
+          },
+        ],
+        rng,
+      };
+    },
+
+    chooseMayorDecrees(ctx: BotDecisionContext): BotStepOutput {
+      const { publicState: pub, privateState: priv } = ctx;
+      let rng = ctx.rng;
+      if (
+        !pub.config.modules.politicsEnabled ||
+        pub.activeMayorId !== priv.viewerId ||
+        pub.publicDecreeWindowClosed ||
+        pub.vetoWindowClosed
+      ) {
+        return { commands: [], rng };
+      }
+
+      const viewerId = priv.viewerId;
+      const actualBudget = priv.actualCityBudget ?? pub.publishedCityBudget;
+      const commands: GameCommand[] = [];
+      let reservedPublic = 0;
+
+      // 1) Major decree: Stimulus during recession (if >= $500 possible), else Subsidy on own top type,
+      // else Inspection targeting leader's top type/district.
+      const n = pub.playerOrder.length;
+      const maxStimulus = Math.floor(
+        (actualBudget * POLITICS_CONSTANTS.stimulusMaxBudgetNum) /
+          POLITICS_CONSTANTS.stimulusMaxBudgetDen,
+      );
+      const roundedMaxStim = Math.floor(maxStimulus / n) * n;
+
+      if (
+        pub.isRecession &&
+        roundedMaxStim >= POLITICS_CONSTANTS.stimulusRecessionHeatThreshold
+      ) {
+        commands.push({
+          type: 'issue_mayor_decree',
+          playerId: viewerId,
+          decree: { kind: 'stimulus', amount: roundedMaxStim },
+        });
+        reservedPublic += roundedMaxStim;
+      } else {
+        // Count viewer's own R/I/C holdings by type and district.
+        const ownByType: Record<'R' | 'I' | 'C', number> = { R: 0, I: 0, C: 0 };
+        for (const t of pub.tiles) {
+          if (t.kind === 'buildable' && t.building !== null && t.building.type !== 'P') {
+            const sh = getPlayerSharesOnPublicTile(t, viewerId);
+            if (sh > 0 && t.totalShares > 0) {
+              ownByType[t.building.type] += (t.building.level * sh) / t.totalShares;
+            }
+          }
+        }
+        const bestType = (['C', 'I', 'R'] as Array<'C' | 'I' | 'R'>).sort(
+          (a, b) => ownByType[b] - ownByType[a],
+        )[0]!;
+
+        const rivalId = findPublicLeader(pub, viewerId);
+        const preferInspectionRoll = nextInt(rng, 100);
+        rng = preferInspectionRoll.state;
+        const mayorIsTrailing = rivalId !== null && isViewerBehindLeader(pub, viewerId);
+        const tryInspectionFirst = mayorIsTrailing && preferInspectionRoll.value < 35;
+
+        let issuedMajor = false;
+        if (tryInspectionFirst && rivalId !== null) {
+          const rivalByType: Record<'R' | 'I' | 'C', number> = { R: 0, I: 0, C: 0 };
+          for (const t of pub.tiles) {
+            if (t.kind === 'buildable' && t.building !== null && t.building.type !== 'P') {
+              const sh = getPlayerSharesOnPublicTile(t, rivalId);
+              if (sh > 0 && t.totalShares > 0) {
+                rivalByType[t.building.type] += (t.building.level * sh) / t.totalShares;
+              }
+            }
+          }
+          const candidates: PolicyTarget[] = (['C', 'I', 'R'] as Array<'C' | 'I' | 'R'>)
+            .filter((bt) => rivalByType[bt] > ownByType[bt])
+            .sort((a, b) => rivalByType[b] - rivalByType[a])
+            .map((bt) => ({ targetType: 'building', target: bt }));
+
+          const allowed = candidates.find(
+            (c) =>
+              pub.lastInspectionTarget === null ||
+              pub.lastInspectionTarget.targetType !== c.targetType ||
+              pub.lastInspectionTarget.target !== c.target,
+          );
+          if (allowed) {
+            commands.push({
+              type: 'issue_mayor_decree',
+              playerId: viewerId,
+              decree: {
+                kind: 'inspection',
+                targetType: allowed.targetType,
+                target: allowed.target,
+              },
+            });
+            issuedMajor = true;
+          }
+        }
+
+        if (!issuedMajor && actualBudget >= POLITICS_CONSTANTS.subsidyCost && ownByType[bestType] > 0) {
+          commands.push({
+            type: 'issue_mayor_decree',
+            playerId: viewerId,
+            decree: { kind: 'subsidy', targetType: 'building', target: bestType },
+          });
+          reservedPublic += POLITICS_CONSTANTS.subsidyCost;
+          issuedMajor = true;
+        }
+
+        if (!issuedMajor && rivalId !== null) {
+          const rivalByType: Record<'R' | 'I' | 'C', number> = { R: 0, I: 0, C: 0 };
+          for (const t of pub.tiles) {
+            if (t.kind === 'buildable' && t.building !== null && t.building.type !== 'P') {
+              const sh = getPlayerSharesOnPublicTile(t, rivalId);
+              if (sh > 0 && t.totalShares > 0) {
+                rivalByType[t.building.type] += (t.building.level * sh) / t.totalShares;
+              }
+            }
+          }
+          const candidates: PolicyTarget[] = (['C', 'I', 'R'] as Array<'C' | 'I' | 'R'>)
+            .filter((bt) => rivalByType[bt] > ownByType[bt])
+            .sort((a, b) => rivalByType[b] - rivalByType[a])
+            .map((bt) => ({ targetType: 'building', target: bt }));
+
+          const allowed = candidates.find(
+            (c) =>
+              pub.lastInspectionTarget === null ||
+              pub.lastInspectionTarget.targetType !== c.targetType ||
+              pub.lastInspectionTarget.target !== c.target,
+          );
+          if (allowed) {
+            commands.push({
+              type: 'issue_mayor_decree',
+              playerId: viewerId,
+              decree: {
+                kind: 'inspection',
+                targetType: allowed.targetType,
+                target: allowed.target,
+              },
+            });
+          }
+        }
+      }
+
+      // 2) Minor decree: Embezzlement (risk-weighted, Years < 12) OR Rate Adjustment (+/- 2pp).
+      const postReserve = Math.max(0, actualBudget - reservedPublic);
+      const embCap = Math.min(
+        Math.floor(
+          (postReserve * POLITICS_CONSTANTS.embezzlementCapNum) /
+            POLITICS_CONSTANTS.embezzlementCapDen,
+        ),
+        POLITICS_CONSTANTS.embezzlementCapMax,
+      );
+      const embRoll = nextInt(rng, 100);
+      rng = embRoll.state;
+
+      if (
+        pub.year < pub.config.years.totalYears &&
+        embCap >= 100 &&
+        embRoll.value < profile.embezzlementChancePct
+      ) {
+        // Take 50%–100% of cap (at least $100) to exercise realistic embezzlement/audit dynamics.
+        const takeAmt = Math.min(embCap, Math.max(100, floorRatio(embCap * 75, 100)));
+        commands.push({
+          type: 'issue_mayor_decree',
+          playerId: viewerId,
+          decree: { kind: 'embezzlement', amount: takeAmt },
+        });
+      } else if (priv.bankDebt >= 300) {
+        commands.push({
+          type: 'issue_mayor_decree',
+          playerId: viewerId,
+          decree: { kind: 'rate_adjustment', deltaPct: -2 },
+        });
+      } else if (priv.bankDebt === 0 && pub.heat >= 60) {
+        commands.push({
+          type: 'issue_mayor_decree',
+          playerId: viewerId,
+          decree: { kind: 'rate_adjustment', deltaPct: 2 },
+        });
+      }
+
+      return { commands, rng };
+    },
+
+    chooseVetoVotes(ctx: BotDecisionContext): BotStepOutput {
+      const { publicState: pub, privateState: priv } = ctx;
+      const rng = ctx.rng;
+      if (
+        !pub.config.modules.politicsEnabled ||
+        pub.vetoWindowClosed ||
+        pub.activeMayorId === priv.viewerId
+      ) {
+        return { commands: [], rng };
+      }
+
+      const viewerId = priv.viewerId;
+      const commands: GameCommand[] = [];
+      for (const d of pub.publicDecrees) {
+        if (d.year !== pub.year || d.status !== 'pending_veto' || !d.vetoable) continue;
+        let approveVeto = false;
+        if (d.decree.kind === 'inspection') {
+          // Veto if inspection hits one of viewer's own buildings/districts.
+          const hurtsMe = pub.tiles.some(
+            (t) =>
+              t.kind === 'buildable' &&
+              t.building !== null &&
+              getPlayerSharesOnPublicTile(t, viewerId) > 0 &&
+              ((d.decree.kind === 'inspection' &&
+                d.decree.targetType === 'building' &&
+                t.building.type === d.decree.target) ||
+                (d.decree.kind === 'inspection' &&
+                  d.decree.targetType === 'district' &&
+                  t.district === d.decree.target)),
+          );
+          approveVeto = hurtsMe;
+        } else if (d.decree.kind === 'subsidy') {
+          const helpsMe = pub.tiles.some(
+            (t) =>
+              t.kind === 'buildable' &&
+              t.building !== null &&
+              getPlayerSharesOnPublicTile(t, viewerId) > 0 &&
+              ((d.decree.kind === 'subsidy' &&
+                d.decree.targetType === 'building' &&
+                t.building.type === d.decree.target) ||
+                (d.decree.kind === 'subsidy' &&
+                  d.decree.targetType === 'district' &&
+                  t.district === d.decree.target)),
+          );
+          const mayorIsLeader = findPublicLeader(pub) === d.mayorId;
+          approveVeto = !helpsMe && mayorIsLeader;
+        } else if (d.decree.kind === 'rate_adjustment') {
+          approveVeto =
+            (d.decree.deltaPct > 0 && priv.bankDebt >= 300) ||
+            (d.decree.deltaPct < 0 && priv.bankDebt === 0 && findPublicLeader(pub) === d.mayorId);
+        } else if (d.decree.kind === 'stimulus') {
+          // Players generally welcome free cash unless mayor is runaway leader outside recession.
+          approveVeto = !pub.isRecession && findPublicLeader(pub) === d.mayorId;
+        }
+        commands.push({
+          type: 'vote_veto',
+          playerId: viewerId,
+          decreeId: d.id,
+          approve: approveVeto,
+        });
+      }
+      return { commands, rng };
+    },
+
+    chooseLiquidationBids(ctx: BotDecisionContext): BotStepOutput {
+      const { publicState: pub, privateState: priv } = ctx;
+      let rng = ctx.rng;
+      if (pub.liquidationAuctionsClosed || priv.apRemaining < 1) {
+        return { commands: [], rng };
+      }
+
+      const viewerId = priv.viewerId;
+      let freeCash = priv.freeCash;
+      let ap = priv.apRemaining;
+      const commands: GameCommand[] = [];
+
+      interface PublicLotOpportunity {
+        readonly lotId: string;
+        readonly tileIndex: number;
+        readonly floor: number;
+        readonly fairValue: number;
+      }
+
+      const opps: PublicLotOpportunity[] = [];
+      for (const bLot of pub.bankLiquidationLots) {
+        const stakeBook = Math.floor((bLot.tileBookValue * bLot.bankShares) / bLot.totalShares);
+        opps.push({
+          lotId: bLot.lotId,
+          tileIndex: bLot.tileIndex,
+          floor: bLot.auctionFloor,
+          fairValue: floorRatio(stakeBook * profile.liquidationMaxPctBook, 100),
+        });
+      }
+      for (const aLot of pub.antitrustForcedLots) {
+        if (
+          aLot.auctionYear !== pub.year ||
+          aLot.status !== 'pending_auction' ||
+          aLot.defendantId === viewerId
+        ) {
+          continue;
+        }
+        const tile = pub.tiles[aLot.tileIndex];
+        if (!tile || tile.totalShares <= 0) continue;
+        const book = computePublicTileBook(tile, pub.config);
+        const floor = toSafeNumber(
+          floorRational(
+            rational(
+              50n * BigInt(book) * BigInt(aLot.sharesLocked),
+              100n * BigInt(tile.totalShares),
+            ),
+          ),
+          'botAntiFloor',
+        );
+        const stakeBook = Math.floor((book * aLot.sharesLocked) / tile.totalShares);
+        opps.push({
+          lotId: aLot.id,
+          tileIndex: aLot.tileIndex,
+          floor,
+          fairValue: floorRatio(stakeBook * profile.liquidationMaxPctBook, 100),
+        });
+      }
+
+      opps.sort((a, b) => (b.fairValue - b.floor) - (a.fairValue - a.floor) || a.tileIndex - b.tileIndex);
+
+      for (const opp of opps) {
+        if (ap < 1) break;
+        if (opp.floor <= 0 || opp.fairValue < opp.floor) continue;
+        const maxSpend = freeCash - Math.floor(profile.minCashReserve / 2);
+        if (maxSpend < opp.floor) continue;
+        const jitter = nextInt(rng, 21);
+        rng = jitter.state;
+        const targetBid = Math.min(
+          maxSpend,
+          Math.max(opp.floor, Math.min(opp.fairValue, opp.floor + Math.floor(((opp.fairValue - opp.floor) * (50 + jitter.value)) / 100))),
+        );
+        if (targetBid < opp.floor) continue;
+        commands.push({
+          type: 'submit_liquidation_bid',
+          playerId: viewerId,
+          tileIndex: opp.tileIndex,
+          lotId: opp.lotId,
+          bidAmount: targetBid,
+        });
+        freeCash -= targetBid;
+        ap -= 1;
+        // Keep at least 1 AP for building/core actions unless huge bargain.
+        if (ap <= 1) break;
+      }
+
+      return { commands, rng };
+    },
+
+    chooseNegotiationActions(ctx: BotDecisionContext): BotStepOutput {
+      const { publicState: pub, privateState: priv } = ctx;
+      let rng = ctx.rng;
+      const viewerId = priv.viewerId;
+      const config = pub.config;
+      const pubPlayer = getOwnValue(pub.publicPlayers, viewerId)!;
+      const remainingYears = Math.max(1, config.years.totalYears - pub.year + 1);
+
+      const commands: GameCommand[] = [];
+      let freeCash = priv.freeCash;
+      let bankDebt = priv.bankDebt;
+      let ap = priv.apRemaining;
+
+      const maxDebt = computeViewerMaxDebt(pub, priv);
+      const canBorrow = !pub.isRecession && pubPlayer.loanBanYears === 0;
+
+      // 1) Banking & Credit Management (including explicit behavior around $400 threshold!)
+      if (bankDebt > 0) {
+        const isYear12 = pub.year === config.years.totalYears;
+        const shouldDeleverage =
+          isYear12 ||
+          (profile.overheatDeleverage && (pub.macroState === 'overheat' || pub.macroState === 'recession'));
+
+        if (shouldDeleverage) {
+          const retainRoll = nextInt(rng, 100);
+          rng = retainRoll.state;
+          // Credit-focused strategies occasionally test retaining partial debt ($1-$399 or $400) when climbing credit.
+          let targetDebt = 0;
+          if (
+            pubPlayer.creditScore < config.players.maxCreditScore &&
+            bankDebt >= 400 &&
+            retainRoll.value < profile.retainDebtBelow400ChancePct
+          ) {
+            if (config.rules.creditCheckMode === 'start_only') {
+              // Legacy strategy behavior: retain minimal $1–$50 debt (or $350-$399) to test start_only vs both_ends!
+              const smallRoll = nextInt(rng, 2);
+              rng = smallRoll.state;
+              targetDebt = smallRoll.value === 0 ? 1 : 399;
+            } else {
+              // Under both_ends, either hold $400 if worthwhile or test $399 paydown boundary.
+              const edgeRoll = nextInt(rng, 100);
+              rng = edgeRoll.state;
+              targetDebt = edgeRoll.value < 60 ? 400 : 399;
+            }
+          }
+          const repayNeed = Math.max(0, bankDebt - targetDebt);
+          const repayCap = Math.max(0, freeCash - Math.min(profile.minCashReserve, 120));
+          const repayAmt = Math.min(repayNeed, repayCap);
+          if (repayAmt > 0) {
+            commands.push({ type: 'bank_repay', playerId: viewerId, amount: repayAmt });
+            freeCash -= repayAmt;
+            bankDebt -= repayAmt;
+          }
+        } else if (
+          freeCash > profile.minCashReserve + (profile.id === 'credit_financier' ? 1800 : 700) &&
+          bankDebt > 400
+        ) {
+          // Excess cash paydown while keeping $400 (or occasionally dipping to $350-$399).
+          const dipRoll = nextInt(rng, 100);
+          rng = dipRoll.state;
+          const floorKeep =
+            pubPlayer.creditScore < config.players.maxCreditScore
+              ? dipRoll.value < 25
+                ? 380
+                : 400
+              : 0;
+          const repayAmt = Math.min(
+            Math.max(0, bankDebt - floorKeep),
+            freeCash - profile.minCashReserve - (profile.id === 'credit_financier' ? 1200 : 500),
+          );
+          if (repayAmt > 0) {
+            commands.push({ type: 'bank_repay', playerId: viewerId, amount: repayAmt });
+            freeCash -= repayAmt;
+            bankDebt -= repayAmt;
+          }
+        }
+      }
+
+      if (canBorrow && pub.year < config.years.totalYears) {
+        const room = Math.max(0, maxDebt - bankDebt);
+        const macroAllowsBorrow =
+          pub.macroState === 'recovery' ||
+          pub.macroState === 'boom' ||
+          (!profile.overheatDeleverage && pub.macroState === 'overheat');
+        if (room > 0 && macroAllowsBorrow && profile.borrowTarget > 0) {
+          // Target maintaining >= $400 debt for credit-building or funding aggressive expansion.
+          let desiredDebt = profile.borrowTarget;
+          if (profile.id === 'credit_financier') {
+            // High-leverage financier pushes up to ~85% of MaxDebt when expanding in Years 1-9.
+            desiredDebt =
+              pub.year <= 9
+                ? Math.max(desiredDebt, Math.floor((maxDebt * 85) / 100))
+                : Math.min(desiredDebt, 1000);
+          } else if (pub.macroState === 'overheat') {
+            desiredDebt = Math.min(desiredDebt, 650);
+          }
+          const needCash = Math.max(0, (profile.id === 'credit_financier' ? 900 : 500) - freeCash);
+          const borrowGoal = Math.max(desiredDebt - bankDebt, needCash);
+          const borrowAmt = Math.min(room, borrowGoal);
+          if (borrowAmt >= 100) {
+            commands.push({ type: 'bank_borrow', playerId: viewerId, amount: borrowAmt });
+            freeCash += borrowAmt;
+            bankDebt += borrowAmt;
+          }
+        }
+      }
+
+      // 2) Recession Insurance (only when Heat is genuinely elevated and exposure warrants hedging).
+      if (config.modules.insuranceEnabled && !pub.isRecession) {
+        const premium = getInsurancePremium(pub.heat, pub.isRecession);
+        const minHeatForYear =
+          pub.year === config.years.totalYears
+            ? Math.max(profile.insuranceHeatMin, 76)
+            : profile.insuranceHeatMin;
+        if (premium !== null && pub.heat >= minHeatForYear) {
+          const activePolicies = priv.ownInsurancePolicies.filter(
+            (p) => p.status === 'active' && p.expiresYear >= pub.year,
+          ).length;
+          const limit = computeViewerInsuranceLimit(pub, priv, bankDebt);
+          const exposed = bankDebt >= 400 || limit >= 2;
+          const desiredPolicies = exposed
+            ? Math.min(limit, profile.maxInsurancePolicies)
+            : 0;
+          for (let k = activePolicies; k < desiredPolicies; k++) {
+            if (freeCash >= premium + 200) {
+              commands.push({ type: 'buy_insurance', playerId: viewerId });
+              freeCash -= premium;
+            }
+          }
+        }
+      }
+
+      // 3) Evaluate candidate Construction & Upgrades using heuristic pre-ranking + exact previewActions!
+      const usedBuildTiles = new Set<number>();
+      const buildableOwnTiles = pub.tiles.filter(
+        (t) =>
+          t.kind === 'buildable' &&
+          t.actingCEO === viewerId &&
+          t.acquiredYear !== null &&
+          t.acquiredYear < pub.year &&
+          t.constructionActionYear !== pub.year,
+      );
+
+      const ownedTotalPlots = pub.tiles.filter(
+        (t) => (t.kind === 'buildable' || t.kind === 'hub') && t.ownerCEO === viewerId,
+      ).length;
+      const maxDesiredPlots =
+        profile.id === 'credit_financier'
+          ? 9
+          : profile.id === 'merchant' || profile.id === 'industrialist'
+            ? 7
+            : 6;
+      const unownedTiles = pub.tiles.filter(
+        (t) => (t.kind === 'buildable' || t.kind === 'hub') && !isPublicTileOwned(t),
+      );
+      const wantsLandExpansion =
+        pub.year <= config.years.totalYears - 2 &&
+        ownedTotalPlots < maxDesiredPlots &&
+        unownedTiles.some(
+          (t) => freeCash >= getMinimumSealedBid(t.basePrice, config) + profile.minCashReserve,
+        );
+
+      interface PreCandidate {
+        readonly bucket: string;
+        readonly preScore: number;
+        readonly cost: number;
+        readonly tileIndex: number;
+        readonly bType: BuildingType;
+        readonly isUpgrade: boolean;
+        readonly dCounts: Readonly<Record<BuildingType, number>> | null;
+        readonly cmd: GameCommand;
+      }
+
+      interface ScoredAction {
+        readonly score: number;
+        readonly cost: number;
+        readonly tileIndex: number;
+        readonly cmd: GameCommand;
+        readonly totalNetDelta: number;
+      }
+
+      // Reserve 1 AP for land/hub expansion in early-mid years if we have few plots and cash to bid.
+      const reserveApForLand = wantsLandExpansion && ownedTotalPlots < 4 && ap >= 2 ? 1 : 0;
+      const maxBuildOps = Math.min(2, Math.max(0, ap - reserveApForLand));
+      let baselineNetDelta = 0;
+
+      for (let op = 0; op < maxBuildOps; op++) {
+        if (ap - reserveApForLand < 1) break;
+        const preCandidates: PreCandidate[] = [];
+
+        for (const tile of buildableOwnTiles) {
+          if (usedBuildTiles.has(tile.index)) continue;
+          const dCounts = tile.district ? countDistrictBuildings(pub, tile.district) : null;
+          const dCfg = tile.district
+            ? config.map.districts.find((d) => d.id === tile.district)
+            : undefined;
+          const kMult = dCfg ? dCfg.kNumerator / dCfg.kDenominator : 1;
+
+          if (tile.building === null) {
+            const typesToTry: readonly BuildingType[] =
+              pub.year === config.years.totalYears ? ['I', 'R'] : ['R', 'I', 'C', 'P'];
+            for (const bType of typesToTry) {
+              const cost = config.buildings[bType].listPrices[0]!;
+              if (freeCash < cost + Math.min(profile.minCashReserve, 80)) continue;
+              let preScore =
+                kMult * 60 +
+                tile.attraction * (bType === 'I' ? 2 : 12) -
+                cost * 0.12;
+              if (dCounts) {
+                if (bType === 'R' && dCounts.I + dCounts.C >= dCounts.R) preScore += 45;
+                if (bType === 'C' && dCounts.I > 0 && dCounts.C === 0) preScore += 45;
+                if (bType === 'I' && dCounts.C > 0 && dCounts.I === 0) preScore += 40;
+                if (bType === 'P' && dCounts.P === 0 && remainingYears >= 4) preScore += 35;
+              }
+              preScore *= profile.typeWeights[bType];
+              preCandidates.push({
+                bucket: `build:${bType}`,
+                preScore,
+                cost,
+                tileIndex: tile.index,
+                bType,
+                isUpgrade: false,
+                dCounts,
+                cmd: {
+                  type: 'submit_construction',
+                  playerId: viewerId,
+                  tileIndex: tile.index,
+                  action: 'build',
+                  buildingType: bType,
+                },
+              });
+            }
+          } else {
+            const bType = tile.building.type;
+            const bCfg = config.buildings[bType];
+            if (tile.building.level < bCfg.maxLevel) {
+              const cost =
+                bCfg.listPrices[tile.building.level]! - bCfg.listPrices[tile.building.level - 1]!;
+              if (freeCash < cost + Math.min(profile.minCashReserve, 80)) continue;
+              const prevProfit = pub.lastMarketReport?.tiles[tile.index]?.profitP ?? 60;
+              const preScore =
+                (prevProfit * 0.8 + kMult * 70 + tile.attraction * (bType === 'I' ? 2 : 10) - cost * 0.1) *
+                profile.typeWeights[bType];
+              preCandidates.push({
+                bucket: `upgrade:${bType}`,
+                preScore,
+                cost,
+                tileIndex: tile.index,
+                bType,
+                isUpgrade: true,
+                dCounts,
+                cmd: {
+                  type: 'submit_construction',
+                  playerId: viewerId,
+                  tileIndex: tile.index,
+                  action: 'upgrade',
+                },
+              });
+            }
+          }
+        }
+
+        if (preCandidates.length === 0) break;
+        preCandidates.sort((a, b) => b.preScore - a.preScore || a.tileIndex - b.tileIndex);
+
+        // Pick top diverse candidates (best per bucket, capped at 3) for exact previewActions scoring.
+        const selectedForPreview: PreCandidate[] = [];
+        const seenBuckets = new Set<string>();
+        for (const cand of preCandidates) {
+          if (selectedForPreview.length >= 3) break;
+          if (!seenBuckets.has(cand.bucket)) {
+            seenBuckets.add(cand.bucket);
+            selectedForPreview.push(cand);
+          }
+        }
+        for (const cand of preCandidates) {
+          if (selectedForPreview.length >= 3) break;
+          if (!selectedForPreview.includes(cand)) {
+            selectedForPreview.push(cand);
+          }
+        }
+
+        const candidates: ScoredAction[] = [];
+        for (const cand of selectedForPreview) {
+          const prev = previewActions(pub, priv, [...commands, cand.cmd]);
+          if (!prev.ok) continue;
+
+          const totalNetDelta = prev.portfolioImpact.portfolioProfitDelta;
+          const annualDelta = totalNetDelta - baselineNetDelta;
+          const bookIncrease = Math.floor((cand.cost * 70) / 100);
+          const terminalResidual = Math.floor((bookIncrease * 60) / 100);
+          const bCfg = config.buildings[cand.bType];
+          const tile = pub.tiles[cand.tileIndex]!;
+          const prestigePerYrDelta =
+            cand.bType === 'P'
+              ? cand.isUpgrade && tile.building !== null
+                ? bCfg.prestigePerYear[tile.building.level]! -
+                  bCfg.prestigePerYear[tile.building.level - 1]!
+                : bCfg.prestigePerYear[0]!
+              : 0;
+          // Value Prestige at 1:1 in LegacyScore over remaining years plus election-vote value.
+          const prestigeVal =
+            cand.bType === 'P'
+              ? prestigePerYrDelta * remainingYears +
+                Math.floor(profile.electionAppetite * 120)
+              : 0;
+          const horizonYears = Math.min(remainingYears, 5);
+          let rawNpv =
+            annualDelta * horizonYears + terminalResidual + prestigeVal - cand.cost;
+
+          // Synergy nudges for district R/I/C balance so bots build realistic multi-sector ecosystems.
+          if (cand.dCounts && !cand.isUpgrade) {
+            if (cand.bType === 'C' && cand.dCounts.I > 0 && cand.dCounts.C === 0) rawNpv += 55;
+            if (cand.bType === 'I' && cand.dCounts.C > 0 && cand.dCounts.I === 0) rawNpv += 45;
+            if (cand.bType === 'R' && cand.dCounts.I + cand.dCounts.C >= cand.dCounts.R) rawNpv += 65;
+          }
+
+          const weighted = rawNpv * profile.typeWeights[cand.bType];
+          const jitter = nextInt(rng, 19);
+          rng = jitter.state;
+          candidates.push({
+            score: weighted + jitter.value,
+            cost: cand.cost,
+            tileIndex: cand.tileIndex,
+            cmd: cand.cmd,
+            totalNetDelta,
+          });
+        }
+
+        if (candidates.length === 0) break;
+        candidates.sort((a, b) => b.score - a.score || a.tileIndex - b.tileIndex);
+        const best = candidates[0]!;
+        const minThreshold = pub.year === config.years.totalYears ? 10 : -35;
+        if (best.score < minThreshold) break;
+
+        commands.push(best.cmd);
+        usedBuildTiles.add(best.tileIndex);
+        freeCash -= best.cost;
+        ap -= 1;
+        baselineNetDelta = best.totalNetDelta;
+      }
+
+      // 4) High-priority Antitrust filing (if a rival qualifies) before expansion/other covert actions.
+      const leaderId = findPublicLeader(pub, viewerId);
+      if (
+        config.modules.politicsEnabled &&
+        ap >= 1 &&
+        pub.year < config.years.totalYears &&
+        pub.lastYearEndAntitrust !== null &&
+        freeCash >= COVERT_CONSTANTS.antitrustFee + profile.minCashReserve
+      ) {
+        const openDefendants = new Set(pub.openAntitrustCases.map((c) => c.defendantId));
+        const qualifyingRivals = pub.playerOrder.filter(
+          (pid) =>
+            pid !== viewerId &&
+            !openDefendants.has(pid) &&
+            pub.lastYearEndAntitrust!.players[pid]?.qualifies === true,
+        );
+        if (qualifyingRivals.length > 0) {
+          const roll = nextInt(rng, 100);
+          rng = roll.state;
+          if (roll.value < profile.antitrustAppetitePct) {
+            const targetDef =
+              leaderId && qualifyingRivals.includes(leaderId) ? leaderId : qualifyingRivals[0]!;
+            commands.push({
+              type: 'submit_covert_action',
+              playerId: viewerId,
+              action: { kind: 'antitrust', defendantId: targetDef },
+            });
+            freeCash -= COVERT_CONSTANTS.antitrustFee;
+            ap -= 1;
+          }
+        }
+      }
+
+      // 5) Sealed-bid land & hub expansion (Years 1–10) BEFORE discretionary covert spending.
+      if (ap >= 1 && pub.year <= config.years.totalYears - 2 && ownedTotalPlots < maxDesiredPlots) {
+        if (unownedTiles.length > 0) {
+          const rankedPlots: Array<{ readonly tile: PublicTileState; readonly score: number; readonly bidAmt: number }> = [];
+          for (const tile of unownedTiles) {
+            const minBid = getMinimumSealedBid(tile.basePrice, config);
+            const bidJitter = nextInt(rng, 14);
+            rng = bidJitter.state;
+            const desiredBid = Math.max(
+              minBid,
+              floorRatio(minBid * (profile.bidPremiumPct + bidJitter.value), 100),
+            );
+            const bidAmt = Math.min(desiredBid, freeCash - profile.minCashReserve);
+            if (bidAmt < minBid) continue;
+
+            let score = 0;
+            if (tile.kind === 'hub') {
+              const dCounts = tile.district ? countDistrictBuildings(pub, tile.district) : null;
+              const distActivity = dCounts ? dCounts.R + dCounts.I + dCounts.C : 0;
+              score = (125 + distActivity * 32) * profile.hubAppetite - bidAmt * 0.22;
+            } else {
+              const dCfg = config.map.districts.find((d) => d.id === tile.district)!;
+              const kMult = dCfg.kNumerator / dCfg.kDenominator;
+              const book = computePublicTileBook(tile, config);
+              score = kMult * 145 + book * 0.35 - bidAmt * 0.3;
+            }
+            rankedPlots.push({ tile, score, bidAmt });
+          }
+
+          rankedPlots.sort((a, b) => b.score - a.score || a.tile.index - b.tile.index);
+          if (rankedPlots.length > 0 && rankedPlots[0]!.score > 0) {
+            const primary = rankedPlots[0]!;
+            const backup =
+              rankedPlots.length > 1 && rankedPlots[1]!.score > -20 ? rankedPlots[1]! : null;
+            const deposit = backup ? Math.max(primary.bidAmt, backup.bidAmt) : primary.bidAmt;
+            if (freeCash >= deposit + profile.minCashReserve) {
+              const bidCmd: GameCommand = backup
+                ? {
+                    type: 'submit_sealed_bid',
+                    playerId: viewerId,
+                    primaryTile: primary.tile.index,
+                    primaryBid: primary.bidAmt,
+                    backupTile: backup.tile.index,
+                    backupBid: backup.bidAmt,
+                  }
+                : {
+                    type: 'submit_sealed_bid',
+                    playerId: viewerId,
+                    primaryTile: primary.tile.index,
+                    primaryBid: primary.bidAmt,
+                  };
+              commands.push(bidCmd);
+              freeCash -= deposit;
+              ap -= 1;
+            }
+          }
+        }
+      }
+
+      // 6) Remaining covert actions (Audit, Security, Strike, No-Confidence) when AP and cash permit.
+      if (config.modules.politicsEnabled && ap >= 1) {
+        // 6a) Audit sitting rival mayor (higher probability at end of term or against a leading mayor).
+        if (
+          ap >= 1 &&
+          pub.activeMayorId !== null &&
+          pub.activeMayorId !== viewerId &&
+          pub.activeTermPublic !== null &&
+          freeCash >= COVERT_CONSTANTS.auditFee + profile.minCashReserve + 120
+        ) {
+          const termEndBonus = pub.year === pub.activeTermPublic.scheduledEndYear ? 22 : 0;
+          const leaderBonus = pub.activeMayorId === leaderId ? 10 : 0;
+          const roll = nextInt(rng, 100);
+          rng = roll.state;
+          if (roll.value < profile.auditAppetitePct + termEndBonus + leaderBonus) {
+            commands.push({
+              type: 'submit_covert_action',
+              playerId: viewerId,
+              action: { kind: 'audit' },
+            });
+            freeCash -= COVERT_CONSTANTS.auditFee;
+            ap -= 1;
+          }
+        }
+
+        // 6b) Internal security on viewer's highest-revenue unprotected building.
+        if (
+          ap >= 1 &&
+          pub.year < config.years.totalYears &&
+          freeCash >= COVERT_CONSTANTS.securityFee + profile.minCashReserve + 100
+        ) {
+          const protectedSet = new Set(priv.protectedTileIndices);
+          let bestSecTile: number | null = null;
+          let bestSecRev = 0;
+          for (const t of pub.tiles) {
+            if (
+              t.kind === 'buildable' &&
+              t.actingCEO === viewerId &&
+              t.building !== null &&
+              t.building.type !== 'P' &&
+              !protectedSet.has(t.index)
+            ) {
+              const rev = pub.lastMarketReport?.tiles[t.index]?.preFeeRevenue ?? 0;
+              if (rev >= profile.securityThresholdRev && rev > bestSecRev) {
+                bestSecRev = rev;
+                bestSecTile = t.index;
+              }
+            }
+          }
+          if (bestSecTile !== null) {
+            commands.push({
+              type: 'submit_covert_action',
+              playerId: viewerId,
+              action: { kind: 'security', tileIndex: bestSecTile },
+            });
+            freeCash -= COVERT_CONSTANTS.securityFee;
+            ap -= 1;
+          }
+        }
+
+        // 6c) Strike leader's top non-immune revenue tile when trailing.
+        if (ap >= 1 && leaderId !== null && isViewerBehindLeader(pub, viewerId)) {
+          const roll = nextInt(rng, 100);
+          rng = roll.state;
+          if (roll.value < profile.strikeAppetitePct) {
+            let bestTarget: number | null = null;
+            let bestRev = 0;
+            let bestFee = 0;
+            for (const t of pub.tiles) {
+              if (
+                t.kind === 'buildable' &&
+                t.ownerCEO === leaderId &&
+                t.building !== null &&
+                t.building.type !== 'P' &&
+                (t.strikeImmuneUntilYear === null || t.strikeImmuneUntilYear < pub.year)
+              ) {
+                const rev = pub.lastMarketReport?.tiles[t.index]?.preFeeRevenue ?? 0;
+                const fee = computePublicStrikeFee(pub, t.index);
+                if (rev > bestRev && freeCash >= fee + profile.minCashReserve + 80) {
+                  bestRev = rev;
+                  bestTarget = t.index;
+                  bestFee = fee;
+                }
+              }
+            }
+            if (bestTarget !== null && bestRev >= 150) {
+              commands.push({
+                type: 'submit_covert_action',
+                playerId: viewerId,
+                action: { kind: 'strike', tileIndex: bestTarget },
+              });
+              freeCash -= bestFee;
+              ap -= 1;
+            }
+          }
+        }
+
+        // 6d) No-confidence motion against leading rival mayor (Years 4–11).
+        if (
+          ap >= 1 &&
+          pub.year < config.years.totalYears &&
+          pub.activeMayorId !== null &&
+          pub.activeMayorId !== viewerId &&
+          pub.openNoConfidenceMotion === null &&
+          pub.activeMayorId === leaderId &&
+          freeCash >= COVERT_CONSTANTS.noConfidenceFee + profile.minCashReserve + 220
+        ) {
+          const roll = nextInt(rng, 100);
+          rng = roll.state;
+          if (roll.value < 16) {
+            commands.push({
+              type: 'submit_covert_action',
+              playerId: viewerId,
+              action: { kind: 'no_confidence' },
+            });
+            freeCash -= COVERT_CONSTANTS.noConfidenceFee;
+            ap -= 1;
+          }
+        }
+      }
+
+      return { commands, rng };
+    },
+
+    chooseMotionVotes(ctx: BotDecisionContext): BotStepOutput {
+      const { publicState: pub, privateState: priv } = ctx;
+      const rng = ctx.rng;
+      if (!pub.config.modules.politicsEnabled) {
+        return { commands: [], rng };
+      }
+
+      const viewerId = priv.viewerId;
+      const leaderId = findPublicLeader(pub);
+      const commands: GameCommand[] = [];
+
+      if (
+        pub.openNoConfidenceMotion !== null &&
+        pub.openNoConfidenceMotion.targetMayorId !== viewerId
+      ) {
+        const approve =
+          pub.openNoConfidenceMotion.targetMayorId === leaderId ||
+          isViewerBehindLeader(pub, viewerId);
+        commands.push({
+          type: 'vote_no_confidence',
+          playerId: viewerId,
+          approve,
+        });
+      }
+
+      for (const antiCase of pub.openAntitrustCases) {
+        if (antiCase.defendantId === viewerId) continue;
+        // Eligible rivals vote yes against qualifying monopolies (especially the leader).
+        const approve =
+          antiCase.defendantId === leaderId ||
+          estimatePublicAssetWealth(pub, antiCase.defendantId) >=
+            estimatePublicAssetWealth(pub, viewerId);
+        commands.push({
+          type: 'vote_antitrust',
+          playerId: viewerId,
+          defendantId: antiCase.defendantId,
+          approve,
+        });
+      }
+
+      return { commands, rng };
+    },
+  };
+}
+
+export const BOT_POLICIES: Readonly<Record<BotStrategyId, BotPolicy>> = Object.freeze({
+  adaptive: buildPolicy(STRATEGY_PROFILES.adaptive),
+  industrialist: buildPolicy(STRATEGY_PROFILES.industrialist),
+  merchant: buildPolicy(STRATEGY_PROFILES.merchant),
+  credit_financier: buildPolicy(STRATEGY_PROFILES.credit_financier),
+  civic_politician: buildPolicy(STRATEGY_PROFILES.civic_politician),
+  conservative: buildPolicy(STRATEGY_PROFILES.conservative),
+});
+
+export function getBotPolicy(strategy: BotStrategyId): BotPolicy {
+  return BOT_POLICIES[strategy];
+}

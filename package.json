@@ -3,14 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Metropolis Syndicate game engine (GDD v2.2.1) - Waves 01-04",
+  "description": "Metropolis Syndicate game engine and Monte Carlo simulator (GDD v2.2.1) - Waves 01-05",
   "scripts": {
     "typecheck": "tsc -p tsconfig.engine.json --noEmit && tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "example": "node node/replay-example.ts",
     "example:wave02": "node node/wave02-market-example.ts",
     "example:wave03": "node node/wave03-12year-example.ts",
-    "example:wave04": "node node/wave04-fullgame-example.ts"
+    "example:wave04": "node node/wave04-fullgame-example.ts",
+    "sim:wave05": "node node/wave05-simulator.ts"
   },
   "engines": {
     "node": ">=26.0.0"

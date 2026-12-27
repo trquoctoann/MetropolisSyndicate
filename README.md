@@ -1,6 +1,6 @@
-# Metropolis Syndicate · Core engine (Waves 01–04)
+# Metropolis Syndicate · Core engine & simulator (Waves 01–05)
 
-A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md) and [Wave 03 review](reviews/03-r3.md) for scope and verification status.
+A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md), [Wave 03 review](reviews/03-r3.md) and [Wave 04 review](reviews/04-r3.md) for scope and verification status.
 
 ## Run on Windows
 
@@ -13,7 +13,7 @@ npm.cmd ci
 # Check the browser engine and the entire project separately
 npm.cmd run typecheck
 
-# Run the full game test suite (Waves 01–04, covering all 25/25 ACs and 27-CSV checks)
+# Run the full game test suite (Waves 01–05, covering all 25/25 ACs, 27-CSV checks and simulator verification)
 npm.cmd test
 
 # Replay the Wave 01 fixed-seed construction sample
@@ -27,6 +27,9 @@ npm.cmd run example:wave03
 
 # Replay the Wave 04 full-game politics, audit, covert and AC17 save/reload sample
 npm.cmd run example:wave04
+
+# Run the Wave 05 reproducible Monte Carlo balance study (4P/5P/6P baselines + 5 paired single-variable comparisons)
+npm.cmd run sim:wave05
 ```
 
 The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`), the Wave 02 sample runs multi-district market settlement (`WAVE02_REPLAY_DETERMINISTIC_OK`), the Wave 03 sample plays a complete 12-year game (`WAVE03_12YEAR_REPLAY_OK`) and the Wave 04 sample plays a complete 12-year political game with per-settlement save/reload replay checks (`WAVE04_FULLGAME_REPLAY_OK`). Independent review probes have their own command in each review report.
@@ -70,9 +73,15 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 - Implement Step 3 covert actions (`security`, `strike` with `50%` real revenue cut and 2-year immunity, simultaneous `audit` with single `2×` fine split `50/50` between auditors and city and single reconciliation never double-counting the fine — AC15, `no_confidence`, and `antitrust` forced-sale locking with next-year `85/15` public auction and 50% Bank fallback).
 - Enforce strict server/client information separation via `buildPublicState`, `buildPlayerPrivateState`, and `previewActions(publicState, myPrivateState, candidateAction, config)` sharing the exact server `resolveMarket` core so worlds differing in unseen opponent orders or hidden server state yield identical viewer previews (AC16), plus complete 12-year save/reload replay verification through final scoring (AC17 — completing all 25/25 ACs).
 
+## Wave 05 scope
+
+- Build a browser-pure, deterministic Monte Carlo simulator in `sim/` (`types.ts`, `bots.ts`, `runner.ts`, `experiments.ts`, `index.ts`) running 100% through the real `createGame` and `applyCommand` engine path with zero `configureScenario*` mutations and full `createReplayBundle` / `replayFromBundle` compatibility.
+- Implement six diverse bot strategies (`adaptive`, `industrialist`, `merchant`, `credit_financier`, `civic_politician`, `conservative`) strictly obeying GDD Section 11 information isolation: every bot receives only deep-frozen `buildPublicState`, its own `buildPlayerPrivateState`, and a seat-local deterministic `RngState`, sharing `previewActions` for decision scoring.
+- Rotate strategies deterministically across seats and execute reproducible 4-, 5-, and 6-player baselines plus five paired-seed (Common Random Numbers) single-variable comparisons (`creditCheckMode`, `antitrustRevenueBasis`, `antitrustIncludeHubs`, `modules.insuranceEnabled`, `modules.politicsEnabled`), reporting exact seeds, game counts, comebacks, forced liquidations, Chapter 11, debt near `$400`, politics/antitrust rates, and replay spot-checks via `npm.cmd run sim:wave05` (`WAVE05_SIMULATION_OK`).
+
 ## Project layout
 
-`config/default-v2.2.1.json` contains the versioned game configuration. `engine/` is shared with the browser and type-checked without Node types by `tsconfig.engine.json`.
+`config/default-v2.2.1.json` contains the versioned game configuration. Both `engine/` and `sim/` are shared with the browser and type-checked without Node types by `tsconfig.engine.json`.
 
 | Engine module | Responsibility |
 |---|---|
@@ -98,4 +107,4 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 | `replay.ts` | Replay bundles, playback and exact JSON serialization |
 | `index.ts` | Public exports |
 
-`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json), and `node/wave04-fullgame-example.ts` plays [the Wave 04 full-game sample](examples/wave04-fullgame-sample.json). `tests/` exercises the real engine and Node adapters.
+`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json), `node/wave04-fullgame-example.ts` plays [the Wave 04 full-game sample](examples/wave04-fullgame-sample.json), and `node/wave05-simulator.ts` runs the reproducible Wave 05 Monte Carlo balance study. `tests/` exercises the real engine, simulator and Node adapters.
