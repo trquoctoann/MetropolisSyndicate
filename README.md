@@ -1,6 +1,6 @@
-# Metropolis Syndicate · Core engine & simulator (Waves 01–05)
+# Metropolis Syndicate · Core engine, simulator & web prototype (Waves 01–06)
 
-A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md), [Wave 03 review](reviews/03-r3.md) and [Wave 04 review](reviews/04-r3.md) for scope and verification status.
+A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md), [Wave 03 review](reviews/03-r3.md), [Wave 04 review](reviews/04-r3.md) and [Wave 05 review](reviews/05-r3.md) for scope and verification status.
 
 ## Run on Windows
 
@@ -13,7 +13,7 @@ npm.cmd ci
 # Check the browser engine and the entire project separately
 npm.cmd run typecheck
 
-# Run the full game test suite (Waves 01–05, covering all 25/25 ACs, 27-CSV checks and simulator verification)
+# Run the full game test suite (Waves 01–06, covering all 25/25 ACs, contracts, simulator, and web prototype)
 npm.cmd test
 
 # Replay the Wave 01 fixed-seed construction sample
@@ -30,6 +30,9 @@ npm.cmd run example:wave04
 
 # Run the Wave 05 reproducible Monte Carlo balance study (4P/5P/6P baselines + 5 paired single-variable comparisons)
 npm.cmd run sim:wave05
+
+# Launch the Wave 06 local 4–6 player web prototype server (default http://127.0.0.1:4173)
+npm.cmd run web
 ```
 
 The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`), the Wave 02 sample runs multi-district market settlement (`WAVE02_REPLAY_DETERMINISTIC_OK`), the Wave 03 sample plays a complete 12-year game (`WAVE03_12YEAR_REPLAY_OK`) and the Wave 04 sample plays a complete 12-year political game with per-settlement save/reload replay checks (`WAVE04_FULLGAME_REPLAY_OK`). Independent review probes have their own command in each review report.
@@ -79,6 +82,12 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 - Implement six diverse bot strategies (`adaptive`, `industrialist`, `merchant`, `credit_financier`, `civic_politician`, `conservative`) strictly obeying GDD Section 11 information isolation: every bot receives only deep-frozen `buildPublicState`, its own `buildPlayerPrivateState`, and a seat-local deterministic `RngState`, sharing `previewActions` for decision scoring.
 - Rotate strategies deterministically across seats and execute reproducible 4-, 5-, and 6-player baselines plus five paired-seed (Common Random Numbers) single-variable comparisons (`creditCheckMode`, `antitrustRevenueBasis`, `antitrustIncludeHubs`, `modules.insuranceEnabled`, `modules.politicsEnabled`), reporting exact seeds, game counts, comebacks, forced liquidations, Chapter 11, debt near `$400`, politics/antitrust rates, and replay spot-checks via `npm.cmd run sim:wave05` (`WAVE05_SIMULATION_OK`).
 
+## Wave 06 scope
+
+- Add Section 6 **Direct Share Trades** (`propose_direct_trade`, `accept_direct_trade`, `reject_direct_trade`, `cancel_direct_trade`) in browser-pure `engine/contracts.ts`: private bilateral negotiation with pair-local offer IDs, proposer-only validation to prevent counterparty balance probing (AC16), unrestricted-share enforcement (blocking sale of `pending_auction` antitrust-locked shares), seller post-sale `MaxDebt` limit verification (`EXCEEDS_POST_SALE_DEBT_LIMIT`), sanitized counterparty failure messages & uniform nonparty `*_OFFER_NOT_FOUND` errors (W6-R5), atomic cash/share settlement with sanitized public transfer events (omitting `cashPrice` and `offerId`), `ownerCEO` recomputation, and immediate `actingCEO` transfer privately cancelling displaced ordinary orders and security while honoring signed construction locks (W6-R6a).
+- Add Section 6 **Conditional Construction Contracts** (`propose_conditional_construction`, `accept_conditional_construction`, `reject_conditional_construction`, `cancel_conditional_construction`) in `engine/contracts.ts`: private bilateral proposals with pair-local IDs and atomic dual-party signing locking funder escrow, builder 1 AP, builder shortfall escrow, and `buildContractLockedUntilStep2` with contract-scoped order/hold identifiers decoupled from builder ordinary orders (W6-R6b) so neither party can cancel unilaterally and control stays locked through Step 2 even if `ownerCEO` changes via a direct trade, with full AC16 isolation for third parties and `previewActions` support for both signatories before and after signing.
+- Build an authoritative local 4–6 player **Web Prototype** (`node/web-session.ts`, `node/web-server.ts`, `web/index.html`, `web/styles.css`, `web/app.js`) launched via `npm.cmd run web`, featuring a 32-tile circular ring board, human/bot seat rosters (with bot private desks restricted on active human tables), opaque hotseat privacy curtain with full draft-form isolation on seat handoff and lobby switch (W6-R2), exact `__ms_bigint__` rational decoding for NetWorth and forecasts (W6-R4), authoritative server-enforced GDD Section 1 phase clocks (15s per draft turn, 30s election, 30s public Phase 1 decrees unaffected by private mayor actions, single continuous 120s Phase 2 clock with 30s veto and 90s public liquidation deadlines releasing losing holds for remaining negotiation, readiness gates, and pause accounting — W6-R3 & W6-R7), live AC16-isolated `previewActions` portfolio forecasts, direct trade & conditional construction negotiation desk, table and private DM chat, strict per-viewer HTTP projection and actor authorization, and post-game (`game_over`) deterministic replay export/import verification (W6-R1).
+
 ## Project layout
 
 `config/default-v2.2.1.json` contains the versioned game configuration. Both `engine/` and `sim/` are shared with the browser and type-checked without Node types by `tsconfig.engine.json`.
@@ -98,6 +107,7 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 | `covert.ts` | Phase 2 covert orders (security, strikes, audits, no-confidence, antitrust), voting and Step 3 resolution |
 | `auction.ts` | Phase 2 lock hook, lot-bound public Bank/antitrust liquidation auctions (optional `lotId`, rejecting ambiguous multi-lot bids with `AMBIGUOUS_LIQUIDATION_LOT`) and sealed bid settlement |
 | `construction.ts` | Building, upgrades, demolition votes, joint funding and dilution |
+| `contracts.ts` | Private bilateral Direct Share Trades and escrow-backed Conditional Construction Contracts (GDD Section 6) |
 | `market.ts` | Step 4 public service benefits and park Prestige, four-district labor/goods market, hub transport, fee tracing, administration, profit allocation, antitrust eligibility and portfolio impact preview |
 | `heat.ts` | Exact utilization Heat, citywide voluntary debt `L`, annual construction spend `B` and macro cycle transitions |
 | `scoring.ts` | Year 12 tile `Vfinal`, secret objective evaluation (`guardian_of_justice`, `supreme_leader` and state-verifiable cards), `LegacyScore` and shared competition rankings |
@@ -107,4 +117,4 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 | `replay.ts` | Replay bundles, playback and exact JSON serialization |
 | `index.ts` | Public exports |
 
-`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json), `node/wave04-fullgame-example.ts` plays [the Wave 04 full-game sample](examples/wave04-fullgame-sample.json), and `node/wave05-simulator.ts` runs the reproducible Wave 05 Monte Carlo balance study. `tests/` exercises the real engine, simulator and Node adapters.
+`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json), `node/wave04-fullgame-example.ts` plays [the Wave 04 full-game sample](examples/wave04-fullgame-sample.json), `node/wave05-simulator.ts` runs the reproducible Wave 05 Monte Carlo balance study, and `node/web-server.ts` + `node/web-session.ts` serve the Wave 06 4–6 player web prototype from `web/`. `tests/` exercises the real engine, simulator, web session store, HTTP server, and Node adapters.

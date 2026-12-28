@@ -36,6 +36,14 @@ const WAVE02_PLUS_COMMAND_TYPES = new Set<string>([
   'vote_no_confidence',
   'vote_antitrust',
   'inspect_embezzlement_log',
+  'propose_direct_trade',
+  'accept_direct_trade',
+  'reject_direct_trade',
+  'cancel_direct_trade',
+  'propose_conditional_construction',
+  'accept_conditional_construction',
+  'reject_conditional_construction',
+  'cancel_conditional_construction',
   'resolve_covert',
   'resolve_year_end',
   'settle_year',
@@ -237,7 +245,22 @@ export function serializeGameState(state: GameState, space?: number): string {
 }
 
 export function deserializeGameState(json: string): GameState {
-  return deserializeExactJson<GameState>(json);
+  const parsed = deserializeExactJson<GameState>(json);
+  // Default new Wave 06 bilateral offer collections if loading an older serialized GameState snapshot.
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    (!Array.isArray(parsed.directTradeOffers) || !Array.isArray(parsed.conditionalConstructionOffers))
+  ) {
+    return {
+      ...parsed,
+      directTradeOffers: Array.isArray(parsed.directTradeOffers) ? parsed.directTradeOffers : [],
+      conditionalConstructionOffers: Array.isArray(parsed.conditionalConstructionOffers)
+        ? parsed.conditionalConstructionOffers
+        : [],
+    };
+  }
+  return parsed;
 }
 
 export function serializeReplayBundle(bundle: ReplayBundle, space?: number): string {

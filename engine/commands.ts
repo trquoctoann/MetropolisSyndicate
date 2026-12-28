@@ -12,6 +12,16 @@ import {
   submitConstructionOrder,
 } from './construction.ts';
 import {
+  acceptConditionalConstruction,
+  acceptDirectTrade,
+  cancelConditionalConstruction,
+  cancelDirectTrade,
+  proposeConditionalConstruction,
+  proposeDirectTrade,
+  rejectConditionalConstruction,
+  rejectDirectTrade,
+} from './contracts.ts';
+import {
   resolveCovertStep3,
   submitCovertAction,
   voteAntitrust,
@@ -87,6 +97,14 @@ const PHASE2_ACTION_COMMAND_TYPES: ReadonlySet<GameCommand['type']> = new Set<Ga
   'vote_no_confidence',
   'vote_antitrust',
   'inspect_embezzlement_log',
+  'propose_direct_trade',
+  'accept_direct_trade',
+  'reject_direct_trade',
+  'cancel_direct_trade',
+  'propose_conditional_construction',
+  'accept_conditional_construction',
+  'reject_conditional_construction',
+  'cancel_conditional_construction',
 ]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -1324,6 +1342,162 @@ export function validateAndCloneCommand(
       return { ok: true, command: { type, playerId: raw.playerId } };
     }
 
+    case 'propose_direct_trade': {
+      const extra = findUnexpectedKey(raw, [
+        'type',
+        'proposerId',
+        'counterpartyId',
+        'sellerId',
+        'buyerId',
+        'tileIndex',
+        'shareAmount',
+        'cashPrice',
+      ]);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (
+        !isNonEmptyString(raw.proposerId) ||
+        !isNonEmptyString(raw.counterpartyId) ||
+        !isNonEmptyString(raw.sellerId) ||
+        !isNonEmptyString(raw.buyerId)
+      ) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_COMMAND',
+            message: `${type} requires non-empty string proposerId, counterpartyId, sellerId, and buyerId`,
+          },
+        };
+      }
+      if (!isSafeInt(raw.tileIndex) || !isSafeInt(raw.shareAmount) || !isSafeInt(raw.cashPrice)) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_COMMAND',
+            message: `${type} requires safe integer tileIndex, shareAmount, and cashPrice`,
+          },
+        };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          proposerId: raw.proposerId,
+          counterpartyId: raw.counterpartyId,
+          sellerId: raw.sellerId,
+          buyerId: raw.buyerId,
+          tileIndex: normInt(raw.tileIndex),
+          shareAmount: normInt(raw.shareAmount),
+          cashPrice: normInt(raw.cashPrice),
+        },
+      };
+    }
+
+    case 'accept_direct_trade':
+    case 'reject_direct_trade':
+    case 'cancel_direct_trade':
+    case 'accept_conditional_construction':
+    case 'reject_conditional_construction':
+    case 'cancel_conditional_construction': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'offerId']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId) || !isNonEmptyString(raw.offerId)) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_COMMAND',
+            message: `${type} requires non-empty string playerId and offerId`,
+          },
+        };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          playerId: raw.playerId,
+          offerId: raw.offerId,
+        },
+      };
+    }
+
+    case 'propose_conditional_construction': {
+      const extra = findUnexpectedKey(raw, [
+        'type',
+        'proposerId',
+        'counterpartyId',
+        'builderPlayerId',
+        'funderPlayerId',
+        'tileIndex',
+        'action',
+        'buildingType',
+        'funderContribution',
+      ]);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (
+        !isNonEmptyString(raw.proposerId) ||
+        !isNonEmptyString(raw.counterpartyId) ||
+        !isNonEmptyString(raw.builderPlayerId) ||
+        !isNonEmptyString(raw.funderPlayerId)
+      ) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_COMMAND',
+            message: `${type} requires non-empty string proposerId, counterpartyId, builderPlayerId, and funderPlayerId`,
+          },
+        };
+      }
+      if (raw.action !== 'build' && raw.action !== 'upgrade') {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.action must be "build" or "upgrade"` },
+        };
+      }
+      if (raw.buildingType !== undefined && !isBuildingType(raw.buildingType)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.buildingType must be R, I, C, or P` },
+        };
+      }
+      if (!isSafeInt(raw.tileIndex) || !isSafeInt(raw.funderContribution)) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_COMMAND',
+            message: `${type} requires safe integer tileIndex and funderContribution`,
+          },
+        };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          proposerId: raw.proposerId,
+          counterpartyId: raw.counterpartyId,
+          builderPlayerId: raw.builderPlayerId,
+          funderPlayerId: raw.funderPlayerId,
+          tileIndex: normInt(raw.tileIndex),
+          action: raw.action,
+          ...(raw.buildingType !== undefined ? { buildingType: raw.buildingType } : {}),
+          funderContribution: normInt(raw.funderContribution),
+        },
+      };
+    }
+
     case 'close_liquidation_auctions':
     case 'resolve_election':
     case 'close_veto_window':
@@ -1624,6 +1798,22 @@ function executeCommandRaw(
       return voteAntitrust(state, command.playerId, command.defendantId, command.approve);
     case 'inspect_embezzlement_log':
       return inspectEmbezzlementLog(state, command.playerId);
+    case 'propose_direct_trade':
+      return proposeDirectTrade(state, command, config);
+    case 'accept_direct_trade':
+      return acceptDirectTrade(state, command, config);
+    case 'reject_direct_trade':
+      return rejectDirectTrade(state, command);
+    case 'cancel_direct_trade':
+      return cancelDirectTrade(state, command);
+    case 'propose_conditional_construction':
+      return proposeConditionalConstruction(state, command, config);
+    case 'accept_conditional_construction':
+      return acceptConditionalConstruction(state, command, config);
+    case 'reject_conditional_construction':
+      return rejectConditionalConstruction(state, command);
+    case 'cancel_conditional_construction':
+      return cancelConditionalConstruction(state, command);
     case 'resolve_auction':
       return resolveSealedAuction(state);
     case 'resolve_construction':

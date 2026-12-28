@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Metropolis Syndicate · Wave 06 Playtest Prototype</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- ==================== SETUP / LOBBY VIEW ==================== -->
+      <section id="setup-view" class="setup-shell">
+        <header class="setup-header">
+          <div>
+            <span class="eyebrow">GDD v2.2.1 · Wave 06 Prototype</span>
+            <h1>Metropolis Syndicate</h1>
+            <p class="subtitle">
+              4–6 player strategic city-building &amp; bilateral negotiation table with direct share trades,
+              conditional construction contracts, conditional portfolio forecasts, and deterministic replays.
+            </p>
+          </div>
+          <div class="setup-header-actions">
+            <button id="btn-open-import" class="btn btn-secondary" type="button">Import Replay JSON</button>
+          </div>
+        </header>
+
+        <div class="setup-grid">
+          <div class="card">
+            <div class="card-head">
+              <h2>Table Setup (4–6 Players)</h2>
+              <div class="seat-count-pills" role="group" aria-label="Player count">
+                <button type="button" class="pill active" data-seat-count="4">4 Players</button>
+                <button type="button" class="pill" data-seat-count="5">5 Players</button>
+                <button type="button" class="pill" data-seat-count="6">6 Players</button>
+              </div>
+            </div>
+
+            <div class="seat-roster" id="setup-seat-roster"></div>
+
+            <div class="form-row-2">
+              <label class="field">
+                <span>Deterministic Seed</span>
+                <input id="setup-seed" type="text" value="wave06-playtest-01" />
+              </label>
+              <label class="field checkbox-field">
+                <input id="setup-hotseat-privacy" type="checkbox" checked />
+                <span>Hotseat Privacy Curtain (hide private desk when switching human seats)</span>
+              </label>
+            </div>
+
+            <details class="advanced-rules">
+              <summary>Prototype Rule &amp; Module Toggles (GDD v2.2.1 Defaults)</summary>
+              <div class="form-row-2 compact-grid">
+                <label class="field">
+                  <span>Credit Check Mode</span>
+                  <select id="setup-credit-mode">
+                    <option value="both_ends" selected>both_ends (Section 6 default)</option>
+                    <option value="start_only">start_only (baseline)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Antitrust Revenue Basis</span>
+                  <select id="setup-antitrust-basis">
+                    <option value="post_fee" selected>post_fee (default)</option>
+                    <option value="pre_fee">pre_fee</option>
+                  </select>
+                </label>
+                <label class="field checkbox-field">
+                  <input id="setup-antitrust-hubs" type="checkbox" checked />
+                  <span>Include Hubs in Antitrust Revenue</span>
+                </label>
+                <label class="field checkbox-field">
+                  <input id="setup-insurance-enabled" type="checkbox" checked />
+                  <span>Recession Insurance Module</span>
+                </label>
+                <label class="field checkbox-field">
+                  <input id="setup-politics-enabled" type="checkbox" checked />
+                  <span>Politics, Decrees &amp; Covert Module</span>
+                </label>
+              </div>
+            </details>
+
+            <div class="setup-cta-row">
+              <button id="btn-create-game" class="btn btn-primary btn-lg" type="button">
+                Launch 4-Player Table
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Active Sessions</h2>
+              <button id="btn-refresh-sessions" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+            </div>
+            <div id="active-sessions-list" class="session-list">
+              <p class="muted">No active games yet. Configure seats and launch a table.</p>
+            </div>
+
+            <div class="divider"></div>
+            <h3>Playtest Checklist (GDD Section 12)</h3>
+            <ul class="checklist">
+              <li><strong>Portfolio Forecasts:</strong> Use <em>Preview Impact</em> before building, trading, or signing contracts.</li>
+              <li><strong>120-Second Negotiation:</strong> Test direct share trades and escrow-locked conditional construction contracts.</li>
+              <li><strong>Information Isolation:</strong> Each viewer sees only public board data and their own private desk, offers, and DMs.</li>
+              <li><strong>Deterministic Replay:</strong> Full replay export unlocks after Year 12 <code>game_over</code> to protect live bids and offers; import verified bundles anytime from the lobby.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== ACTIVE GAME VIEW ==================== -->
+      <section id="game-view" class="game-shell hidden">
+        <!-- Top HUD -->
+        <header class="top-hud">
+          <div class="hud-left">
+            <button id="btn-back-lobby" class="btn btn-ghost btn-sm" type="button">Lobby</button>
+            <div class="hud-badge-group">
+              <span id="hud-game-id" class="mono-tag">game-0001</span>
+              <span id="hud-year-phase" class="phase-pill">Year 0 · Land Draft</span>
+              <span id="hud-macro-badge" class="macro-pill macro-recovery">Recovery</span>
+            </div>
+            <div class="heat-meter" title="City Heat H (recession at H >= 90)">
+              <span class="heat-label">Heat <strong id="hud-heat-val">40</strong></span>
+              <div class="heat-track"><div id="hud-heat-fill" class="heat-fill" style="width: 40%"></div></div>
+            </div>
+            <div class="budget-pill">
+              <span>City Budget:</span>
+              <strong id="hud-published-budget">$1,600</strong>
+              <span class="unaudited-tag">unaudited</span>
+              <span id="hud-actual-budget" class="actual-budget-tag hidden"></span>
+            </div>
+          </div>
+
+          <div class="hud-center">
+            <div class="clock-box">
+              <div class="clock-top">
+                <span id="hud-clock-stage" class="clock-stage">Draft Clock</span>
+                <strong id="hud-clock-remaining" class="clock-digits">00:15</strong>
+              </div>
+              <div class="clock-bar-wrap">
+                <div id="hud-clock-fill" class="clock-fill" style="width: 100%"></div>
+                <span id="hud-marker-veto" class="clock-marker hidden" style="left: 25%" title="30s Veto Window"></span>
+                <span id="hud-marker-liq" class="clock-marker hidden" style="left: 75%" title="90s Liquidation Window"></span>
+              </div>
+            </div>
+            <button id="btn-toggle-pause" class="btn btn-ghost btn-sm" type="button">Pause</button>
+            <button id="btn-toggle-ready" class="btn btn-secondary btn-sm" type="button">Ready</button>
+          </div>
+
+          <div class="hud-right">
+            <button id="btn-step-bots" class="btn btn-secondary btn-sm" type="button">Step Bots</button>
+            <button id="btn-advance-stage" class="btn btn-primary btn-sm" type="button">Advance</button>
+            <button id="btn-export-replay" class="btn btn-ghost btn-sm" type="button">Replay</button>
+          </div>
+        </header>
+
+        <!-- Viewer Seat Switcher & Private Strip -->
+        <div class="seat-bar">
+          <div class="seat-switcher" id="seat-switcher"></div>
+          <div class="private-metrics" id="viewer-private-strip"></div>
+        </div>
+
+        <!-- Main Workspace -->
+        <main class="workspace">
+          <!-- Left: 32-Tile Board + Center Dashboard + Live Preview -->
+          <div class="board-column">
+            <div class="board-ring" id="board-ring" aria-label="32-tile circular city board">
+              <!-- Tiles 0..31 rendered by app.js around perimeter -->
+              <div class="board-center" id="board-center">
+                <div class="center-header">
+                  <div id="center-status-banner" class="status-banner"></div>
+                  <div id="center-policy-strip" class="policy-strip"></div>
+                </div>
+
+                <div class="center-standings">
+                  <table class="standings-table">
+                    <thead>
+                      <tr>
+                        <th>Player</th>
+                        <th>Credit</th>
+                        <th>Prestige</th>
+                        <th>Plots</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody id="standings-tbody"></tbody>
+                  </table>
+                </div>
+
+                <div id="center-last-summary" class="center-summary"></div>
+              </div>
+            </div>
+
+            <!-- Live Conditional Portfolio Preview Drawer -->
+            <section id="preview-panel" class="card preview-card hidden">
+              <div class="card-head">
+                <div>
+                  <h3>Conditional Portfolio Forecast <span class="tag-isolated">AC16 Isolated</span></h3>
+                  <p id="preview-subtitle" class="muted small"></p>
+                </div>
+                <button id="btn-clear-preview" class="btn btn-ghost btn-sm" type="button">Close</button>
+              </div>
+              <div id="preview-body"></div>
+            </section>
+          </div>
+
+          <!-- Right: Tabbed Negotiation & Action Desk -->
+          <aside class="desk-column">
+            <nav class="desk-tabs" role="tablist">
+              <button type="button" class="desk-tab active" data-tab="tile">Tile &amp; Build</button>
+              <button type="button" class="desk-tab" data-tab="contracts">
+                Trades &amp; Contracts <span id="badge-open-offers" class="tab-badge hidden">0</span>
+              </button>
+              <button type="button" class="desk-tab" data-tab="finance">Bank &amp; Politics</button>
+              <button type="button" class="desk-tab" data-tab="ledger">Ledger &amp; Scores</button>
+            </nav>
+
+            <!-- TAB 1: TILE & BUILD -->
+            <div id="tab-tile" class="tab-pane active">
+              <div id="selected-tile-card" class="card"></div>
+              <div id="tile-actions-card" class="card"></div>
+              <div id="liquidation-card" class="card hidden"></div>
+              <div id="autofund-card" class="card"></div>
+            </div>
+
+            <!-- TAB 2: TRADES & CONTRACTS (WAVE 06 FOCUS) -->
+            <div id="tab-contracts" class="tab-pane">
+              <div id="direct-trade-panel" class="card"></div>
+              <div id="conditional-contract-panel" class="card"></div>
+              <div id="chat-panel" class="card"></div>
+            </div>
+
+            <!-- TAB 3: BANKING & POLITICS -->
+            <div id="tab-finance" class="tab-pane">
+              <div id="banking-panel" class="card"></div>
+              <div id="insurance-panel" class="card"></div>
+              <div id="politics-panel" class="card"></div>
+              <div id="covert-panel" class="card"></div>
+            </div>
+
+            <!-- TAB 4: LEDGER & SCORES -->
+            <div id="tab-ledger" class="tab-pane">
+              <div id="final-scoring-panel" class="card hidden"></div>
+              <div id="private-queue-panel" class="card"></div>
+              <div id="public-ledger-panel" class="card"></div>
+            </div>
+          </aside>
+        </main>
+      </section>
+
+      <!-- ==================== HOTSEAT PRIVACY CURTAIN ==================== -->
+      <div id="privacy-curtain" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="modal-card curtain-card">
+          <span class="eyebrow">Hotseat Privacy Shield</span>
+          <h2 id="curtain-player-name">Pass Device</h2>
+          <p class="muted">
+            Private cash, bank debt, sealed bids, covert orders, bilateral offers, and direct messages
+            are hidden until the seated player reveals their desk.
+          </p>
+          <div class="btn-row">
+            <button id="btn-reveal-curtain" class="btn btn-primary btn-lg" type="button">
+              Reveal Private Desk
+            </button>
+            <button id="btn-cancel-curtain" class="btn btn-ghost" type="button">
+              Back to Lobby
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== REPLAY EXPORT / IMPORT MODAL ==================== -->
+      <div id="replay-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="modal-card replay-modal-card">
+          <div class="card-head">
+            <h2 id="replay-modal-title">Replay Bundle</h2>
+            <button id="btn-close-replay-modal" class="btn btn-ghost btn-sm" type="button">Close</button>
+          </div>
+          <p id="replay-modal-meta" class="muted small"></p>
+          <textarea id="replay-json-textarea" class="replay-textarea" rows="14" spellcheck="false"></textarea>
+          <div class="modal-actions">
+            <button id="btn-copy-replay" class="btn btn-secondary" type="button">Copy JSON</button>
+            <button id="btn-download-replay" class="btn btn-secondary" type="button">Download .json</button>
+            <button id="btn-import-replay-confirm" class="btn btn-primary hidden" type="button">
+              Verify &amp; Load Replay
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Toast Notifications -->
+      <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

@@ -29,8 +29,10 @@ import type {
   AntitrustForcedLot,
   CoInvestorApproval,
   CommandError,
+  ConditionalConstructionOffer,
   ConstructionOrder,
   CovertOrder,
+  DirectTradeOffer,
   ElectionBallotOrder,
   EmbezzlementRecord,
   EscrowHold,
@@ -229,6 +231,8 @@ export interface PlayerPrivateState {
   readonly ownCovertOrders: readonly CovertOrder[];
   readonly ownElectionBallots: readonly ElectionBallotOrder[];
   readonly ownCoInvestorApprovals: readonly CoInvestorApproval[];
+  readonly ownDirectTradeOffers: readonly DirectTradeOffer[];
+  readonly ownConditionalConstructionOffers: readonly ConditionalConstructionOffer[];
   readonly ownInsurancePolicies: readonly InsurancePolicy[];
   readonly protectedTileIndices: readonly number[];
   readonly actualCityBudget: number | null;
@@ -244,6 +248,7 @@ const PUBLIC_LEDGER_HIDDEN_KINDS = new Set<LedgerEntry['kind']>([
   'embezzlement_log_inspected',
   'auction_bid_submitted',
   'construction_order_submitted',
+  'construction_order_cancelled',
   'covert_order_submitted',
   'covert_order_cancelled',
   'covert_order_refunded',
@@ -262,6 +267,15 @@ const PUBLIC_LEDGER_HIDDEN_KINDS = new Set<LedgerEntry['kind']>([
   'bank_interest_charged',
   'wealth_tax_paid',
   'rescue_borrowed',
+  'direct_trade_proposed',
+  'direct_trade_rejected',
+  'direct_trade_cancelled',
+  'direct_trade_payment',
+  'direct_trade_receipt',
+  'conditional_construction_proposed',
+  'conditional_construction_rejected',
+  'conditional_construction_cancelled',
+  'conditional_construction_signed',
 ]);
 
 /**
@@ -319,7 +333,11 @@ export function buildPublicState(serverState: ServerState): PublicState {
     ownerCEO: t.ownerCEO,
     actingCEO: t.actingCEO,
     ceoDelegation: t.ceoDelegation ? { ...t.ceoDelegation } : null,
-    buildContractLockedUntilStep2: t.buildContractLockedUntilStep2,
+    // Keep private signed construction contracts hidden from third parties in PublicState until
+    // an ownerCEO change makes the active control lock publicly observable (GDD Section 11 / AC16).
+    buildContractLockedUntilStep2:
+      t.buildContractLockedUntilStep2 &&
+      t.actingCEO !== (t.ceoDelegation ? t.ceoDelegation.hiredCeo : t.ownerCEO),
     acquiredYear: t.acquiredYear,
     building: t.building
       ? {
@@ -570,11 +588,12 @@ export function buildPlayerPrivateState(
           ? serverState.activeTerm.mediaMogulSnapshot.map((rec) => ({ ...rec }))
           : null;
 
-  const ownOrderIds = new Set(
-    serverState.constructionOrders
-      .filter((o) => o.playerId === viewerId)
-      .map((o) => o.id),
+  const viewerVisibleConstructionOrders = serverState.constructionOrders.filter(
+    (o) =>
+      o.playerId === viewerId ||
+      (o.isContractLocked && o.coInvestors.some((c) => c.playerId === viewerId)),
   );
+  const ownOrderIds = new Set(viewerVisibleConstructionOrders.map((o) => o.id));
 
   return deepCloneAndFreeze({
     viewerId,
@@ -608,7 +627,11 @@ export function buildPlayerPrivateState(
       .filter((b) => b.playerId === viewerId)
       .map((b) => ({ ...b })),
     ownConstructionOrders: serverState.constructionOrders
-      .filter((o) => o.playerId === viewerId)
+      .filter(
+        (o) =>
+          o.playerId === viewerId ||
+          (o.isContractLocked && o.coInvestors.some((c) => c.playerId === viewerId)),
+      )
       .map((o) => ({
         ...o,
         coInvestors: o.coInvestors.map((c) => ({ ...c })),
@@ -623,6 +646,12 @@ export function buildPlayerPrivateState(
     ownCoInvestorApprovals: serverState.coInvestorApprovals
       .filter((a) => a.investorId === viewerId || a.orderingPlayerId === viewerId)
       .map((a) => ({ ...a })),
+    ownDirectTradeOffers: serverState.directTradeOffers
+      .filter((o) => o.proposerId === viewerId || o.counterpartyId === viewerId)
+      .map((o) => ({ ...o })),
+    ownConditionalConstructionOffers: serverState.conditionalConstructionOffers
+      .filter((o) => o.proposerId === viewerId || o.counterpartyId === viewerId)
+      .map((o) => ({ ...o })),
     ownInsurancePolicies: serverState.insurancePolicies
       .filter((p) => p.playerId === viewerId)
       .map((p) => ({ ...p })),
@@ -701,9 +730,9 @@ function reconstructHypotheticalState(
     }
   }
 
-  // Conditional partner capacity from explicit project approvals visible to the viewer (W4-R11):
-  // never reads partner wallets; assumes only that approved co-investors can fund up to their
-  // explicitly authorized unconsumed maxContribution ceilings.
+  // Conditional partner capacity from explicit project approvals and bilateral offers visible to
+  // the viewer (W4-R11 & Wave 06): never reads partner wallets; assumes only that counterparties
+  // can fund up to the amounts explicitly named in open offers or approvals with the viewer.
   const conditionalPartnerCash = new Map<PlayerId, number>();
   for (const appr of privateState.ownCoInvestorApprovals) {
     if (
@@ -716,6 +745,35 @@ function reconstructHypotheticalState(
         appr.investorId,
         (conditionalPartnerCash.get(appr.investorId) ?? 0) + appr.maxContribution,
       );
+    }
+  }
+  for (const offer of privateState.ownDirectTradeOffers) {
+    if (
+      offer.year === publicState.year &&
+      offer.status === 'open' &&
+      offer.buyerId !== viewerId
+    ) {
+      conditionalPartnerCash.set(
+        offer.buyerId,
+        (conditionalPartnerCash.get(offer.buyerId) ?? 0) + offer.cashPrice,
+      );
+    }
+  }
+  for (const offer of privateState.ownConditionalConstructionOffers) {
+    if (offer.year === publicState.year && offer.status === 'open') {
+      if (offer.funderPlayerId !== viewerId) {
+        conditionalPartnerCash.set(
+          offer.funderPlayerId,
+          (conditionalPartnerCash.get(offer.funderPlayerId) ?? 0) + offer.funderContribution,
+        );
+      }
+      if (offer.builderPlayerId !== viewerId) {
+        const builderPart = Math.max(0, offer.totalCost - offer.funderContribution);
+        conditionalPartnerCash.set(
+          offer.builderPlayerId,
+          (conditionalPartnerCash.get(offer.builderPlayerId) ?? 0) + builderPart,
+        );
+      }
     }
   }
 
@@ -786,10 +844,19 @@ function reconstructHypotheticalState(
   }
 
   const protectedSet = new Set(privateState.protectedTileIndices);
+  const viewerLockedContractTiles = new Set(
+    privateState.ownConstructionOrders
+      .filter(
+        (o) => o.year === publicState.year && o.isContractLocked && o.status === 'pending',
+      )
+      .map((o) => o.tileIndex),
+  );
   const tiles: TileState[] = publicState.tiles.map((t) => ({
     ...t,
     shares: { ...t.shares },
     ceoDelegation: t.ceoDelegation ? { ...t.ceoDelegation } : null,
+    buildContractLockedUntilStep2:
+      t.buildContractLockedUntilStep2 || viewerLockedContractTiles.has(t.index),
     building: t.building
       ? { ...t.building, profitHistory: [...t.building.profitHistory] }
       : null,
@@ -858,6 +925,10 @@ function reconstructHypotheticalState(
     ],
     coInvestorApprovals: privateState.ownCoInvestorApprovals.map((a) => ({ ...a })),
     buildContractAuthorizations: [],
+    directTradeOffers: privateState.ownDirectTradeOffers.map((o) => ({ ...o })),
+    conditionalConstructionOffers: privateState.ownConditionalConstructionOffers.map((o) => ({
+      ...o,
+    })),
     insurancePolicies: privateState.ownInsurancePolicies.map((p) => ({ ...p })),
     phase2LockedBankDebt: null,
     liquidationAuctionsClosed: publicState.liquidationAuctionsClosed,
@@ -1060,7 +1131,59 @@ export function previewActions(
   const beforeCash = getOwnValue(beforeBoard.players, viewerId)!.cash;
 
   // Candidate: apply hypothetical action(s) on top of baseHypothetical.
+  // For hypothetical outgoing bilateral proposals paired with acceptance in a preview sequence,
+  // grant non-viewer counterparties conditional cash ONLY from the explicit amounts stated inside
+  // the candidate commands (never reading ServerState or rival wallets, preserving AC16).
   let afterHypothetical = baseHypothetical;
+  const candidateRivalFunding = new Map<PlayerId, number>();
+  for (const act of actions) {
+    if (act.type === 'propose_direct_trade' && act.buyerId !== viewerId && act.cashPrice > 0) {
+      candidateRivalFunding.set(
+        act.buyerId,
+        (candidateRivalFunding.get(act.buyerId) ?? 0) + act.cashPrice,
+      );
+    } else if (act.type === 'propose_conditional_construction') {
+      if (act.funderPlayerId !== viewerId && act.funderContribution > 0) {
+        candidateRivalFunding.set(
+          act.funderPlayerId,
+          (candidateRivalFunding.get(act.funderPlayerId) ?? 0) + act.funderContribution,
+        );
+      }
+      if (act.builderPlayerId !== viewerId) {
+        const tile = baseHypothetical.tiles[act.tileIndex];
+        if (tile && tile.kind === 'buildable') {
+          const bType = act.action === 'build' ? act.buildingType : tile.building?.type;
+          if (bType && Object.hasOwn(config.buildings, bType)) {
+            const bCfg = config.buildings[bType];
+            const cost =
+              act.action === 'build'
+                ? bCfg.listPrices[0]!
+                : tile.building && tile.building.level < bCfg.maxLevel
+                  ? bCfg.listPrices[tile.building.level]! - bCfg.listPrices[tile.building.level - 1]!
+                  : 0;
+            const builderPart = Math.max(0, cost - act.funderContribution);
+            if (builderPart > 0) {
+              candidateRivalFunding.set(
+                act.builderPlayerId,
+                (candidateRivalFunding.get(act.builderPlayerId) ?? 0) + builderPart,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+  if (candidateRivalFunding.size > 0) {
+    const fundedPlayers: Record<PlayerId, PlayerState> = { ...afterHypothetical.players };
+    for (const [pid, extraCash] of candidateRivalFunding.entries()) {
+      const rp = getOwnValue(fundedPlayers, pid);
+      if (rp) {
+        fundedPlayers[pid] = { ...rp, cash: rp.cash + extraCash };
+      }
+    }
+    afterHypothetical = { ...afterHypothetical, players: fundedPlayers };
+  }
+
   for (const act of actions) {
     const res = applyCommand(afterHypothetical, act);
     if (!res.ok) {

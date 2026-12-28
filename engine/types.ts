@@ -355,6 +355,45 @@ export interface BuildContractAuthorization {
   readonly consumedByOrderId: string | null;
 }
 
+export type BilateralOfferStatus = 'open' | 'accepted' | 'rejected' | 'cancelled' | 'expired';
+
+export interface DirectTradeOffer {
+  readonly id: string;
+  readonly year: number;
+  readonly proposerId: PlayerId;
+  readonly counterpartyId: PlayerId;
+  readonly sellerId: PlayerId;
+  readonly buyerId: PlayerId;
+  readonly tileIndex: number;
+  readonly shareAmount: number;
+  readonly cashPrice: number;
+  readonly status: BilateralOfferStatus;
+}
+
+export type ConditionalConstructionStatus =
+  | 'open'
+  | 'signed'
+  | 'rejected'
+  | 'cancelled'
+  | 'expired';
+
+export interface ConditionalConstructionOffer {
+  readonly id: string;
+  readonly year: number;
+  readonly proposerId: PlayerId;
+  readonly counterpartyId: PlayerId;
+  readonly builderPlayerId: PlayerId;
+  readonly funderPlayerId: PlayerId;
+  readonly tileIndex: number;
+  readonly action: 'build' | 'upgrade';
+  readonly buildingType: BuildingType;
+  readonly totalCost: number;
+  readonly funderContribution: number;
+  readonly status: ConditionalConstructionStatus;
+  readonly constructionOrderId: string | null;
+  readonly contractAuthId: string | null;
+}
+
 export type ConstructionActionKind = 'build' | 'upgrade' | 'demolish';
 
 export interface ConstructionOrder {
@@ -611,7 +650,17 @@ export type LedgerEntryKind =
   | 'no_confidence_passed'
   | 'antitrust_vote_recorded'
   | 'antitrust_forced_sale_ordered'
-  | 'antitrust_lot_settled';
+  | 'antitrust_lot_settled'
+  | 'direct_trade_proposed'
+  | 'direct_trade_rejected'
+  | 'direct_trade_cancelled'
+  | 'direct_trade_payment'
+  | 'direct_trade_receipt'
+  | 'direct_trade_executed'
+  | 'conditional_construction_proposed'
+  | 'conditional_construction_rejected'
+  | 'conditional_construction_cancelled'
+  | 'conditional_construction_signed';
 
 export interface MarketModifiers {
   readonly climateSummitActive?: boolean;
@@ -859,6 +908,8 @@ export interface GameState {
   readonly escrowHolds: readonly EscrowHold[];
   readonly coInvestorApprovals: readonly CoInvestorApproval[];
   readonly buildContractAuthorizations: readonly BuildContractAuthorization[];
+  readonly directTradeOffers: readonly DirectTradeOffer[];
+  readonly conditionalConstructionOffers: readonly ConditionalConstructionOffer[];
   readonly insurancePolicies: readonly InsurancePolicy[];
   readonly phase2LockedBankDebt: Readonly<Record<PlayerId, number>> | null;
   readonly liquidationAuctionsClosed: boolean;
@@ -1009,6 +1060,57 @@ export type GameCommand =
   | {
       readonly type: 'inspect_embezzlement_log';
       readonly playerId: PlayerId;
+    }
+  | {
+      readonly type: 'propose_direct_trade';
+      readonly proposerId: PlayerId;
+      readonly counterpartyId: PlayerId;
+      readonly sellerId: PlayerId;
+      readonly buyerId: PlayerId;
+      readonly tileIndex: number;
+      readonly shareAmount: number;
+      readonly cashPrice: number;
+    }
+  | {
+      readonly type: 'accept_direct_trade';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'reject_direct_trade';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'cancel_direct_trade';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'propose_conditional_construction';
+      readonly proposerId: PlayerId;
+      readonly counterpartyId: PlayerId;
+      readonly builderPlayerId: PlayerId;
+      readonly funderPlayerId: PlayerId;
+      readonly tileIndex: number;
+      readonly action: 'build' | 'upgrade';
+      readonly buildingType?: BuildingType;
+      readonly funderContribution: number;
+    }
+  | {
+      readonly type: 'accept_conditional_construction';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'reject_conditional_construction';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'cancel_conditional_construction';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
     }
   | {
       readonly type: 'resolve_auction';

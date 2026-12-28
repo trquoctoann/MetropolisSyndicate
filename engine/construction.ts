@@ -634,7 +634,7 @@ export function submitConstructionOrder(
         ok: false,
         error: {
           code: 'COINVESTOR_INSUFFICIENT_FREE_CASH',
-          message: `Co-investor "${ci.playerId}" needs $${ci.maxContribution} free cash (available $${getFreeCash(coPlayer)})`,
+          message: `Co-investor "${ci.playerId}" cannot cover the $${ci.maxContribution} free-cash commitment`,
         },
         state,
       };
@@ -710,12 +710,31 @@ export function submitConstructionOrder(
   }
 
   // Commit order cleanly: deduct 1 AP, lock escrow holds, record order.
+  // Contract-locked orders derive their orderId and pair-local seq strictly from the bilateral
+  // contract authorization so unrelated private ordinary orders by the builder never leak into
+  // the counterparty's visible order/hold identifiers (W6-R6b / AC16).
   const pIdx = state.playerOrder.indexOf(input.playerId);
-  const seq =
-    state.constructionOrders.filter(
-      (o) => o.year === state.year && o.playerId === input.playerId,
-    ).length + 1;
-  const orderId = `const-y${state.year}-p${pIdx}-${seq}`;
+  let seq: number;
+  let orderId: string;
+  if (matchedContractAuth !== null) {
+    seq =
+      state.constructionOrders.filter(
+        (o) =>
+          o.year === state.year &&
+          o.isContractLocked &&
+          o.playerId === input.playerId &&
+          (matchedContractAuth.funderPlayerId === input.playerId
+            ? o.coInvestors.length === 0
+            : o.coInvestors.some((c) => c.playerId === matchedContractAuth.funderPlayerId)),
+      ).length + 1;
+    orderId = `const-${matchedContractAuth.id}`;
+  } else {
+    seq =
+      state.constructionOrders.filter(
+        (o) => o.year === state.year && !o.isContractLocked && o.playerId === input.playerId,
+      ).length + 1;
+    orderId = `const-y${state.year}-p${pIdx}-${seq}`;
+  }
   const entries: LedgerEntry[] = [];
 
   let next = updatePlayer(state, input.playerId, (p) => ({

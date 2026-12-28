@@ -11,6 +11,7 @@ export * from './politics.ts';
 export * from './covert.ts';
 export * from './auction.ts';
 export * from './construction.ts';
+export * from './contracts.ts';
 export * from './market.ts';
 export * from './heat.ts';
 export * from './scoring.ts';

@@ -447,6 +447,8 @@ export function createGame(input: CreateGameInput): GameState {
     escrowHolds: [],
     coInvestorApprovals: [],
     buildContractAuthorizations: [],
+    directTradeOffers: [],
+    conditionalConstructionOffers: [],
     insurancePolicies: [],
     phase2LockedBankDebt: null,
     liquidationAuctionsClosed: false,
@@ -558,6 +560,8 @@ export function transitionToYear(
     tiles: updatedTiles,
     coInvestorApprovals: [],
     buildContractAuthorizations: [],
+    directTradeOffers: [],
+    conditionalConstructionOffers: [],
     phase2LockedBankDebt: null,
     liquidationAuctionsClosed: false,
     electionPending: openElection,
@@ -1582,5 +1586,59 @@ export function assertStateInvariants(
     throw new Error(
       `lastMarketReport fee reconciliation discrepancy=${state.lastMarketReport.feeReconciliation.discrepancy}`,
     );
+  }
+
+  const tradeOfferIds = new Set<string>();
+  for (const offer of state.directTradeOffers) {
+    if (tradeOfferIds.has(offer.id)) {
+      throw new Error(`Duplicate directTradeOffer id: ${offer.id}`);
+    }
+    tradeOfferIds.add(offer.id);
+    if (
+      !Object.hasOwn(state.players, offer.proposerId) ||
+      !Object.hasOwn(state.players, offer.counterpartyId) ||
+      !Object.hasOwn(state.players, offer.sellerId) ||
+      !Object.hasOwn(state.players, offer.buyerId)
+    ) {
+      throw new Error(`DirectTradeOffer ${offer.id} references unknown player`);
+    }
+    assertPositiveSafeInteger(offer.shareAmount, `directTradeOffer.shareAmount(${offer.id})`);
+    assertNonNegativeSafeInteger(offer.cashPrice, `directTradeOffer.cashPrice(${offer.id})`);
+  }
+
+  const contractOfferIds = new Set<string>();
+  for (const offer of state.conditionalConstructionOffers) {
+    if (contractOfferIds.has(offer.id)) {
+      throw new Error(`Duplicate conditionalConstructionOffer id: ${offer.id}`);
+    }
+    contractOfferIds.add(offer.id);
+    if (
+      !Object.hasOwn(state.players, offer.proposerId) ||
+      !Object.hasOwn(state.players, offer.counterpartyId) ||
+      !Object.hasOwn(state.players, offer.builderPlayerId) ||
+      !Object.hasOwn(state.players, offer.funderPlayerId)
+    ) {
+      throw new Error(`ConditionalConstructionOffer ${offer.id} references unknown player`);
+    }
+    assertPositiveSafeInteger(
+      offer.funderContribution,
+      `conditionalConstructionOffer.funderContribution(${offer.id})`,
+    );
+    assertPositiveSafeInteger(offer.totalCost, `conditionalConstructionOffer.totalCost(${offer.id})`);
+    if (offer.funderContribution > offer.totalCost) {
+      throw new Error(
+        `ConditionalConstructionOffer ${offer.id} funderContribution ${offer.funderContribution} > totalCost ${offer.totalCost}`,
+      );
+    }
+    if (offer.status === 'signed') {
+      if (
+        offer.constructionOrderId === null ||
+        !state.constructionOrders.some((o) => o.id === offer.constructionOrderId && o.isContractLocked)
+      ) {
+        throw new Error(
+          `Signed ConditionalConstructionOffer ${offer.id} missing matching locked construction order`,
+        );
+      }
+    }
   }
 }
