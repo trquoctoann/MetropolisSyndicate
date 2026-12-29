@@ -11,7 +11,7 @@ import {
   subRational,
   toSafeNumber,
 } from './math.ts';
-import { getOwnValue, getPlayerShares } from './shares.ts';
+import { getOwnValue, getPlayerShares, getPledgedSharesOnTile } from './shares.ts';
 import {
   appendLedger,
   computePlayerNetWorth,
@@ -117,7 +117,8 @@ export function computeBankInterestDue(
 }
 
 /**
- * Exact unpledged share Book value E for a player across all owned non-corner tiles.
+ * Exact unpledged share Book value E for a player across all owned non-corner tiles (GDD Section 6).
+ * Subtracts shares currently pledged as collateral on active P2P loans.
  */
 export function computeUnpledgedEquityE(
   state: GameState,
@@ -128,12 +129,14 @@ export function computeUnpledgedEquityE(
   let total = ZERO;
   for (const tile of tiles) {
     if (tile.kind === 'corner' || tile.totalShares <= 0) continue;
-    const shares = getPlayerShares(tile, playerId);
-    if (shares <= 0) continue;
+    const owned = getPlayerShares(tile, playerId);
+    const pledged = getPledgedSharesOnTile(state, tile.index, playerId);
+    const unpledged = Math.max(0, owned - pledged);
+    if (unpledged <= 0) continue;
     const book = computeTileBookValue(tile, config);
     total = addRational(
       total,
-      rational(BigInt(book) * BigInt(shares), BigInt(tile.totalShares)),
+      rational(BigInt(book) * BigInt(unpledged), BigInt(tile.totalShares)),
     );
   }
   return total;

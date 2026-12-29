@@ -1,5 +1,6 @@
 import {
   DEFAULT_CONFIG,
+  WAVE07_CONFIG_SCHEMA_VERSION,
   applyCommand,
   assertStateInvariants,
   buildPlayerPrivateState,
@@ -11,11 +12,13 @@ import {
   deserializeReplayBundle,
   getBankLiquidationLots,
   getCurrentDraftPlayer,
+  getCurrentRoleDraftPlayer,
   getOwnValue,
   previewActions,
   replayFromBundle,
   serializeGameState,
   serializeReplayBundle,
+  usesWave07Year0Setup,
   validateConfig,
   type ActionPreviewResult,
   type CommandError,
@@ -84,6 +87,8 @@ export interface WebChatMessage {
 export interface WebPhaseClock {
   readonly stage:
     | 'year0_draft'
+    | 'year0_role_draft'
+    | 'year0_objective_draft'
     | 'phase1_election'
     | 'phase1_decrees'
     | 'phase2_veto'
@@ -132,6 +137,8 @@ interface InternalWebSession {
 }
 
 const DRAFT_TURN_MS = 15_000;
+const ROLE_DRAFT_TURN_MS = 15_000;
+const OBJECTIVE_DRAFT_MS = 20_000;
 const ELECTION_WINDOW_MS = 30_000;
 const DECREE_WINDOW_MS = 30_000;
 const PHASE2_VETO_MS = 30_000;
@@ -185,6 +192,12 @@ function getStageAndDuration(session: InternalWebSession): {
   if (state.phase === 'year0_land_draft') {
     return { stage: 'year0_draft', durationSec: DRAFT_TURN_MS / 1000 };
   }
+  if (state.phase === 'year0_role_draft') {
+    return { stage: 'year0_role_draft', durationSec: ROLE_DRAFT_TURN_MS / 1000 };
+  }
+  if (state.phase === 'year0_objective_draft') {
+    return { stage: 'year0_objective_draft', durationSec: OBJECTIVE_DRAFT_MS / 1000 };
+  }
   if (state.phase === 'phase3_year_complete') {
     return { stage: 'phase3_complete', durationSec: PHASE3_REVIEW_MS / 1000 };
   }
@@ -209,6 +222,10 @@ function getCommandActorId(command: GameCommand): PlayerId | null {
   switch (command.type) {
     case 'year0_draft_land':
     case 'year0_draft_land_timeout':
+    case 'year0_select_role':
+    case 'year0_select_role_timeout':
+    case 'year0_select_objective':
+    case 'year0_select_objective_timeout':
     case 'set_auto_fund_limit':
     case 'approve_co_investment':
     case 'submit_sealed_bid':
@@ -231,9 +248,35 @@ function getCommandActorId(command: GameCommand): PlayerId | null {
     case 'accept_conditional_construction':
     case 'reject_conditional_construction':
     case 'cancel_conditional_construction':
+    case 'accept_p2p_loan':
+    case 'reject_p2p_loan':
+    case 'cancel_p2p_loan':
+    case 'repay_p2p_loan':
+    case 'accept_ceo_delegation':
+    case 'reject_ceo_delegation':
+    case 'cancel_ceo_delegation':
+    case 'terminate_ceo_delegation':
+    case 'accept_revenue_sharing':
+    case 'reject_revenue_sharing':
+    case 'cancel_revenue_sharing':
+    case 'accept_wager':
+    case 'reject_wager':
+    case 'cancel_wager':
+    case 'accept_political_pledge':
+    case 'reject_political_pledge':
+    case 'cancel_political_pledge':
+    case 'accept_supply_contract':
+    case 'reject_supply_contract':
+    case 'cancel_supply_contract':
       return command.playerId;
     case 'propose_direct_trade':
     case 'propose_conditional_construction':
+    case 'propose_p2p_loan':
+    case 'propose_ceo_delegation':
+    case 'propose_revenue_sharing':
+    case 'propose_wager':
+    case 'propose_political_pledge':
+    case 'propose_supply_contract':
       return command.proposerId;
     default:
       return null;
@@ -280,12 +323,22 @@ export class WebSessionStore {
     }
 
     const baseCfg = buildWave05BaselineConfig();
-    const config = validateConfig(
-      cloneConfigWithPatch(baseCfg, {
-        ...(input.rules ? { rules: input.rules } : {}),
-        ...(input.modules ? { modules: input.modules } : {}),
-      }),
-    );
+    const patchedRaw = JSON.parse(
+      JSON.stringify(
+        cloneConfigWithPatch(baseCfg, {
+          ...(input.rules ? { rules: input.rules } : {}),
+          ...(input.modules ? { modules: input.modules } : {}),
+        }),
+      ),
+    ) as Record<string, unknown>;
+    const enableWave07Schema =
+      input.modules?.rolesEnabled === true ||
+      input.modules?.objectivesEnabled === true ||
+      input.modules?.eventsEnabled === true;
+    if (enableWave07Schema) {
+      patchedRaw.schemaVersion = WAVE07_CONFIG_SCHEMA_VERSION;
+    }
+    const config = validateConfig(patchedRaw);
 
     const gameId = `game-${String(this.nextGameSeq++).padStart(4, '0')}`;
     const seed =
@@ -423,22 +476,124 @@ export class WebSessionStore {
     return false;
   }
 
+  /**
+   * Resolves the active bot strategy for a seat:
+   * - Permanent bot seats run their configured botStrategy.
+   * - Human seats under Wave 07F Adaptive takeover (`connectionStatus === 'adaptive_takeover'`)
+   *   run `'adaptive'` strictly via viewer-isolated PublicState + PlayerPrivateState.
+   * - Connected or disconnected human seats return null (never bot-driven).
+   */
+  private getEffectiveBotStrategy(session: InternalWebSession, pid: PlayerId): BotStrategyId | null {
+    const meta = session.seats.get(pid);
+    const p = getOwnValue(session.state.players, pid);
+    if (!meta || !p) return null;
+    if (p.connectionStatus === 'disconnected') return null;
+    if (p.connectionStatus === 'adaptive_takeover') return 'adaptive';
+    if (meta.kind === 'bot') return meta.botStrategy;
+    return null;
+  }
+
+  private getOrInitBotRng(session: InternalWebSession, pid: PlayerId): RngState {
+    let rng = session.botRngs.get(pid);
+    if (!rng) {
+      rng = createRngState(`web-bot:${session.state.seed}:${pid}`);
+      session.botRngs.set(pid, rng);
+    }
+    return rng;
+  }
+
+  private getConnectedHumanSeats(session: InternalWebSession): readonly WebSeatMeta[] {
+    return [...session.seats.values()].filter((s) => {
+      if (s.kind !== 'human') return false;
+      const p = getOwnValue(session.state.players, s.id);
+      return p !== undefined && p.connectionStatus === 'connected';
+    });
+  }
+
+  private stepBotRoleDraft(session: InternalWebSession): number {
+    let executed = 0;
+    while (session.state.phase === 'year0_role_draft') {
+      const activePid = getCurrentRoleDraftPlayer(session.state);
+      if (activePid === null) break;
+      const strategy = this.getEffectiveBotStrategy(session, activePid);
+      if (strategy === null) break;
+      const out = getBotPolicy(strategy).chooseYear0Role({
+        strategy,
+        publicState: buildPublicState(session.state),
+        privateState: buildPlayerPrivateState(session.state, activePid),
+        rng: this.getOrInitBotRng(session, activePid),
+      });
+      session.botRngs.set(activePid, out.rng);
+      let picked = false;
+      for (const cmd of out.commands) {
+        if (this.dispatchBotCommand(session, cmd)) {
+          executed++;
+          picked = true;
+          break;
+        }
+      }
+      if (!picked && session.state.phase === 'year0_role_draft') {
+        if (
+          this.dispatchBotCommand(session, {
+            type: 'year0_select_role_timeout',
+            playerId: activePid,
+          })
+        ) {
+          executed++;
+        }
+      }
+      this.clearReadyFlags(session);
+      this.resetStageClock(session);
+    }
+    return executed;
+  }
+
+  private stepBotObjectiveDraft(session: InternalWebSession): number {
+    let executed = 0;
+    if (session.state.phase !== 'year0_objective_draft') return 0;
+    const pub = buildPublicState(session.state);
+    for (const pid of session.state.playerOrder) {
+      if (session.state.phase !== 'year0_objective_draft') break;
+      const p = getOwnValue(session.state.players, pid);
+      if (!p || p.secretObjective !== null) continue;
+      const strategy = this.getEffectiveBotStrategy(session, pid);
+      const key = `y0:objective:${pid}`;
+      if (strategy === null || session.botActedKeys.has(key)) continue;
+      const out = getBotPolicy(strategy).chooseYear0Objective({
+        strategy,
+        publicState: pub,
+        privateState: buildPlayerPrivateState(session.state, pid),
+        rng: this.getOrInitBotRng(session, pid),
+      });
+      session.botRngs.set(pid, out.rng);
+      for (const cmd of out.commands) {
+        if (this.dispatchBotCommand(session, cmd)) executed++;
+      }
+      session.botActedKeys.add(key);
+    }
+    if (session.state.phase !== 'year0_objective_draft') {
+      this.clearReadyFlags(session);
+      this.resetStageClock(session);
+    }
+    return executed;
+  }
+
   private stepBotElectionBallots(session: InternalWebSession): number {
     let executed = 0;
     const y = session.state.year;
     if (!session.state.electionPending || session.state.electionResolved) return 0;
     const pub = buildPublicState(session.state);
     for (const pid of session.state.playerOrder) {
-      const meta = session.seats.get(pid)!;
+      const strategy = this.getEffectiveBotStrategy(session, pid);
       const key = `y${y}:election:${pid}`;
-      if (meta.kind !== 'bot' || meta.botStrategy === null || session.botActedKeys.has(key)) {
+      if (strategy === null || session.botActedKeys.has(key)) {
         continue;
       }
-      const out = getBotPolicy(meta.botStrategy).chooseElectionBallot({
-        strategy: meta.botStrategy,
+      const out = getBotPolicy(strategy).chooseElectionBallot({
+        strategy,
         publicState: pub,
         privateState: buildPlayerPrivateState(session.state, pid),
-        rng: session.botRngs.get(pid)!,
+        rng: this.getOrInitBotRng(session, pid),
       });
       session.botRngs.set(pid, out.rng);
       for (const cmd of out.commands) {
@@ -462,16 +617,16 @@ export class WebSessionStore {
       return 0;
     }
     const mayorId = session.state.activeTerm.mayorId;
-    const meta = session.seats.get(mayorId)!;
+    const strategy = this.getEffectiveBotStrategy(session, mayorId);
     const key = `y${y}:decrees:${mayorId}`;
-    if (meta.kind !== 'bot' || meta.botStrategy === null || session.botActedKeys.has(key)) {
+    if (strategy === null || session.botActedKeys.has(key)) {
       return 0;
     }
-    const out = getBotPolicy(meta.botStrategy).chooseMayorDecrees({
-      strategy: meta.botStrategy,
+    const out = getBotPolicy(strategy).chooseMayorDecrees({
+      strategy,
       publicState: buildPublicState(session.state),
       privateState: buildPlayerPrivateState(session.state, mayorId),
-      rng: session.botRngs.get(mayorId)!,
+      rng: this.getOrInitBotRng(session, mayorId),
     });
     session.botRngs.set(mayorId, out.rng);
     for (const cmd of out.commands) {
@@ -488,16 +643,16 @@ export class WebSessionStore {
     const pub = buildPublicState(session.state);
     for (const pid of session.state.playerOrder) {
       if (pid === session.state.activeTerm?.mayorId) continue;
-      const meta = session.seats.get(pid)!;
+      const strategy = this.getEffectiveBotStrategy(session, pid);
       const key = `y${y}:veto:${pid}`;
-      if (meta.kind !== 'bot' || meta.botStrategy === null || session.botActedKeys.has(key)) {
+      if (strategy === null || session.botActedKeys.has(key)) {
         continue;
       }
-      const out = getBotPolicy(meta.botStrategy).chooseVetoVotes({
-        strategy: meta.botStrategy,
+      const out = getBotPolicy(strategy).chooseVetoVotes({
+        strategy,
         publicState: pub,
         privateState: buildPlayerPrivateState(session.state, pid),
-        rng: session.botRngs.get(pid)!,
+        rng: this.getOrInitBotRng(session, pid),
       });
       session.botRngs.set(pid, out.rng);
       for (const cmd of out.commands) {
@@ -514,16 +669,16 @@ export class WebSessionStore {
     if (!hasOpenLiquidationLots(session.state)) return 0;
     const pub = buildPublicState(session.state);
     for (const pid of session.state.tieOrder) {
-      const meta = session.seats.get(pid)!;
+      const strategy = this.getEffectiveBotStrategy(session, pid);
       const key = `y${y}:liq:${pid}`;
-      if (meta.kind !== 'bot' || meta.botStrategy === null || session.botActedKeys.has(key)) {
+      if (strategy === null || session.botActedKeys.has(key)) {
         continue;
       }
-      const out = getBotPolicy(meta.botStrategy).chooseLiquidationBids({
-        strategy: meta.botStrategy,
+      const out = getBotPolicy(strategy).chooseLiquidationBids({
+        strategy,
         publicState: pub,
         privateState: buildPlayerPrivateState(session.state, pid),
-        rng: session.botRngs.get(pid)!,
+        rng: this.getOrInitBotRng(session, pid),
       });
       session.botRngs.set(pid, out.rng);
       for (const cmd of out.commands) {
@@ -543,16 +698,16 @@ export class WebSessionStore {
 
     let negPub = buildPublicState(session.state);
     for (const pid of session.state.tieOrder) {
-      const meta = session.seats.get(pid)!;
+      const strategy = this.getEffectiveBotStrategy(session, pid);
       const key = `y${y}:neg:${pid}`;
-      if (meta.kind !== 'bot' || meta.botStrategy === null || session.botActedKeys.has(key)) {
+      if (strategy === null || session.botActedKeys.has(key)) {
         continue;
       }
-      const out = getBotPolicy(meta.botStrategy).chooseNegotiationActions({
-        strategy: meta.botStrategy,
+      const out = getBotPolicy(strategy).chooseNegotiationActions({
+        strategy,
         publicState: negPub,
         privateState: buildPlayerPrivateState(session.state, pid),
-        rng: session.botRngs.get(pid)!,
+        rng: this.getOrInitBotRng(session, pid),
       });
       session.botRngs.set(pid, out.rng);
       let pubChanged = false;
@@ -570,6 +725,29 @@ export class WebSessionStore {
       session.botActedKeys.add(key);
     }
 
+    // Wave 07 bilateral P2P / Priority Supply bot pass when Wave 07 setup is active.
+    if (usesWave07Year0Setup(session.state.config)) {
+      for (let pass = 0; pass < 2; pass++) {
+        const w7Pub = buildPublicState(session.state);
+        for (const pid of session.state.tieOrder) {
+          const strategy = this.getEffectiveBotStrategy(session, pid);
+          const key = `y${y}:w7bi:${pass}:${pid}`;
+          if (strategy === null || session.botActedKeys.has(key)) continue;
+          const out = getBotPolicy(strategy).chooseWave07BilateralActions({
+            strategy,
+            publicState: w7Pub,
+            privateState: buildPlayerPrivateState(session.state, pid),
+            rng: this.getOrInitBotRng(session, pid),
+          });
+          session.botRngs.set(pid, out.rng);
+          for (const cmd of out.commands) {
+            if (this.dispatchBotCommand(session, cmd)) executed++;
+          }
+          session.botActedKeys.add(key);
+        }
+      }
+    }
+
     const openMotionCount = session.state.covertOrders.filter(
       (o) =>
         o.year === y &&
@@ -579,16 +757,16 @@ export class WebSessionStore {
     if (session.state.config.modules.politicsEnabled && openMotionCount > 0) {
       const motionPub = buildPublicState(session.state);
       for (const pid of session.state.playerOrder) {
-        const meta = session.seats.get(pid)!;
+        const strategy = this.getEffectiveBotStrategy(session, pid);
         const key = `y${y}:motion:${openMotionCount}:${pid}`;
-        if (meta.kind !== 'bot' || meta.botStrategy === null || session.botActedKeys.has(key)) {
+        if (strategy === null || session.botActedKeys.has(key)) {
           continue;
         }
-        const out = getBotPolicy(meta.botStrategy).chooseMotionVotes({
-          strategy: meta.botStrategy,
+        const out = getBotPolicy(strategy).chooseMotionVotes({
+          strategy,
           publicState: motionPub,
           privateState: buildPlayerPrivateState(session.state, pid),
-          rng: session.botRngs.get(pid)!,
+          rng: this.getOrInitBotRng(session, pid),
         });
         session.botRngs.set(pid, out.rng);
         for (const cmd of out.commands) {
@@ -628,6 +806,44 @@ export class WebSessionStore {
         session.state = res.state;
         this.clearReadyFlags(session);
         this.advanceStageAnchorByMs(session, DRAFT_TURN_MS);
+        continue;
+      }
+
+      if (stage === 'year0_role_draft') {
+        if (elapsedMs < ROLE_DRAFT_TURN_MS) break;
+        const activePid = getCurrentRoleDraftPlayer(session.state);
+        if (activePid === null) break;
+        const res = applyCommand(session.state, {
+          type: 'year0_select_role_timeout',
+          playerId: activePid,
+        });
+        if (!res.ok) break;
+        assertStateInvariants(res.state);
+        session.state = res.state;
+        this.clearReadyFlags(session);
+        this.advanceStageAnchorByMs(session, ROLE_DRAFT_TURN_MS);
+        continue;
+      }
+
+      if (stage === 'year0_objective_draft') {
+        if (elapsedMs < OBJECTIVE_DRAFT_MS) break;
+        this.stepBotObjectiveDraft(session);
+        for (const pid of session.state.playerOrder) {
+          if (session.state.phase !== 'year0_objective_draft') break;
+          const p = getOwnValue(session.state.players, pid);
+          if (p && p.secretObjective === null) {
+            const res = applyCommand(session.state, {
+              type: 'year0_select_objective_timeout',
+              playerId: pid,
+            });
+            if (res.ok) {
+              assertStateInvariants(res.state);
+              session.state = res.state;
+            }
+          }
+        }
+        this.clearReadyFlags(session);
+        this.advanceStageAnchorByMs(session, OBJECTIVE_DRAFT_MS);
         continue;
       }
 
@@ -827,6 +1043,26 @@ export class WebSessionStore {
       };
     }
 
+    const viewerPlayer = getOwnValue(session.state.players, viewerId)!;
+    if (viewerPlayer.connectionStatus === 'disconnected') {
+      return {
+        ok: false,
+        error: {
+          code: 'PLAYER_DISCONNECTED',
+          message: `Player "${viewerId}" is disconnected; reconnect before submitting manual commands`,
+        },
+      };
+    }
+    if (viewerPlayer.connectionStatus === 'adaptive_takeover') {
+      return {
+        ok: false,
+        error: {
+          code: 'ADAPTIVE_TAKEOVER_ACTIVE',
+          message: `Player "${viewerId}" is currently controlled by Adaptive takeover; reconnect to resume manual control`,
+        },
+      };
+    }
+
     const { stage } = getStageAndDuration(session);
     const elapsedMs = this.getEffectiveElapsedMs(session);
 
@@ -874,6 +1110,7 @@ export class WebSessionStore {
 
     const prevPhase = session.state.phase;
     const prevDraftCursor = session.state.draftCursor;
+    const prevRoleDraftCursor = session.state.roleDraftCursor;
     const motionsBefore = this.getOpenPublicMotionSnapshot(session.state);
     const res = applyCommand(session.state, command);
     if (!res.ok) {
@@ -882,19 +1119,63 @@ export class WebSessionStore {
     assertStateInvariants(res.state);
     session.state = res.state;
 
-    // Reset stage clock ONLY on public turn/phase transitions (Year 0 draft turn advance or
-    // leaving Year 0 draft). Private mayor actions or Phase 2 actions NEVER reset public clocks (W6-R3a, W6-R7).
+    // Reset stage clock ONLY on public turn/phase transitions (Year 0 land/role draft turn advance or
+    // phase transitions). Private mayor actions or Phase 2 actions NEVER reset public clocks (W6-R3a, W6-R7).
     // W6-R3k: If a human opens a brand new public motion (antitrust or no-confidence), clear
     // prior Ready flags without resetting the 120s Phase 2 clock so eligible voters confirm again.
     if (
       session.state.phase !== prevPhase ||
-      (prevPhase === 'year0_land_draft' && session.state.draftCursor !== prevDraftCursor)
+      (prevPhase === 'year0_land_draft' && session.state.draftCursor !== prevDraftCursor) ||
+      (prevPhase === 'year0_role_draft' && session.state.roleDraftCursor !== prevRoleDraftCursor)
     ) {
       this.clearReadyFlags(session);
       this.resetStageClock(session);
     } else if (this.hasNewPublicMotionForHumans(session, motionsBefore)) {
       this.clearReadyFlags(session);
     }
+    return { ok: true, payload: this.getViewerPayload(gameId, viewerId) };
+  }
+
+  /**
+   * Wave 07F reproducible local disconnect/reconnect controller: dispatches authoritative
+   * disconnect_player / reconnect_player into the engine commandLog for deterministic replay.
+   */
+  setPlayerConnection(
+    gameId: string,
+    viewerId: PlayerId,
+    targetPlayerId: PlayerId,
+    action: 'disconnect' | 'reconnect',
+  ):
+    | { readonly ok: true; readonly payload: WebViewerPayload }
+    | { readonly ok: false; readonly error: CommandError } {
+    const session = this.requireSession(gameId);
+    this.syncTimeline(session);
+    this.assertViewerAllowed(session, viewerId);
+    const targetSeat = session.seats.get(targetPlayerId);
+    if (!targetSeat || !getOwnValue(session.state.players, targetPlayerId)) {
+      return {
+        ok: false,
+        error: { code: 'UNKNOWN_PLAYER', message: `Unknown player "${targetPlayerId}"` },
+      };
+    }
+    if (targetSeat.kind !== 'human') {
+      return {
+        ok: false,
+        error: {
+          code: 'BOT_SEAT_CONNECTION_FIXED',
+          message: `Bot seat "${targetPlayerId}" cannot toggle human connection status`,
+        },
+      };
+    }
+    const cmd: GameCommand =
+      action === 'disconnect'
+        ? { type: 'disconnect_player', playerId: targetPlayerId }
+        : { type: 'reconnect_player', playerId: targetPlayerId };
+    const res = applyCommand(session.state, cmd);
+    if (!res.ok) return { ok: false, error: res.error };
+    assertStateInvariants(res.state);
+    session.state = res.state;
+    session.seats.set(targetPlayerId, { ...targetSeat, ready: false });
     return { ok: true, payload: this.getViewerPayload(gameId, viewerId) };
   }
 
@@ -907,8 +1188,16 @@ export class WebSessionStore {
     this.syncTimeline(session);
     this.assertViewerAllowed(session, viewerId);
     const meta = session.seats.get(viewerId)!;
+    const p = getOwnValue(session.state.players, viewerId)!;
+    if (p.connectionStatus !== 'connected') {
+      throw new WebAccessError(
+        'PLAYER_DISCONNECTED',
+        `Player "${viewerId}" must reconnect before changing readiness`,
+        400,
+      );
+    }
     session.seats.set(viewerId, { ...meta, ready: Boolean(ready) });
-    const humans = [...session.seats.values()].filter((s) => s.kind === 'human');
+    const humans = this.getConnectedHumanSeats(session);
     const allHumansReady = humans.length > 0 && humans.every((s) => s.ready);
     return {
       ok: true,
@@ -986,14 +1275,14 @@ export class WebSessionStore {
       while (session.state.phase === 'year0_land_draft') {
         const activePid = getCurrentDraftPlayer(session.state);
         if (activePid === null) break;
-        const meta = session.seats.get(activePid)!;
-        if (meta.kind !== 'bot' || meta.botStrategy === null) break;
-        const policy = getBotPolicy(meta.botStrategy);
+        const strategy = this.getEffectiveBotStrategy(session, activePid);
+        if (strategy === null) break;
+        const policy = getBotPolicy(strategy);
         const out = policy.chooseYear0Draft({
-          strategy: meta.botStrategy,
+          strategy,
           publicState: buildPublicState(session.state),
           privateState: buildPlayerPrivateState(session.state, activePid),
-          rng: session.botRngs.get(activePid)!,
+          rng: this.getOrInitBotRng(session, activePid),
         });
         session.botRngs.set(activePid, out.rng);
         let drafted = false;
@@ -1017,6 +1306,26 @@ export class WebSessionStore {
         this.clearReadyFlags(session);
         this.resetStageClock(session);
       }
+      // Continue automatically into Year 0 role/objective drafts if bots are next.
+      if (session.state.phase === 'year0_role_draft') {
+        executed += this.stepBotRoleDraft(session);
+      }
+      if (session.state.phase === 'year0_objective_draft') {
+        executed += this.stepBotObjectiveDraft(session);
+      }
+      return { actionsExecuted: executed, stage: getStageAndDuration(session).stage };
+    }
+
+    if (stage === 'year0_role_draft') {
+      executed += this.stepBotRoleDraft(session);
+      if (session.state.phase === 'year0_objective_draft') {
+        executed += this.stepBotObjectiveDraft(session);
+      }
+      return { actionsExecuted: executed, stage: getStageAndDuration(session).stage };
+    }
+
+    if (stage === 'year0_objective_draft') {
+      executed += this.stepBotObjectiveDraft(session);
       return { actionsExecuted: executed, stage: getStageAndDuration(session).stage };
     }
 
@@ -1072,7 +1381,7 @@ export class WebSessionStore {
     const force = options?.force === true;
     const { stage } = getStageAndDuration(session);
     const elapsedMs = this.getEffectiveElapsedMs(session);
-    const humans = [...session.seats.values()].filter((s) => s.kind === 'human');
+    const humans = this.getConnectedHumanSeats(session);
     const allHumansReady = humans.length === 0 || humans.every((s) => s.ready);
 
     if (stage === 'game_over') {
@@ -1085,7 +1394,8 @@ export class WebSessionStore {
     if (stage === 'year0_draft') {
       const activePid = getCurrentDraftPlayer(session.state)!;
       const activeSeat = session.seats.get(activePid)!;
-      if (activeSeat.kind === 'bot') {
+      const activePlayer = getOwnValue(session.state.players, activePid)!;
+      if (this.getEffectiveBotStrategy(session, activePid) !== null) {
         this.stepBots(gameId);
         return {
           ok: true,
@@ -1093,7 +1403,12 @@ export class WebSessionStore {
           stage: getStageAndDuration(session).stage,
         };
       }
-      if (!force && elapsedMs < DRAFT_TURN_MS && !activeSeat.ready) {
+      if (
+        !force &&
+        activePlayer.connectionStatus === 'connected' &&
+        elapsedMs < DRAFT_TURN_MS &&
+        !activeSeat.ready
+      ) {
         return {
           ok: false,
           error: {
@@ -1114,6 +1429,96 @@ export class WebSessionStore {
       return {
         ok: true,
         executedCommand: 'year0_draft_land_timeout',
+        stage: getStageAndDuration(session).stage,
+      };
+    }
+
+    if (stage === 'year0_role_draft') {
+      const activePid = getCurrentRoleDraftPlayer(session.state)!;
+      const activeSeat = session.seats.get(activePid)!;
+      const activePlayer = getOwnValue(session.state.players, activePid)!;
+      if (this.getEffectiveBotStrategy(session, activePid) !== null) {
+        this.stepBots(gameId);
+        return {
+          ok: true,
+          executedCommand: 'year0_select_role',
+          stage: getStageAndDuration(session).stage,
+        };
+      }
+      if (
+        !force &&
+        activePlayer.connectionStatus === 'connected' &&
+        elapsedMs < ROLE_DRAFT_TURN_MS &&
+        !activeSeat.ready
+      ) {
+        return {
+          ok: false,
+          error: {
+            code: 'ROLE_DRAFT_TURN_ACTIVE',
+            message: `Waiting for ${activeSeat.name} to pick a role or for the 15s clock to expire`,
+          },
+        };
+      }
+      const res = applyCommand(session.state, {
+        type: 'year0_select_role_timeout',
+        playerId: activePid,
+      });
+      if (!res.ok) return { ok: false, error: res.error };
+      assertStateInvariants(res.state);
+      session.state = res.state;
+      this.clearReadyFlags(session);
+      this.resetStageClock(session);
+      return {
+        ok: true,
+        executedCommand: 'year0_select_role_timeout',
+        stage: getStageAndDuration(session).stage,
+      };
+    }
+
+    if (stage === 'year0_objective_draft') {
+      this.stepBotObjectiveDraft(session);
+      if (session.state.phase !== 'year0_objective_draft') {
+        return {
+          ok: true,
+          executedCommand: 'year0_select_objective',
+          stage: getStageAndDuration(session).stage,
+        };
+      }
+      const unpickedConnectedHumans = humans.filter(
+        (s) => getOwnValue(session.state.players, s.id)?.secretObjective === null,
+      );
+      if (
+        !force &&
+        elapsedMs < OBJECTIVE_DRAFT_MS &&
+        unpickedConnectedHumans.length > 0 &&
+        !unpickedConnectedHumans.every((s) => s.ready)
+      ) {
+        return {
+          ok: false,
+          error: {
+            code: 'OBJECTIVE_DRAFT_ACTIVE',
+            message: 'Waiting for connected human players to pick a secret objective or for the 20s clock to expire',
+          },
+        };
+      }
+      for (const pid of session.state.playerOrder) {
+        if (session.state.phase !== 'year0_objective_draft') break;
+        const p = getOwnValue(session.state.players, pid)!;
+        if (p.secretObjective === null) {
+          const res = applyCommand(session.state, {
+            type: 'year0_select_objective_timeout',
+            playerId: pid,
+          });
+          if (!res.ok) return { ok: false, error: res.error };
+          assertStateInvariants(res.state);
+          session.state = res.state;
+        }
+      }
+      this.clearReadyFlags(session);
+      this.resetStageClock(session);
+      return {
+        ok: true,
+        executedCommand: 'year0_select_objective_timeout',
         stage: getStageAndDuration(session).stage,
       };
     }
@@ -1145,10 +1550,13 @@ export class WebSessionStore {
     if (stage === 'phase1_decrees') {
       const mayorId = session.state.activeTerm!.mayorId;
       const mayorSeat = session.seats.get(mayorId)!;
+      const mayorPlayer = getOwnValue(session.state.players, mayorId)!;
+      const mayorBotDriven = this.getEffectiveBotStrategy(session, mayorId) !== null;
       if (
         !force &&
         elapsedMs < DECREE_WINDOW_MS &&
-        mayorSeat.kind !== 'bot' &&
+        !mayorBotDriven &&
+        mayorPlayer.connectionStatus === 'connected' &&
         !mayorSeat.ready &&
         !allHumansReady
       ) {
@@ -1160,9 +1568,9 @@ export class WebSessionStore {
           },
         };
       }
-      // Step bot Mayor decrees (if Mayor is a bot), close Phase 1 decrees, and open Phase 2
+      // Step bot / Adaptive-takeover Mayor decrees, close Phase 1 decrees, and open Phase 2
       // WITHOUT jumping to settlement so humans always receive their veto & negotiation windows (W6-R3e/h).
-      if (mayorSeat.kind === 'bot') {
+      if (mayorBotDriven) {
         this.stepBotMayorDecrees(session);
       }
       session.decreeStageClosedYear = session.state.year;

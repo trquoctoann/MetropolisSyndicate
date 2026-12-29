@@ -46,12 +46,21 @@ export interface BotPolicy {
   readonly id: BotStrategyId;
   readonly label: string;
   chooseYear0Draft(ctx: BotDecisionContext): BotStepOutput;
+  chooseYear0Role(ctx: BotDecisionContext): BotStepOutput;
+  chooseYear0Objective(ctx: BotDecisionContext): BotStepOutput;
   chooseElectionBallot(ctx: BotDecisionContext): BotStepOutput;
   chooseMayorDecrees(ctx: BotDecisionContext): BotStepOutput;
   chooseVetoVotes(ctx: BotDecisionContext): BotStepOutput;
   chooseLiquidationBids(ctx: BotDecisionContext): BotStepOutput;
   chooseNegotiationActions(ctx: BotDecisionContext): BotStepOutput;
+  chooseWave07BilateralActions(ctx: BotDecisionContext): BotStepOutput;
   chooseMotionVotes(ctx: BotDecisionContext): BotStepOutput;
+}
+
+export interface SimulatedDisconnectEvent {
+  readonly year: number;
+  readonly playerId: PlayerId;
+  readonly action: 'disconnect' | 'reconnect';
 }
 
 export interface SimulatedSeatSpec {
@@ -74,6 +83,10 @@ export interface RunSimulatedGameOptions {
    * Defaults to false for high-volume batch runs (enable for spot-checks and tests).
    */
   readonly verifyReplay?: boolean;
+  /**
+   * Optional deterministic disconnect / reconnect schedule for Wave 07F lifecycle testing.
+   */
+  readonly disconnectSchedule?: readonly SimulatedDisconnectEvent[];
 }
 
 export interface Debt400PlayerYearSample {

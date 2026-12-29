@@ -10,6 +10,7 @@ import {
   createReplayBundle,
   deserializeExactJson,
   getCurrentDraftPlayer,
+  serializeExactJson,
   serializeReplayBundle,
   type GameCommand,
   type GameState,
@@ -1814,6 +1815,1486 @@ globalThis.__w6r2b = { appState, refreshActiveSessionsList, openSeatWithPrivacyC
       assert.equal(el('replay-modal').classList.contains('hidden'), true, 'Stale export must not open modal on new table');
       assert.equal(ui.appState.replayExportGameId, null);
       assert.equal(el('replay-modal-title').textContent.includes(secondGameId!), false);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('Wave 07G: runs full Wave 07 Year 0 Role/Objective UI, P2P loans, disconnect/Adaptive-takeover/reconnect over HTTP, and verifies AC16 privacy & replay', async () => {
+    const server = await startWebServer({ port: 0 });
+    try {
+      // 1) Create a Wave 07 table with ALL modules enabled (roles, objectives, events, politics, insurance)
+      const created = await httpJson(`${server.url}/api/games`, {
+        method: 'POST',
+        body: JSON.stringify({
+          seed: 'w07g-web-e2e',
+          hotseatPrivacy: true,
+          seats: [
+            { id: 'p1', name: 'Alice', kind: 'human' },
+            { id: 'p2', name: 'Bob', kind: 'human' },
+            { id: 'p3', name: 'Clara', kind: 'bot', botStrategy: 'merchant' },
+            { id: 'p4', name: 'Devon', kind: 'bot', botStrategy: 'industrialist' },
+          ],
+          modules: {
+            rolesEnabled: true,
+            objectivesEnabled: true,
+            eventsEnabled: true,
+            politicsEnabled: true,
+            insuranceEnabled: true,
+          },
+        }),
+      });
+      assert.equal(created.status, 201);
+      const gid = (created.body.created as { gameId: string }).gameId;
+
+      // Step through Year 0 Land Draft (humans pick Q1 plots, bots step via /step-bots)
+      const draftTiles = [1, 2, 3, 5];
+      let dIdx = 0;
+      for (let guard = 0; guard < 12; guard++) {
+        const cur = await httpJson(`${server.url}/api/games/${gid}/view?viewer=p1`);
+        const pub = (cur.body.view as { publicState: { phase: string; draftOrder: string[]; draftCursor: number } }).publicState;
+        if (pub.phase !== 'year0_land_draft') break;
+        const active = pub.draftOrder[pub.draftCursor]!;
+        if (active === 'p1' || active === 'p2') {
+          const r = await httpJson(`${server.url}/api/games/${gid}/command`, {
+            method: 'POST',
+            body: JSON.stringify({
+              viewerId: active,
+              command: { type: 'year0_draft_land', playerId: active, tileIndex: draftTiles[dIdx++]! },
+            }),
+          });
+          assert.equal(r.status, 200);
+        } else {
+          const r = await httpJson(`${server.url}/api/games/${gid}/step-bots`, {
+            method: 'POST',
+            body: JSON.stringify({ viewerId: 'p1' }),
+          });
+          assert.equal(r.status, 200);
+        }
+      }
+
+      // 2) Reverse-order Role Draft (stage === 'year0_role_draft', 15s clock)
+      for (let guard = 0; guard < 12; guard++) {
+        const cur = await httpJson(`${server.url}/api/games/${gid}/view?viewer=p1`);
+        const view = cur.body.view as {
+          clock: { stage: string; totalDurationSeconds: number };
+          publicState: { phase: string; roleDraftOrder: string[]; roleDraftCursor: number; availableRoles: string[] };
+        };
+        if (view.publicState.phase !== 'year0_role_draft') break;
+        assert.equal(view.clock.stage, 'year0_role_draft');
+        assert.equal(view.clock.totalDurationSeconds, 15);
+        const active = view.publicState.roleDraftOrder[view.publicState.roleDraftCursor]!;
+        if (active === 'p1' || active === 'p2') {
+          const r = await httpJson(`${server.url}/api/games/${gid}/command`, {
+            method: 'POST',
+            body: JSON.stringify({
+              viewerId: active,
+              command: { type: 'year0_select_role', playerId: active, role: view.publicState.availableRoles[0]! },
+            }),
+          });
+          assert.equal(r.status, 200);
+        } else {
+          await httpJson(`${server.url}/api/games/${gid}/step-bots`, {
+            method: 'POST',
+            body: JSON.stringify({ viewerId: 'p1' }),
+          });
+        }
+      }
+
+      // 3) Private 2-of-12 Secret Objective Selection (stage === 'year0_objective_draft', 20s clock)
+      const objView1 = await httpJson(`${server.url}/api/games/${gid}/view?viewer=p1`);
+      const objView2 = await httpJson(`${server.url}/api/games/${gid}/view?viewer=p2`);
+      const p1ObjView = objView1.body.view as {
+        clock: { stage: string; totalDurationSeconds: number };
+        privateState: { objectiveCandidates: string[] };
+      };
+      const p2ObjView = objView2.body.view as {
+        privateState: { objectiveCandidates: string[] };
+      };
+      assert.equal(p1ObjView.clock.stage, 'year0_objective_draft');
+      assert.equal(p1ObjView.clock.totalDurationSeconds, 20);
+      assert.equal(p1ObjView.privateState.objectiveCandidates.length, 2);
+      assert.equal(p2ObjView.privateState.objectiveCandidates.length, 2);
+      // AC16: p1's dealt objective cards never appear in p2's HTTP payload!
+      const p2Raw = serializeExactJson(objView2.body);
+      for (const c of p1ObjView.privateState.objectiveCandidates) {
+        assert.equal(p2Raw.includes(c), false, `p1 candidate ${c} must not leak to p2`);
+      }
+
+      // Bots and humans pick objectives -> transitions cleanly into Year 1!
+      await httpJson(`${server.url}/api/games/${gid}/step-bots`, {
+        method: 'POST',
+        body: JSON.stringify({ viewerId: 'p1' }),
+      });
+      await httpJson(`${server.url}/api/games/${gid}/command`, {
+        method: 'POST',
+        body: JSON.stringify({
+          viewerId: 'p1',
+          command: {
+            type: 'year0_select_objective',
+            playerId: 'p1',
+            objective: p1ObjView.privateState.objectiveCandidates[0]!,
+          },
+        }),
+      });
+      const doneObj = await httpJson(`${server.url}/api/games/${gid}/command`, {
+        method: 'POST',
+        body: JSON.stringify({
+          viewerId: 'p2',
+          command: {
+            type: 'year0_select_objective',
+            playerId: 'p2',
+            objective: p2ObjView.privateState.objectiveCandidates[0]!,
+          },
+        }),
+      });
+      assert.equal(doneObj.status, 200);
+      const y1View = doneObj.body.view as {
+        publicState: {
+          year: number;
+          phase: string;
+          tiles: Array<{ index: number; ownerCEO: string | null }>;
+        };
+      };
+      assert.equal(y1View.publicState.year, 1);
+      assert.equal(y1View.publicState.phase, 'phase2_negotiation');
+
+      // 4) Propose & accept bilateral P2P loan with collateral over HTTP
+      const p2Tile = y1View.publicState.tiles.find((t) => t.ownerCEO === 'p2')!.index;
+      const p2pProp = await httpJson(`${server.url}/api/games/${gid}/command`, {
+        method: 'POST',
+        body: JSON.stringify({
+          viewerId: 'p1',
+          command: {
+            type: 'propose_p2p_loan',
+            proposerId: 'p1',
+            counterpartyId: 'p2',
+            lenderId: 'p1',
+            borrowerId: 'p2',
+            principal: 300,
+            annualInterestRatePct: 10,
+            maturityYear: 4,
+            pledgedCollateral: [{ tileIndex: p2Tile, shareAmount: 2500 }],
+          },
+        }),
+      });
+      assert.equal(p2pProp.status, 200);
+      const p2Desk = await httpJson(`${server.url}/api/games/${gid}/view?viewer=p2`);
+      const p2pOfferId = (
+        p2Desk.body.view as { privateState: { ownP2PLoanOffers: Array<{ id: string }> } }
+      ).privateState.ownP2PLoanOffers[0]!.id;
+      const p2pAccept = await httpJson(`${server.url}/api/games/${gid}/command`, {
+        method: 'POST',
+        body: JSON.stringify({
+          viewerId: 'p2',
+          command: { type: 'accept_p2p_loan', playerId: 'p2', offerId: p2pOfferId },
+        }),
+      });
+      assert.equal(p2pAccept.status, 200);
+
+      // 5) Wave 07F Disconnection -> absent >2 years -> Adaptive takeover -> Reconnect over HTTP!
+      const dcRes = await httpJson(`${server.url}/api/games/${gid}/connection`, {
+        method: 'POST',
+        body: JSON.stringify({ viewerId: 'p1', playerId: 'p2', action: 'disconnect' }),
+      });
+      assert.equal(dcRes.status, 200);
+      // Disconnected p2 cannot submit manual commands!
+      const blocked = await httpJson(`${server.url}/api/games/${gid}/command`, {
+        method: 'POST',
+        body: JSON.stringify({
+          viewerId: 'p2',
+          command: { type: 'bank_borrow', playerId: 'p2', amount: 100 },
+        }),
+      });
+      assert.equal(blocked.status, 400);
+      assert.equal((blocked.body.error as { code: string }).code, 'PLAYER_DISCONNECTED');
+
+      // Only connected human p1 needs Ready to advance Years 1, 2, 3 -> entering Year 4 triggers Adaptive takeover for p2!
+      for (let yr = 1; yr <= 3; yr++) {
+        const rdy = await httpJson(`${server.url}/api/games/${gid}/ready`, {
+          method: 'POST',
+          body: JSON.stringify({ viewerId: 'p1', ready: true }),
+        });
+        assert.equal(rdy.body.allHumansReady, true, 'Disconnected human must not stall allHumansReady');
+        let adv = await httpJson(`${server.url}/api/games/${gid}/advance`, {
+          method: 'POST',
+          body: JSON.stringify({ viewerId: 'p1' }),
+        });
+        assert.equal(adv.status, 200);
+        // If a bot opened a public motion, re-ready p1 and settle.
+        if (adv.body.executedCommand === 'bot_public_motion_opened') {
+          await httpJson(`${server.url}/api/games/${gid}/ready`, {
+            method: 'POST',
+            body: JSON.stringify({ viewerId: 'p1', ready: true }),
+          });
+          adv = await httpJson(`${server.url}/api/games/${gid}/advance`, {
+            method: 'POST',
+            body: JSON.stringify({ viewerId: 'p1' }),
+          });
+          assert.equal(adv.status, 200);
+        }
+        // Advance to next year (phase3_complete -> next year)
+        await httpJson(`${server.url}/api/games/${gid}/ready`, {
+          method: 'POST',
+          body: JSON.stringify({ viewerId: 'p1', ready: true }),
+        });
+        const nextYr = await httpJson(`${server.url}/api/games/${gid}/advance`, {
+          method: 'POST',
+          body: JSON.stringify({ viewerId: 'p1' }),
+        });
+        assert.equal(nextYr.status, 200);
+      }
+
+      const y4View = await httpJson(`${server.url}/api/games/${gid}/view?viewer=p1`);
+      const p2PubY4 = (
+        y4View.body.view as {
+          publicState: {
+            year: number;
+            publicPlayers: Record<string, { connectionStatus: string; consecutiveAbsentYears: number }>;
+          };
+        }
+      ).publicState.publicPlayers.p2!;
+      assert.equal(p2PubY4.connectionStatus, 'adaptive_takeover');
+      assert.equal(p2PubY4.consecutiveAbsentYears, 3);
+
+      // While in Adaptive takeover, manual commands from p2 are blocked to prevent duplicates; step-bots runs Adaptive!
+      const blockedTakeover = await httpJson(`${server.url}/api/games/${gid}/command`, {
+        method: 'POST',
+        body: JSON.stringify({
+          viewerId: 'p2',
+          command: { type: 'bank_borrow', playerId: 'p2', amount: 100 },
+        }),
+      });
+      assert.equal(blockedTakeover.status, 400);
+      assert.equal((blockedTakeover.body.error as { code: string }).code, 'ADAPTIVE_TAKEOVER_ACTIVE');
+
+      const step1 = await httpJson(`${server.url}/api/games/${gid}/step-bots`, {
+        method: 'POST',
+        body: JSON.stringify({ viewerId: 'p1' }),
+      });
+      assert.equal(step1.status, 200);
+      const step2 = await httpJson(`${server.url}/api/games/${gid}/step-bots`, {
+        method: 'POST',
+        body: JSON.stringify({ viewerId: 'p1' }),
+      });
+      assert.equal(step2.body.actionsExecuted, 0, 'Repeated step-bots must never duplicate Adaptive actions');
+
+      // Reconnect restores human control cleanly!
+      const rcRes = await httpJson(`${server.url}/api/games/${gid}/connection`, {
+        method: 'POST',
+        body: JSON.stringify({ viewerId: 'p1', playerId: 'p2', action: 'reconnect' }),
+      });
+      assert.equal(rcRes.status, 200);
+      const p2PubAfter = (
+        rcRes.body.view as {
+          publicState: {
+            publicPlayers: Record<string, { connectionStatus: string; consecutiveAbsentYears: number }>;
+          };
+        }
+      ).publicState.publicPlayers.p2!;
+      assert.equal(p2PubAfter.connectionStatus, 'connected');
+      assert.equal(p2PubAfter.consecutiveAbsentYears, 0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('W7-R5, W7-R7 & W7-R8 regression: live HTTP client verifies CEO privacy, Year 0 card scrub, effective build quotes, P2P share cap lifecycle, full offer disclosure, and validated pledge/wager submission', async () => {
+    const server = await startWebServer({ port: 0 });
+    try {
+      // Create a 4-human table with Roles + Objectives + Events enabled and hotseatPrivacy=true.
+      const created = await httpJson(`${server.url}/api/games`, {
+        method: 'POST',
+        body: JSON.stringify({
+          seed: 'w7-r2-ui-regression',
+          hotseatPrivacy: true,
+          modules: { rolesEnabled: true, objectivesEnabled: true, eventsEnabled: true },
+          seats: [
+            { id: 'p1', name: 'Alice', kind: 'human' },
+            { id: 'p2', name: 'Bob', kind: 'human' },
+            { id: 'p3', name: 'Clara', kind: 'human' },
+            { id: 'p4', name: 'Devon', kind: 'human' },
+          ],
+        }),
+      });
+      assert.equal(created.status, 201);
+      const gid = (created.body.created as { gameId: string }).gameId;
+
+      const api = async (path: string, body?: unknown) => {
+        const res = await httpJson(`${server.url}/api/games/${gid}${path}`, {
+          ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+        });
+        if (res.status !== 200) {
+          assert.fail(`HTTP ${res.status} on ${path}: ${JSON.stringify(res.body.error ?? res.body)}`);
+        }
+        return res.body.view as Record<string, unknown>;
+      };
+
+      // Finish land draft and role draft (p1=builder, p2=banker, p3=media_mogul, p4=infrastructure_king).
+      let pub = (await api('/view?viewer=p1')).publicState as {
+        draftOrder: string[];
+        draftCursor: number;
+        roleDraftOrder: string[];
+        phase: string;
+        tiles: Array<{ index: number; ownerCEO: string | null }>;
+      };
+      for (const tileIndex of [1, 2, 5, 6]) {
+        const actor = pub.draftOrder[pub.draftCursor]!;
+        pub = (
+          await api('/command', {
+            viewerId: actor,
+            command: { type: 'year0_draft_land', playerId: actor, tileIndex },
+          })
+        ).publicState as typeof pub;
+      }
+      const roles: Record<string, string> = {
+        p1: 'builder',
+        p2: 'banker',
+        p3: 'media_mogul',
+        p4: 'infrastructure_king',
+      };
+      for (const actor of pub.roleDraftOrder) {
+        pub = (
+          await api('/command', {
+            viewerId: actor,
+            command: { type: 'year0_select_role', playerId: actor, role: roles[actor] },
+          })
+        ).publicState as typeof pub;
+      }
+      assert.equal(pub.phase, 'year0_objective_draft');
+
+      // Harness executing the real web/app.js against the real loopback HTTP server!
+      const appSource = readFileSync('web/app.js', 'utf8');
+      const bootIdx = appSource.indexOf('// ==================== BOOT ====================');
+      const createClientHarness = () => {
+        const nodes = new Map<string, Record<string, unknown>>();
+        const makeEl = () => {
+          const classes = new Set<string>();
+          return {
+            value: '',
+            checked: false,
+            textContent: '',
+            innerHTML: '',
+            disabled: false,
+            style: {} as Record<string, string>,
+            dataset: {} as Record<string, string>,
+            classList: {
+              add: (c: string) => classes.add(c),
+              remove: (c: string) => classes.delete(c),
+              toggle: (c: string, f?: boolean) =>
+                f === undefined
+                  ? classes.has(c)
+                    ? classes.delete(c)
+                    : classes.add(c)
+                  : f
+                    ? classes.add(c)
+                    : classes.delete(c),
+              contains: (c: string) => classes.has(c),
+            },
+            querySelectorAll: () => [],
+            addEventListener: () => {},
+            insertBefore: () => {},
+            appendChild: () => {},
+            remove: () => {},
+            replaceChildren: () => {},
+          };
+        };
+        const getEl = (id: string) => {
+          if (!nodes.has(id)) nodes.set(id, makeEl());
+          return nodes.get(id)!;
+        };
+        const sentCommands: Array<Record<string, unknown>> = [];
+        const ctx: Record<string, unknown> = {
+          fetch: async (url: string, opts?: RequestInit) => {
+            if (url.endsWith('/command') && opts?.body) {
+              sentCommands.push(JSON.parse(String(opts.body)).command);
+            }
+            return fetch(`${server.url}${url}`, opts);
+          },
+          document: {
+            getElementById: getEl,
+            querySelector: () => makeEl(),
+            querySelectorAll: () => [],
+            createElement: makeEl,
+          },
+          setInterval: () => 0,
+          setTimeout: () => 0,
+          Date,
+          BigInt,
+          Math,
+          Number,
+          String,
+          Array,
+          Object,
+          JSON,
+          Map,
+          Set,
+          encodeURIComponent,
+        };
+        vm.runInNewContext(
+          `${appSource.slice(0, bootIdx)}
+           globalThis.__exports = {
+             appState,
+             applyViewPayload,
+             renderTileTab,
+             renderContractsTab,
+             openSeatWithPrivacyCheck,
+             clearPrivateDeskDom,
+             handleDeskAction,
+             computeEffectiveBuildCost,
+             computeTileBook,
+             getUnrestrictedShares,
+           };`,
+          ctx,
+        );
+        return {
+          exports: ctx.__exports as {
+            appState: Record<string, unknown>;
+            applyViewPayload: (v: unknown) => void;
+            renderTileTab: () => void;
+            renderContractsTab: () => void;
+            openSeatWithPrivacyCheck: (opts: unknown) => Promise<void>;
+            clearPrivateDeskDom: () => void;
+            handleDeskAction: (btn: unknown) => Promise<void>;
+            computeEffectiveBuildCost: (p: unknown, list: number, bt: string, actor: string) => number;
+            computeTileBook: (tile: unknown, cfg: unknown) => number;
+            getUnrestrictedShares: (p: unknown, idx: number, pid: string, pr: unknown) => number;
+          },
+          el: getEl,
+          sentCommands,
+        };
+      };
+
+      // 1) W7-R5b: Year 0 objective cards render in tile-actions-card and are completely scrubbed on handoff & clear!
+      const hObj = createClientHarness();
+      const p1ObjView = await api('/view?viewer=p1');
+      hObj.exports.appState.gameId = gid;
+      hObj.exports.appState.viewerId = 'p1';
+      hObj.exports.applyViewPayload(p1ObjView);
+      const p1Cards = (p1ObjView.privateState as { objectiveCandidates: string[] }).objectiveCandidates;
+      assert.equal(p1Cards.length, 2);
+      for (const cid of p1Cards) {
+        assert.ok(String(hObj.el('tile-actions-card').innerHTML).includes(cid));
+      }
+      await hObj.exports.openSeatWithPrivacyCheck({
+        gameId: gid,
+        viewerId: 'p2',
+        viewerName: 'Bob',
+        hotseatPrivacy: true,
+        phase: 'year0_objective_draft',
+        seatKind: 'human',
+      });
+      assert.equal(hObj.el('tile-actions-card').innerHTML, '');
+      assert.equal(hObj.el('role-objective-panel').innerHTML, '');
+
+      // Complete objective draft for all 4 seats -> enters Year 1 Phase 2!
+      for (const pid of ['p1', 'p2', 'p3', 'p4']) {
+        await api('/command', {
+          viewerId: pid,
+          command: { type: 'year0_select_objective_timeout', playerId: pid },
+        });
+      }
+      const p1Y1View = await api('/view?viewer=p1');
+      const p1Y1Pub = p1Y1View.publicState as {
+        year: number;
+        activeEvent: string | null;
+        tiles: Array<{ index: number; ownerCEO: string | null }>;
+      };
+      const p1Tile = p1Y1Pub.tiles.find((t) => t.ownerCEO === 'p1')!.index;
+      const p2Tile = p1Y1Pub.tiles.find((t) => t.ownerCEO === 'p2')!.index;
+
+      // 2) W7-R7a: Effective construction quotes match engine across Builder (-20%), Materials Spike (+20%), Green Subsidy (-30%),
+      //    both negotiating directions, builds & upgrades, while Book remains strictly list-priced!
+      const hQuote = createClientHarness();
+      const effCost = hQuote.exports.computeEffectiveBuildCost as (
+        p: unknown,
+        list: number,
+        bt: string,
+        actor: string,
+      ) => number;
+      // Builder (p1) + no event: I1 ($150) -> $120; R1 ($200) -> $160
+      assert.equal(
+        effCost({ ...p1Y1Pub, activeEvent: null }, 150, 'I', 'p1'),
+        120,
+      );
+      // Builder (p1) + Materials Price Spike (+20%): 150 * 0.8 * 1.2 = $144
+      assert.equal(
+        effCost({ ...p1Y1Pub, activeEvent: 'materials_price_spike' }, 150, 'I', 'p1'),
+        144,
+      );
+      // Non-builder (p2) + Materials Price Spike (+20%): 150 * 1.2 = $180
+      assert.equal(
+        effCost({ ...p1Y1Pub, activeEvent: 'materials_price_spike' }, 150, 'I', 'p2'),
+        180,
+      );
+      // Builder (p1) + Green Construction Subsidy (-30% on P/R): P1 ($150) -> ceil(150 * 0.8 * 0.7) = $84; I1 unaffected ($120)
+      assert.equal(
+        effCost({ ...p1Y1Pub, activeEvent: 'green_construction_subsidy' }, 150, 'P', 'p1'),
+        84,
+      );
+      assert.equal(
+        effCost({ ...p1Y1Pub, activeEvent: 'green_construction_subsidy' }, 150, 'I', 'p1'),
+        120,
+      );
+      // Check rendered desk panel for p1 (Builder) and p2 (Funder proposing to Builder p1):
+      const expectedP1I1 = effCost(p1Y1Pub, 150, 'I', 'p1');
+      hQuote.exports.appState.gameId = gid;
+      hQuote.exports.appState.viewerId = 'p1';
+      hQuote.exports.appState.selectedTileIndex = p1Tile;
+      Object.assign(hQuote.exports.appState.contractForm as Record<string, unknown>, {
+        counterpartyId: 'p2',
+        role: 'builder',
+        tileIndex: p1Tile,
+        buildingType: 'I',
+        funderContribution: 100,
+      });
+      hQuote.exports.applyViewPayload(p1Y1View);
+      const tileActionsHtml = String(hQuote.el('tile-actions-card').innerHTML);
+      assert.ok(tileActionsHtml.includes(`$${expectedP1I1}`), 'Ordinary build dropdown reflects effective discounted cost');
+      const condPanelHtml = String(hQuote.el('conditional-contract-panel').innerHTML);
+      assert.ok(condPanelHtml.includes(`$${expectedP1I1}`), 'Builder direction quotes effective cost');
+      assert.ok(
+        condPanelHtml.includes(`$${Math.max(0, expectedP1I1 - 100)}`),
+        'Builder direction quotes exact builder shortfall',
+      );
+      // Switch to p2 as Funder ("I Fund / They Build" targeting Builder p1): must ALSO quote p1's effective cost!
+      const p2Y1View = await api('/view?viewer=p2');
+      hQuote.exports.appState.viewerId = 'p2';
+      Object.assign(hQuote.exports.appState.contractForm as Record<string, unknown>, {
+        counterpartyId: 'p1',
+        role: 'funder',
+        tileIndex: p1Tile,
+        buildingType: 'I',
+        funderContribution: 100,
+      });
+      hQuote.exports.applyViewPayload(p2Y1View);
+      assert.ok(
+        String(hQuote.el('conditional-contract-panel').innerHTML).includes(`$${expectedP1I1}`),
+        'Funder direction quotes counterparty Builder effective cost',
+      );
+
+      // 3) W7-R7b: P2P pledge reduces borrower's direct-trade max share cap to 7,500, hides from rivals, and restores to 10,000 on full repayment!
+      const p2pProp = await api('/command', {
+        viewerId: 'p2',
+        command: {
+          type: 'propose_p2p_loan',
+          proposerId: 'p2',
+          counterpartyId: 'p1',
+          lenderId: 'p2',
+          borrowerId: 'p1',
+          principal: 200,
+          annualInterestRatePct: 10,
+          maturityYear: 4,
+          pledgedCollateral: [{ tileIndex: p1Tile, shareAmount: 2500 }],
+        },
+      });
+      const p2pOfferId = (p2pProp.privateState as { ownP2PLoanOffers: Array<{ id: string }> })
+        .ownP2PLoanOffers[0]!.id;
+      const p1PledgedView = await api('/command', {
+        viewerId: 'p1',
+        command: { type: 'accept_p2p_loan', playerId: 'p1', offerId: p2pOfferId },
+      });
+      const p1LoanId = (p1PledgedView.privateState as { ownP2PLoans: Array<{ id: string }> })
+        .ownP2PLoans[0]!.id;
+
+      const hShare = createClientHarness();
+      hShare.exports.appState.gameId = gid;
+      hShare.exports.appState.viewerId = 'p1';
+      hShare.exports.applyViewPayload(p1PledgedView);
+      const tradeHtmlPledged = String(hShare.el('direct-trade-panel').innerHTML);
+      assert.equal(tradeHtmlPledged.match(/id="trade-shares"[^>]*max="(\d+)"/)?.[1], '7500');
+
+      // Third party p3 must NOT see p1's private P2P pledge deducted on p1's tile!
+      const p3ViewDuringPledge = await api('/view?viewer=p3');
+      const getUnres = hShare.exports.getUnrestrictedShares as (
+        p: unknown,
+        idx: number,
+        pid: string,
+        pr: unknown,
+      ) => number;
+      assert.equal(
+        getUnres(p3ViewDuringPledge.publicState, p1Tile, 'p1', p3ViewDuringPledge.privateState),
+        10000,
+        'Rival desk must not see borrower private P2P collateral lock',
+      );
+
+      // Repay P2P loan in full -> max trade shares immediately restores to 10,000!
+      const p1RepaidView = await api('/command', {
+        viewerId: 'p1',
+        command: { type: 'repay_p2p_loan', playerId: 'p1', loanId: p1LoanId, amount: 200 },
+      });
+      hShare.exports.applyViewPayload(p1RepaidView);
+      const tradeHtmlRepaid = String(hShare.el('direct-trade-panel').innerHTML);
+      assert.equal(tradeHtmlRepaid.match(/id="trade-shares"[^>]*max="(\d+)"/)?.[1], '10000');
+
+      // 4) W7-R5a & W7-R8: Incoming offer cards display all binding terms; live client submits validated pledge subtype
+      //    and rejects unsupported/incomplete subtypes without dispatching a fallback command!
+      await api('/command', {
+        viewerId: 'p1',
+        command: {
+          type: 'propose_ceo_delegation',
+          proposerId: 'p1',
+          counterpartyId: 'p2',
+          ownerId: 'p1',
+          hiredCeo: 'p2',
+          tileIndex: p1Tile,
+          expiresYear: 2,
+          fixedSalary: 47,
+          profitSharePct: 15,
+          bonusThresholdP: 121,
+          bonusAmount: 27,
+          spendLimit: 150,
+          salaryPaidOnLoss: true,
+        },
+      });
+      const p2DelView = await api('/view?viewer=p2');
+      const hOffer = createClientHarness();
+      hOffer.exports.appState.gameId = gid;
+      hOffer.exports.appState.viewerId = 'p2';
+      hOffer.exports.applyViewPayload(p2DelView);
+      const advHtml = String(hOffer.el('advanced-contracts-panel').innerHTML);
+      assert.ok(advHtml.includes('$47') && advHtml.includes('$27') && advHtml.includes('$121'));
+      assert.ok(advHtml.includes('Guaranteed on loss'), 'Incoming delegation card discloses salaryPaidOnLoss');
+      assert.ok(advHtml.includes('$150'), 'Incoming delegation card discloses spendLimit');
+
+      // Live client submits a validated vote_no_confidence pledge via handleDeskAction and p2 accepts it!
+      const hLive = createClientHarness();
+      const p1Fresh = await api('/view?viewer=p1');
+      hLive.exports.appState.gameId = gid;
+      hLive.exports.appState.viewerId = 'p1';
+      hLive.exports.applyViewPayload(p1Fresh);
+
+      // First try an unsupported pledge subtype -> MUST NOT dispatch any command!
+      hLive.el('misc-kind').value = 'political_pledge';
+      hLive.el('misc-counterparty').value = 'p2';
+      hLive.el('misc-year').value = '4';
+      hLive.el('misc-param-a').value = '25';
+      hLive.el('misc-param-b').value = '80';
+      hLive.el('misc-param-c').value = 'bogus_commitment';
+      await hLive.exports.handleDeskAction({ dataset: { action: 'propose-misc-contract' } });
+      assert.equal(hLive.sentCommands.length, 0, 'Unsupported pledge subtype must not send any command');
+
+      // Try an incomplete wager subtype (tile_profit_gte missing target tile) -> MUST NOT dispatch!
+      hLive.el('misc-kind').value = 'wager';
+      hLive.el('misc-param-a').value = '100';
+      hLive.el('misc-param-b').value = '200';
+      hLive.el('misc-param-c').value = 'tile_profit_gte';
+      hLive.el('misc-target').value = '';
+      await hLive.exports.handleDeskAction({ dataset: { action: 'propose-misc-contract' } });
+      assert.equal(hLive.sentCommands.length, 0, 'Incomplete wager condition must not send any command');
+
+      // Now submit valid vote_no_confidence pledge through the live client!
+      hLive.el('misc-kind').value = 'political_pledge';
+      hLive.el('misc-counterparty').value = 'p2';
+      hLive.el('misc-year').value = '4';
+      hLive.el('misc-param-a').value = '25';
+      hLive.el('misc-param-b').value = '80';
+      hLive.el('misc-param-c').value = 'vote_no_confidence';
+      hLive.el('misc-direction').value = 'true';
+      await hLive.exports.handleDeskAction({ dataset: { action: 'propose-misc-contract' } });
+      assert.equal(hLive.sentCommands.length, 1);
+      assert.deepEqual(hLive.sentCommands[0]!.commitment, {
+        kind: 'vote_no_confidence',
+        approve: true,
+      });
+
+      // Verify p2 sees the exact vote_no_confidence terms and accepts it through live handleDeskAction!
+      const p2PledgeView = await api('/view?viewer=p2');
+      const incomingPledge = (
+        p2PledgeView.privateState as { ownPoliticalPledgeOffers: Array<{ id: string }> }
+      ).ownPoliticalPledgeOffers[0]!;
+      const hAccept = createClientHarness();
+      hAccept.exports.appState.gameId = gid;
+      hAccept.exports.appState.viewerId = 'p2';
+      hAccept.exports.applyViewPayload(p2PledgeView);
+      const p2AdvHtml = String(hAccept.el('advanced-contracts-panel').innerHTML);
+      assert.ok(
+        p2AdvHtml.includes('no-confidence') && p2AdvHtml.includes('$80') && p2AdvHtml.includes('$25'),
+        'Incoming political pledge card discloses exact commitment, consideration, and breach penalty',
+      );
+      await hAccept.exports.handleDeskAction({
+        dataset: { action: 'accept-pledge', offerId: incomingPledge.id },
+      });
+      const p2AfterAccept = await api('/view?viewer=p2');
+      assert.equal(
+        (p2AfterAccept.privateState as { ownPoliticalPledges: Array<{ status: string; commitment: { kind: string } }> })
+          .ownPoliticalPledges[0]!.commitment.kind,
+        'vote_no_confidence',
+      );
+      assert.equal(
+        (p2AfterAccept.privateState as { ownPoliticalPledges: Array<{ status: string }> })
+          .ownPoliticalPledges[0]!.status,
+        'active',
+      );
+      void p2Tile;
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('W7-R8a, W7-R8b & CEO Terminate alignment regression: preserves drafts across dependent change re-renders, rejects malformed/incomplete inputs, and aligns CEO Terminate button with engine authority', async () => {
+    const server = await startWebServer({ port: 0 });
+    try {
+      const created = await httpJson(`${server.url}/api/games`, {
+        method: 'POST',
+        body: JSON.stringify({
+          seed: 'w7-r3-form-regression',
+          hotseatPrivacy: true,
+          modules: { rolesEnabled: true, objectivesEnabled: false, eventsEnabled: false },
+          seats: [
+            { id: 'p1', name: 'Alice', kind: 'human' },
+            { id: 'p2', name: 'Bob', kind: 'human' },
+            { id: 'p3', name: 'Clara', kind: 'human' },
+            { id: 'p4', name: 'Devon', kind: 'human' },
+          ],
+        }),
+      });
+      assert.equal(created.status, 201);
+      const gid = (created.body.created as { gameId: string }).gameId;
+
+      const api = async (path: string, body?: unknown) => {
+        const res = await httpJson(`${server.url}/api/games/${gid}${path}`, {
+          ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+        });
+        if (res.status !== 200) {
+          assert.fail(`HTTP ${res.status} on ${path}: ${JSON.stringify(res.body.error ?? res.body)}`);
+        }
+        return res.body.view as Record<string, unknown>;
+      };
+
+      let pub = (await api('/view?viewer=p1')).publicState as {
+        draftOrder: string[];
+        draftCursor: number;
+        roleDraftOrder: string[];
+        phase: string;
+        tiles: Array<{ index: number; ownerCEO: string | null }>;
+      };
+      for (const tileIndex of [1, 2, 5, 6]) {
+        const actor = pub.draftOrder[pub.draftCursor]!;
+        pub = (
+          await api('/command', {
+            viewerId: actor,
+            command: { type: 'year0_draft_land', playerId: actor, tileIndex },
+          })
+        ).publicState as typeof pub;
+      }
+      const roles: Record<string, string> = {
+        p1: 'builder',
+        p2: 'banker',
+        p3: 'media_mogul',
+        p4: 'infrastructure_king',
+      };
+      for (const actor of pub.roleDraftOrder) {
+        pub = (
+          await api('/command', {
+            viewerId: actor,
+            command: { type: 'year0_select_role', playerId: actor, role: roles[actor] },
+          })
+        ).publicState as typeof pub;
+      }
+      assert.equal(pub.phase, 'phase2_negotiation');
+      const p1Tile = pub.tiles.find((t) => t.ownerCEO === 'p1')!.index;
+      const p2Tile = pub.tiles.find((t) => t.ownerCEO === 'p2')!.index;
+
+      // Live DOM harness matching real browser form re-rendering on innerHTML replacement + real delegated change listener.
+      const appSource = readFileSync('web/app.js', 'utf8');
+      const createInteractiveDesk = async (viewerId: string) => {
+        const initialView = await api(`/view?viewer=${viewerId}`);
+        const nodes = new Map<string, Record<string, unknown>>();
+        const sentCommands: Array<Record<string, unknown>> = [];
+        const syncRenderedControls = (html: string) => {
+          for (const m of html.matchAll(
+            /<input id="((?:p2p|misc|supply|del|trade|contract)-[^"]+)"([^>]*)>/g,
+          )) {
+            const id = m[1]!;
+            const attrs = m[2] ?? '';
+            const node = getEl(id);
+            node.value = attrs.match(/value="([^"]*)"/)?.[1] ?? '';
+            node.checked = attrs.includes('checked');
+          }
+          for (const m of html.matchAll(
+            /<select id="((?:p2p|misc|supply|del|trade|contract)-[^"]+)"[^>]*>([\s\S]*?)<\/select>/g,
+          )) {
+            const id = m[1]!;
+            const options = m[2] ?? '';
+            const items = [...options.matchAll(/<option value="([^"]*)"([^>]*)>/g)];
+            getEl(id).value = (items.find((it) => (it[2] ?? '').includes('selected')) ?? items[0])?.[1] ?? '';
+          }
+        };
+        const getEl = (id: string): Record<string, unknown> => {
+          if (!nodes.has(id)) {
+            const events: Record<string, (e: unknown) => void> = {};
+            const classes = new Set<string>();
+            const node: Record<string, unknown> = {
+              id,
+              events,
+              value: '',
+              checked: false,
+              textContent: '',
+              disabled: false,
+              style: {},
+              dataset: {},
+              _html: '',
+              classList: {
+                add: (c: string) => classes.add(c),
+                remove: (c: string) => classes.delete(c),
+                toggle: (c: string, f?: boolean) =>
+                  f === undefined
+                    ? classes.has(c)
+                      ? classes.delete(c)
+                      : classes.add(c)
+                    : f
+                      ? classes.add(c)
+                      : classes.delete(c),
+                contains: (c: string) => classes.has(c),
+              },
+              addEventListener: (type: string, fn: (e: unknown) => void) => {
+                events[type] = fn;
+              },
+              querySelectorAll: () => [],
+              appendChild: () => {},
+              insertBefore: () => {},
+              remove: () => {},
+              replaceChildren: () => {},
+            };
+            Object.defineProperty(node, 'innerHTML', {
+              get() {
+                return node._html;
+              },
+              set(html: string) {
+                node._html = html;
+                if (
+                  id === 'p2p-loan-panel' ||
+                  id === 'advanced-contracts-panel' ||
+                  id === 'direct-trade-panel' ||
+                  id === 'conditional-contract-panel'
+                ) {
+                  syncRenderedControls(html);
+                }
+              },
+            });
+            nodes.set(id, node);
+          }
+          return nodes.get(id)!;
+        };
+
+        const ctx: Record<string, unknown> = {
+          initialView,
+          document: {
+            getElementById: getEl,
+            querySelector: getEl,
+            querySelectorAll: () => [],
+            createElement: () => getEl(`tmp-${nodes.size}`),
+          },
+          setTimeout: () => 0,
+          setInterval: () => 0,
+          CSS: { escape: (s: string) => s },
+          async fetch(path: string, opts?: RequestInit) {
+            if (!path.endsWith('/command')) {
+              return { ok: true, json: async () => ({ sessions: [] }) };
+            }
+            sentCommands.push(JSON.parse(String(opts?.body ?? '{}')).command);
+            return fetch(`${server.url}${path}`, opts);
+          },
+        };
+        vm.runInNewContext(
+          `${appSource}
+           appState.gameId = initialView.gameId;
+           appState.viewerId = initialView.viewerId;
+           applyViewPayload(initialView);
+           globalThis.__act = handleDeskAction;
+           globalThis.__handoff = openSeatWithPrivacyCheck;`,
+          ctx,
+        );
+        const change = (id: string, value: string | number) => {
+          const target = getEl(id);
+          target.value = String(value);
+          const changeFn = (getEl('.desk-column').events as Record<string, (e: unknown) => void>).change!;
+          changeFn({ target });
+        };
+        const submit = async (action: string) => {
+          const prevLen = sentCommands.length;
+          await (ctx.__act as (btn: unknown) => Promise<void>)({ dataset: { action } });
+          return sentCommands.length > prevLen ? sentCommands.at(-1) : undefined;
+        };
+        return {
+          el: getEl,
+          change,
+          submit,
+          handoff: ctx.__handoff as (opts: unknown) => Promise<void>,
+          sentCommands,
+        };
+      };
+
+      // 1) W7-R8a: P2P loan terms ($550, 0%, Y8) + unrelated CEO delegation draft survive collateral selector re-render!
+      const d1 = await createInteractiveDesk('p1');
+      d1.change('del-salary', 95);
+      d1.change('p2p-principal', 550);
+      d1.change('p2p-rate', 0);
+      d1.change('p2p-maturity', 8);
+      d1.change('p2p-collat-tile', p2Tile);
+      // Verify unrelated delegation draft AND all edited loan fields survived renderContractsTab()!
+      assert.equal(d1.el('del-salary').value, '95', 'Unrelated delegation draft must survive P2P selector change');
+      assert.equal(d1.el('p2p-principal').value, '550');
+      assert.equal(d1.el('p2p-rate').value, '0');
+      assert.equal(d1.el('p2p-maturity').value, '8');
+      d1.change('p2p-collat-shares', 1500);
+      const loanCmd = await d1.submit('propose-p2p');
+      assert.ok(loanCmd, 'Valid P2P loan should dispatch');
+      const p2Loans = (
+        (await api('/view?viewer=p2')).privateState as {
+          ownP2PLoanOffers: Array<{
+            principal: number;
+            annualInterestRatePct: number;
+            maturityYear: number;
+            pledgedCollateral: Array<{ tileIndex: number; shareAmount: number }>;
+          }>;
+        }
+      ).ownP2PLoanOffers;
+      assert.equal(p2Loans.length, 1);
+      assert.deepEqual(
+        [p2Loans[0]!.principal, p2Loans[0]!.annualInterestRatePct, p2Loans[0]!.maturityYear],
+        [550, 0, 8],
+      );
+      assert.deepEqual(p2Loans[0]!.pledgedCollateral, [{ tileIndex: p2Tile, shareAmount: 1500 }]);
+
+      // Incompatible borrower collateral tile clears deliberately when switching role from lender -> borrower!
+      d1.change('p2p-collat-tile', p2Tile);
+      d1.change('p2p-role', 'borrower');
+      assert.equal(d1.el('p2p-collat-tile').value, '', 'Incompatible counterparty tile must clear when switching to borrower');
+      assert.equal(d1.el('p2p-principal').value, '550', 'Principal still preserved after role switch');
+
+      // 2) W7-R8a: Wager and Political Pledge edited terms survive subtype selector changes + deliberate target clear!
+      const d2 = await createInteractiveDesk('p1');
+      d2.change('misc-kind', 'wager');
+      d2.change('misc-year', 6);
+      d2.change('misc-param-a', 270);
+      d2.change('misc-param-b', 180);
+      d2.change('misc-param-c', 'city_revenue_gte');
+      d2.change('misc-direction', 'false');
+      await d2.submit('propose-misc-contract');
+      const p2Wager = (
+        (await api('/view?viewer=p2')).privateState as {
+          ownWagerOffers: Array<{
+            targetYear: number;
+            stake: number;
+            proposerWinsIfTrue: boolean;
+            condition: { kind: string; threshold?: number };
+          }>;
+        }
+      ).ownWagerOffers[0]!;
+      assert.equal(p2Wager.condition.kind, 'city_revenue_gte');
+      assert.equal(p2Wager.proposerWinsIfTrue, false);
+      assert.deepEqual([p2Wager.targetYear, p2Wager.stake, p2Wager.condition.threshold], [6, 270, 180]);
+
+      // Incompatible tile target clears deliberately when switching tile_profit_gte -> macro_state!
+      d2.change('misc-param-c', 'tile_profit_gte');
+      d2.change('misc-target', '5');
+      d2.change('misc-param-c', 'macro_state');
+      assert.equal(d2.el('misc-target').value, '', 'Incompatible tile target clears when switching to macro_state');
+      assert.equal(d2.el('misc-param-a').value, '270', 'Wager stake stays preserved');
+
+      // Political pledge subtype change preserves year, consideration, and breach penalty!
+      d2.change('misc-kind', 'political_pledge');
+      d2.change('misc-year', 7);
+      d2.change('misc-param-a', 25);
+      d2.change('misc-param-b', 80);
+      d2.change('misc-param-c', 'vote_election_for');
+      d2.change('misc-target', 'p3');
+      await d2.submit('propose-misc-contract');
+      const p2Pledge = (
+        (await api('/view?viewer=p2')).privateState as {
+          ownPoliticalPledgeOffers: Array<{
+            targetYear: number;
+            consideration: number;
+            breachPenaltyCash: number;
+            commitment: { kind: string; candidateId?: string };
+          }>;
+        }
+      ).ownPoliticalPledgeOffers[0]!;
+      assert.deepEqual(p2Pledge.commitment, { kind: 'vote_election_for', candidateId: 'p3' });
+      assert.deepEqual([p2Pledge.targetYear, p2Pledge.consideration, p2Pledge.breachPenaltyCash], [7, 25, 80]);
+
+      // Seat handoff still resets all drafts cleanly (privacy reset retained)!
+      await d2.handoff({
+        gameId: gid,
+        viewerId: 'p2',
+        viewerName: 'Bob',
+        hotseatPrivacy: true,
+        phase: 'phase2_negotiation',
+        seatKind: 'human',
+      });
+      assert.equal(d2.el('p2p-loan-panel').innerHTML, '');
+      assert.equal(d2.el('advanced-contracts-panel').innerHTML, '');
+
+      // 3) W7-R8b: Reject incomplete collateral and malformed numeric fields (decimals, trailing chars, exponents) without creating offers!
+      const d3 = await createInteractiveDesk('p1');
+      // Selected tile + blank / malformed / over-cap share quantity -> MUST NOT send!
+      for (const badShares of ['', '500x', '100.5', '1e3', '15000']) {
+        d3.change('p2p-collat-tile', p2Tile);
+        d3.change('p2p-collat-shares', badShares);
+        assert.equal(await d3.submit('propose-p2p'), undefined, `Collateral shares "${badShares}" must be rejected`);
+      }
+      // Malformed loan principal/rate/maturity -> MUST NOT send!
+      d3.change('p2p-collat-tile', '');
+      for (const [field, badVal] of [
+        ['p2p-principal', '2e2'],
+        ['p2p-rate', '10.5'],
+        ['p2p-maturity', '8x'],
+      ] as const) {
+        d3.change('p2p-principal', 300);
+        d3.change('p2p-rate', 10);
+        d3.change('p2p-maturity', 4);
+        d3.change(field, badVal);
+        assert.equal(await d3.submit('propose-p2p'), undefined, `P2P ${field}="${badVal}" must be rejected`);
+      }
+      // Explicit None (Unsecured) + blank shares -> MUST succeed!
+      d3.change('p2p-principal', 300);
+      d3.change('p2p-rate', 10);
+      d3.change('p2p-maturity', 4);
+      d3.change('p2p-collat-tile', '');
+      d3.change('p2p-collat-shares', '');
+      const unsecuredCmd = await d3.submit('propose-p2p');
+      assert.ok(unsecuredCmd, 'Explicitly unsecured loan must succeed');
+      assert.deepEqual(unsecuredCmd.pledgedCollateral, []);
+
+      // Malformed wager terms ('5x', '150.99', '2e2', '6.5') -> MUST NOT send!
+      d3.change('misc-kind', 'wager');
+      d3.change('misc-param-c', 'tile_profit_gte');
+      for (const [field, badVal] of [
+        ['misc-target', '5x'],
+        ['misc-param-b', '150.99'],
+        ['misc-param-a', '2e2'],
+        ['misc-year', '6.5'],
+      ] as const) {
+        d3.change('misc-year', 4);
+        d3.change('misc-target', '5');
+        d3.change('misc-param-a', 200);
+        d3.change('misc-param-b', 150);
+        d3.change(field, badVal);
+        assert.equal(
+          await d3.submit('propose-misc-contract'),
+          undefined,
+          `Malformed wager ${field}="${badVal}" must be rejected`,
+        );
+      }
+
+      // 4) Non-blocking CEO Terminate-button alignment: after p1 delegates to p2 and sells 100% shares to p3,
+      //    only p2 (hiredCeo) and p3 (new ownerCEO) render a Terminate button; former owner p1 does not.
+      const delProp = await api('/command', {
+        viewerId: 'p1',
+        command: {
+          type: 'propose_ceo_delegation',
+          proposerId: 'p1',
+          counterpartyId: 'p2',
+          ownerId: 'p1',
+          hiredCeo: 'p2',
+          tileIndex: p1Tile,
+          expiresYear: 3,
+          fixedSalary: 40,
+          profitSharePct: 10,
+          salaryPaidOnLoss: true,
+        },
+      });
+      const delOid = (delProp.privateState as { ownCeoDelegationOffers: Array<{ id: string }> })
+        .ownCeoDelegationOffers[0]!.id;
+      await api('/command', {
+        viewerId: 'p2',
+        command: { type: 'accept_ceo_delegation', playerId: 'p2', offerId: delOid },
+      });
+      const saleProp = await api('/command', {
+        viewerId: 'p1',
+        command: {
+          type: 'propose_direct_trade',
+          proposerId: 'p1',
+          counterpartyId: 'p3',
+          sellerId: 'p1',
+          buyerId: 'p3',
+          tileIndex: p1Tile,
+          shareAmount: 10000,
+          cashPrice: 300,
+        },
+      });
+      const saleOid = (saleProp.privateState as { ownDirectTradeOffers: Array<{ id: string }> })
+        .ownDirectTradeOffers[0]!.id;
+      await api('/command', {
+        viewerId: 'p3',
+        command: { type: 'accept_direct_trade', playerId: 'p3', offerId: saleOid },
+      });
+
+      const deskP1 = await createInteractiveDesk('p1');
+      const deskP2 = await createInteractiveDesk('p2');
+      const deskP3 = await createInteractiveDesk('p3');
+      assert.equal(
+        String(deskP1.el('advanced-contracts-panel').innerHTML).includes('data-action="terminate-delegation"'),
+        false,
+        'Former owner p1 must not see Terminate button after losing ownerCEO',
+      );
+      assert.equal(
+        String(deskP2.el('advanced-contracts-panel').innerHTML).includes('data-action="terminate-delegation"'),
+        true,
+        'Hired CEO p2 keeps Terminate button',
+      );
+      assert.equal(
+        String(deskP3.el('advanced-contracts-panel').innerHTML).includes('data-action="terminate-delegation"'),
+        true,
+        'New ownerCEO p3 sees Terminate button',
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('W7-R8c & W7-R8d regression: isolates counterparties across revenue sharing, wagers and pledges, and rejects blank political targets without silent sender substitution', async () => {
+    const server = await startWebServer({ port: 0 });
+    try {
+      const created = await httpJson(`${server.url}/api/games`, {
+        method: 'POST',
+        body: JSON.stringify({
+          seed: 'w7-r4-r8c-r8d-regression',
+          hotseatPrivacy: true,
+          modules: { rolesEnabled: true, objectivesEnabled: false, eventsEnabled: false },
+          seats: [
+            { id: 'p1', name: 'Alice', kind: 'human' },
+            { id: 'p2', name: 'Bob', kind: 'human' },
+            { id: 'p3', name: 'Clara', kind: 'human' },
+            { id: 'p4', name: 'Devon', kind: 'human' },
+          ],
+        }),
+      });
+      assert.equal(created.status, 201);
+      const gid = (created.body.created as { gameId: string }).gameId;
+
+      const api = async (path: string, body?: unknown) => {
+        const res = await httpJson(`${server.url}/api/games/${gid}${path}`, {
+          ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+        });
+        if (res.status !== 200) {
+          assert.fail(`HTTP ${res.status} on ${path}: ${JSON.stringify(res.body.error ?? res.body)}`);
+        }
+        return res.body.view as Record<string, unknown>;
+      };
+
+      let pub = (await api('/view?viewer=p1')).publicState as {
+        draftOrder: string[];
+        draftCursor: number;
+        roleDraftOrder: string[];
+        phase: string;
+        tiles: Array<{ index: number; ownerCEO: string | null }>;
+      };
+      for (const tileIndex of [1, 2, 5, 6]) {
+        const actor = pub.draftOrder[pub.draftCursor]!;
+        pub = (
+          await api('/command', {
+            viewerId: actor,
+            command: { type: 'year0_draft_land', playerId: actor, tileIndex },
+          })
+        ).publicState as typeof pub;
+      }
+      const roles: Record<string, string> = {
+        p1: 'builder',
+        p2: 'banker',
+        p3: 'media_mogul',
+        p4: 'infrastructure_king',
+      };
+      for (const actor of pub.roleDraftOrder) {
+        pub = (
+          await api('/command', {
+            viewerId: actor,
+            command: { type: 'year0_select_role', playerId: actor, role: roles[actor] },
+          })
+        ).publicState as typeof pub;
+      }
+      assert.equal(pub.phase, 'phase2_negotiation');
+      const p1Tile = pub.tiles.find((t) => t.ownerCEO === 'p1')!.index;
+
+      const appSource = readFileSync('web/app.js', 'utf8');
+      const createDesk = async (viewerId: string) => {
+        const initialView = await api(`/view?viewer=${viewerId}`);
+        const nodes = new Map<string, Record<string, unknown>>();
+        const sentCommands: Array<Record<string, unknown>> = [];
+        const syncForm = (html: string) => {
+          for (const m of html.matchAll(
+            /<input id="((?:p2p|misc|supply|del|trade|contract)-[^"]+)"([^>]*)>/g,
+          )) {
+            const id = m[1]!;
+            const attrs = m[2] ?? '';
+            const node = getEl(id);
+            node.value = attrs.match(/value="([^"]*)"/)?.[1] ?? '';
+            node.checked = /\bchecked\b/.test(attrs);
+          }
+          for (const m of html.matchAll(
+            /<select id="((?:p2p|misc|supply|del|trade|contract)-[^"]+)"[^>]*>([\s\S]*?)<\/select>/g,
+          )) {
+            const id = m[1]!;
+            const options = m[2] ?? '';
+            const items = [...options.matchAll(/<option value="([^"]*)"([^>]*)>/g)];
+            getEl(id).value = (items.find((it) => (it[2] ?? '').includes('selected')) ?? items[0])?.[1] ?? '';
+          }
+        };
+        const getEl = (id: string): Record<string, unknown> => {
+          if (!nodes.has(id)) {
+            const events: Record<string, (e: unknown) => void> = {};
+            const classes = new Set<string>();
+            const node: Record<string, unknown> = {
+              id,
+              events,
+              value: '',
+              checked: false,
+              textContent: '',
+              disabled: false,
+              style: {},
+              dataset: {},
+              _html: '',
+              classList: {
+                add: (c: string) => classes.add(c),
+                remove: (c: string) => classes.delete(c),
+                toggle: (c: string, f?: boolean) =>
+                  f === undefined
+                    ? classes.has(c)
+                      ? classes.delete(c)
+                      : classes.add(c)
+                    : f
+                      ? classes.add(c)
+                      : classes.delete(c),
+                contains: (c: string) => classes.has(c),
+              },
+              addEventListener: (type: string, fn: (e: unknown) => void) => {
+                events[type] = fn;
+              },
+              querySelectorAll: () => [],
+              appendChild: () => {},
+              insertBefore: () => {},
+              remove: () => {},
+              replaceChildren: () => {},
+            };
+            Object.defineProperty(node, 'innerHTML', {
+              get() {
+                return node._html;
+              },
+              set(html: string) {
+                node._html = html;
+                if (
+                  ['direct-trade-panel', 'conditional-contract-panel', 'p2p-loan-panel', 'advanced-contracts-panel'].includes(
+                    id,
+                  )
+                ) {
+                  syncForm(html);
+                }
+              },
+            });
+            nodes.set(id, node);
+          }
+          return nodes.get(id)!;
+        };
+        const ctx: Record<string, unknown> = {
+          initialView,
+          document: {
+            getElementById: getEl,
+            querySelector: getEl,
+            querySelectorAll: () => [],
+            createElement: () => getEl(`tmp-${nodes.size}`),
+          },
+          setTimeout: () => 0,
+          setInterval: () => 0,
+          CSS: { escape: (s: string) => s },
+          async fetch(path: string, opts?: RequestInit) {
+            if (!path.endsWith('/command')) {
+              return { ok: true, json: async () => ({ sessions: [] }) };
+            }
+            sentCommands.push(JSON.parse(String(opts?.body ?? '{}')).command);
+            return fetch(`${server.url}${path}`, opts);
+          },
+        };
+        vm.runInNewContext(
+          `${appSource}
+           appState.gameId = initialView.gameId;
+           appState.viewerId = initialView.viewerId;
+           applyViewPayload(initialView);
+           globalThis.__act = handleDeskAction;
+           globalThis.__handoff = openSeatWithPrivacyCheck;`,
+          ctx,
+        );
+        const change = (id: string, value: string | number) => {
+          const target = getEl(id);
+          target.value = String(value);
+          const listeners = getEl('.desk-column').events as Record<string, (e: unknown) => void>;
+          listeners.input!({ target });
+          listeners.change!({ target });
+        };
+        const submit = async (action: string) => {
+          const prev = sentCommands.length;
+          await (ctx.__act as (btn: unknown) => Promise<void>)({ dataset: { action } });
+          return sentCommands.length > prev ? sentCommands.at(-1) : undefined;
+        };
+        return {
+          el: getEl,
+          change,
+          submit,
+          handoff: ctx.__handoff as (opts: unknown) => Promise<void>,
+        };
+      };
+
+      // 1) W7-R8c: Draft all three agreement kinds with distinct counterparties (rev->p2, wager->p4, pledge->p3),
+      //    switch back and forth in every direction, verify displayed counterparties, inbox isolation, signed deals, and escrow ownership!
+      const d = await createDesk('p1');
+      // Draft revenue sharing for p2
+      d.change('misc-kind', 'revenue_sharing');
+      d.change('misc-counterparty', 'p2');
+      d.change('misc-year', 8);
+      d.change('misc-param-a', p1Tile);
+      d.change('misc-param-b', 15);
+      d.change('misc-param-c', 60);
+
+      // Draft wager for p4
+      d.change('misc-kind', 'wager');
+      d.change('misc-counterparty', 'p4');
+      d.change('misc-year', 9);
+      d.change('misc-param-a', 785);
+      d.change('misc-param-c', 'city_revenue_gte');
+      d.change('misc-param-b', 101);
+
+      // Draft political pledge for p3
+      d.change('misc-kind', 'political_pledge');
+      d.change('misc-counterparty', 'p3');
+      d.change('misc-year', 7);
+      d.change('misc-param-c', 'vote_no_confidence');
+      d.change('misc-direction', 'false');
+      d.change('misc-param-a', 35);
+      d.change('misc-param-b', 40);
+
+      // Switch back to wager -> must still display p4 ($785, Y9, 101), deliver ONLY to p4, and lock $785 for p1 & p4 only!
+      d.change('misc-kind', 'wager');
+      assert.equal(d.el('misc-counterparty').value, 'p4');
+      assert.equal(d.el('misc-param-a').value, '785');
+      assert.equal(d.el('misc-year').value, '9');
+      assert.equal(d.el('misc-param-b').value, '101');
+      const wagCmd = await d.submit('propose-misc-contract');
+      assert.equal(wagCmd?.counterpartyId, 'p4');
+
+      const p2Wag = ((await api('/view?viewer=p2')).privateState as { ownWagerOffers: unknown[] }).ownWagerOffers;
+      const p3Wag = ((await api('/view?viewer=p3')).privateState as { ownWagerOffers: unknown[] }).ownWagerOffers;
+      const p4Wag = (
+        (await api('/view?viewer=p4')).privateState as {
+          ownWagerOffers: Array<{ id: string; stake: number; targetYear: number; condition: { threshold?: number } }>;
+        }
+      ).ownWagerOffers;
+      assert.equal(p2Wag.length, 0);
+      assert.equal(p3Wag.length, 0);
+      assert.equal(p4Wag.length, 1);
+      assert.deepEqual([p4Wag[0]!.stake, p4Wag[0]!.targetYear, p4Wag[0]!.condition.threshold], [785, 9, 101]);
+
+      const p4SignedWag = await api('/command', {
+        viewerId: 'p4',
+        command: { type: 'accept_wager', playerId: 'p4', offerId: p4Wag[0]!.id },
+      });
+      assert.equal((p4SignedWag.privateState as { lockedCash: number }).lockedCash, 785);
+      assert.equal(((await api('/view?viewer=p1')).privateState as { lockedCash: number }).lockedCash, 785);
+      assert.equal(((await api('/view?viewer=p3')).privateState as { lockedCash: number }).lockedCash, 0);
+
+      // Switch to revenue_sharing -> must still display p2, deliver ONLY to p2!
+      d.change('misc-kind', 'revenue_sharing');
+      assert.equal(d.el('misc-counterparty').value, 'p2');
+      const revCmd = await d.submit('propose-misc-contract');
+      assert.equal(revCmd?.counterpartyId, 'p2');
+      assert.equal(
+        ((await api('/view?viewer=p2')).privateState as { ownRevenueSharingOffers: unknown[] }).ownRevenueSharingOffers
+          .length,
+        1,
+      );
+      assert.equal(
+        ((await api('/view?viewer=p3')).privateState as { ownRevenueSharingOffers: unknown[] }).ownRevenueSharingOffers
+          .length,
+        0,
+      );
+      assert.equal(
+        ((await api('/view?viewer=p4')).privateState as { ownRevenueSharingOffers: unknown[] }).ownRevenueSharingOffers
+          .length,
+        0,
+      );
+
+      // Switch back to political_pledge -> must still display p3, deliver ONLY to p3!
+      d.change('misc-kind', 'political_pledge');
+      assert.equal(d.el('misc-counterparty').value, 'p3');
+      const plgCmd = await d.submit('propose-misc-contract');
+      assert.equal(plgCmd?.counterpartyId, 'p3');
+      assert.equal(
+        ((await api('/view?viewer=p3')).privateState as { ownPoliticalPledgeOffers: unknown[] })
+          .ownPoliticalPledgeOffers.length,
+        1,
+      );
+      assert.equal(
+        ((await api('/view?viewer=p4')).privateState as { ownPoliticalPledgeOffers: unknown[] })
+          .ownPoliticalPledgeOffers.length,
+        0,
+      );
+
+      // 2) W7-R8d: Blank targets (initial, domain-reset, or explicitly cleared) and display names must NEVER substitute sender!
+      for (const pledgeKind of ['vote_election_for', 'not_file_covert_against'] as const) {
+        const dPledge = await createDesk('p1');
+        dPledge.change('misc-kind', 'political_pledge');
+        dPledge.change('misc-counterparty', 'p2');
+        dPledge.change('misc-param-c', pledgeKind);
+        // Untouched blank target must reject with zero offers created.
+        assert.equal(dPledge.el('misc-target').value, '');
+        assert.equal(await dPledge.submit('propose-misc-contract'), undefined);
+
+        // Domain reset from issue_decree ('inspection') -> blank target must reject.
+        dPledge.change('misc-param-c', 'issue_decree');
+        dPledge.change('misc-target', 'inspection');
+        dPledge.change('misc-param-c', pledgeKind);
+        assert.equal(dPledge.el('misc-target').value, '');
+        assert.equal(await dPledge.submit('propose-misc-contract'), undefined);
+
+        // Explicitly clearing a valid target ('p4' -> '') must reject.
+        dPledge.change('misc-target', 'p4');
+        dPledge.change('misc-target', '');
+        assert.equal(await dPledge.submit('propose-misc-contract'), undefined);
+
+        // Using a display name ('Devon') rather than player ID ('p4') must reject cleanly.
+        dPledge.change('misc-target', 'Devon');
+        assert.equal(await dPledge.submit('propose-misc-contract'), undefined);
+
+        // Explicitly entering valid player ID 'p4' (display name 'Devon') succeeds and signs identically!
+        dPledge.change('misc-target', 'p4');
+        const sent = await dPledge.submit('propose-misc-contract');
+        assert.ok(sent, `${pledgeKind} with explicit target p4 must submit`);
+        const p2Offers = (
+          (await api('/view?viewer=p2')).privateState as {
+            ownPoliticalPledgeOffers: Array<{
+              id: string;
+              commitment: { kind: string; candidateId?: string; targetPlayerId?: string };
+            }>;
+          }
+        ).ownPoliticalPledgeOffers;
+        const latest = p2Offers.at(-1)!;
+        assert.equal(latest.commitment.kind, pledgeKind);
+        assert.equal(latest.commitment.candidateId ?? latest.commitment.targetPlayerId, 'p4');
+        const signed = await api('/command', {
+          viewerId: 'p2',
+          command: { type: 'accept_political_pledge', playerId: 'p2', offerId: latest.id },
+        });
+        const activePledge = (
+          signed.privateState as {
+            ownPoliticalPledges: Array<{
+              commitment: { kind: string; candidateId?: string; targetPlayerId?: string };
+            }>;
+          }
+        ).ownPoliticalPledges.at(-1)!;
+        assert.equal(activePledge.commitment.kind, pledgeKind);
+        assert.equal(activePledge.commitment.candidateId ?? activePledge.commitment.targetPlayerId, 'p4');
+      }
+
+      // Handoff privacy reset still clears all panels & draft state cleanly!
+      await d.handoff({
+        gameId: gid,
+        viewerId: 'p2',
+        viewerName: 'Bob',
+        hotseatPrivacy: true,
+        phase: 'phase2_negotiation',
+        seatKind: 'human',
+      });
+      assert.equal(d.el('advanced-contracts-panel').innerHTML, '');
     } finally {
       await server.close();
     }

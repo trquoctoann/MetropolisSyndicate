@@ -954,12 +954,18 @@ function settlePendingLiquidationAuctionsInternal(
       entries.push(relWin.entry);
 
       const proceeds = winner.bidAmount;
+      const winnerPlayer = getOwnValue(next.players, winner.playerId)!;
+      const sharkRefund =
+        config.modules.rolesEnabled && winnerPlayer.role === 'shark'
+          ? floorRatio(proceeds * 10, 100)
+          : 0;
+      const netPaid = proceeds - sharkRefund;
       const defendantShare = floorRatio(proceeds * 85, 100);
       const cityShare = proceeds - defendantShare;
 
       next = updatePlayer(next, winner.playerId, (p) => ({
         ...p,
-        cash: p.cash - proceeds,
+        cash: p.cash - netPaid,
       }));
       next = updatePlayer(next, antiLot.defendantId, (p) => ({
         ...p,
@@ -993,9 +999,15 @@ function settlePendingLiquidationAuctionsInternal(
         kind: 'liquidation_lot_won',
         playerId: winner.playerId,
         tileIndex: tileIdx,
-        cashDelta: -proceeds,
+        cashDelta: -netPaid,
         sharesDelta: sharesToMove,
-        detail: { orderId: winner.id, antitrustLotId: antiLot.id, proceeds },
+        detail: {
+          orderId: winner.id,
+          antitrustLotId: antiLot.id,
+          proceeds,
+          sharkRefund,
+          netPaid,
+        },
       });
       next = winPay.state;
       entries.push(winPay.entry);
@@ -1022,8 +1034,8 @@ function settlePendingLiquidationAuctionsInternal(
         ...winner,
         status: 'won',
         sharesAcquired: sharesToMove,
-        paidAmount: proceeds,
-        sharkRefund: 0,
+        paidAmount: netPaid,
+        sharkRefund,
       });
 
       for (let i = 1; i < sorted.length; i++) {

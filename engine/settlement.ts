@@ -1,10 +1,17 @@
 import {
+  settlePost10aWagers,
+  settleStep8PoliticalPledges,
+  settleStep8RevenueSharing,
+  settleStep8Wagers,
+} from './advanced-contracts.ts';
+import {
   BANKING_CONSTANTS,
   INSURANCE_CONSTANTS,
   computeBankInterestDue,
   computePlayerMaxDebt,
   computePlayerWealthTax,
 } from './banking.ts';
+import { getEffectiveBaseRateAdjustmentPct } from './events.ts';
 import {
   computeAnnualConstructionSpend,
   computeCityNetVoluntaryDebt,
@@ -13,9 +20,11 @@ import {
 import { computeTileBookValue, isTileOwned, recomputeAllAttractions } from './map.ts';
 import { evaluateAntitrustEligibility } from './market.ts';
 import { compareRational, floorRational, rational, toSafeNumber } from './math.ts';
+import { settleStep8P2PLoans } from './p2p.ts';
 import { closeActiveTerm, reconcileCityBudgetOnce } from './politics.ts';
 import { computeFinalScoring } from './scoring.ts';
 import {
+  getAvailableUnpledgedShares,
   getOwnValue,
   getPlayerShares,
   normalizeSharesRecord,
@@ -123,8 +132,11 @@ export function resolveYearEnd(
     const lockedDebt = lockedFromP2 !== undefined ? lockedFromP2 : p.bankDebt;
 
     const applyBankerDiscount = config.modules.rolesEnabled && p.role === 'banker';
-    const effectiveRateAdj =
-      next.activePolicyEffects.rateAdjustmentPct + (options?.rateAdjustmentPct ?? 0);
+    const effectiveRateAdj = getEffectiveBaseRateAdjustmentPct(
+      next,
+      config,
+      options?.rateAdjustmentPct ?? 0,
+    );
     const interestDue = computeBankInterestDue(lockedDebt, p.creditScore, next.macroState, config, {
       ...(effectiveRateAdj !== 0 ? { rateAdjustmentPct: effectiveRateAdj } : {}),
       applyBankerDiscount,
@@ -214,6 +226,25 @@ export function resolveYearEnd(
       year12InsolventRetained: false,
     });
   }
+
+  // Step 8b: Settle P2P loans (interest, maturity principal, Banker bonus, City Creditor, single collateral enforcement)
+  // strictly AFTER Step 8a bank interest & credit rewards so P2P receipts never alter bank credit eligibility.
+  const p2pStep8 = settleStep8P2PLoans(next, config, options?.rateAdjustmentPct ?? 0);
+  next = p2pStep8.state;
+  entries.push(...p2pStep8.entries);
+
+  // Step 8c: Settle revenue sharing, non-recession wagers, and political pledges due this year.
+  const revStep8 = settleStep8RevenueSharing(next);
+  next = revStep8.state;
+  entries.push(...revStep8.entries);
+
+  const wagStep8 = settleStep8Wagers(next);
+  next = wagStep8.state;
+  entries.push(...wagStep8.entries);
+
+  const plgStep8 = settleStep8PoliticalPledges(next, config);
+  next = plgStep8.state;
+  entries.push(...plgStep8.entries);
 
   // Step 9: Progressive wealth tax into city budget.
   let totalWealthTaxCollected = 0;
@@ -345,6 +376,14 @@ export function resolveYearEnd(
     }
   }
 
+  // Settle any wagers conditioned on Step 10a recession outcome before Step 10b insolvency checks.
+  const post10aWagers = settlePost10aWagers(
+    next,
+    heatResult.recessionTriggered || heatResult.nextIsRecession,
+  );
+  next = post10aWagers.state;
+  entries.push(...post10aWagers.entries);
+
   // Step 10b: Negative cash resolution (rescue borrowing -> liquidation -> Chapter 11 / Year 12 retention).
   for (const pid of next.playerOrder) {
     let player = getOwnValue(next.players, pid)!;
@@ -393,18 +432,14 @@ export function resolveYearEnd(
       const candidates: LiqCandidate[] = [];
       for (const tile of next.tiles) {
         if (tile.kind === 'corner' || !isTileOwned(tile) || tile.totalShares <= 0) continue;
-        // Never sell shares already locked by a pending antitrust forced sale (GDD Section 12).
-        const lockedByAntitrust = next.antitrustForcedLots.some(
-          (l) => l.status === 'pending_auction' && l.defendantId === pid && l.tileIndex === tile.index,
-        );
-        if (lockedByAntitrust) continue;
-        const shares = getPlayerShares(tile, pid);
-        if (shares <= 0) continue;
+        // Sell ONLY unpledged, non-antitrust-locked shares (GDD Sections 6, 9.10b.2 & 12).
+        const availableShares = getAvailableUnpledgedShares(next, tile.index, pid);
+        if (availableShares <= 0) continue;
         candidates.push({
           tileIndex: tile.index,
-          shares,
+          shares: availableShares,
           totalShares: tile.totalShares,
-          fraction: rational(shares, tile.totalShares),
+          fraction: rational(availableShares, tile.totalShares),
           book: computeTileBookValue(tile, config),
         });
       }
@@ -439,7 +474,12 @@ export function resolveYearEnd(
 
         next = updateTile(next, cand.tileIndex, (tile) => {
           const remainingShares: Record<PlayerId, number> = { ...tile.shares };
-          delete remainingShares[pid];
+          const remAfterSale = getPlayerShares(tile, pid) - cand.shares;
+          if (remAfterSale > 0) {
+            remainingShares[pid] = remAfterSale;
+          } else {
+            delete remainingShares[pid];
+          }
           const normalized = normalizeSharesRecord(remainingShares);
           const tentative = {
             ...tile,
@@ -653,6 +693,24 @@ export function resolveYearEnd(
         pol.status === 'active' && pol.expiresYear <= next.year
           ? { ...pol, status: 'expired' }
           : pol,
+      ),
+    };
+  }
+
+  // Expire supply and revenue-sharing contracts whose term ended in next.year (ensuring zero active contracts at Year 12 close).
+  if (next.supplyContracts.length > 0) {
+    next = {
+      ...next,
+      supplyContracts: next.supplyContracts.map((sc) =>
+        sc.status === 'active' && sc.endYear <= next.year ? { ...sc, status: 'expired' } : sc,
+      ),
+    };
+  }
+  if (next.revenueSharingContracts.length > 0) {
+    next = {
+      ...next,
+      revenueSharingContracts: next.revenueSharingContracts.map((rc) =>
+        rc.status === 'active' && rc.endYear <= next.year ? { ...rc, status: 'expired' } : rc,
       ),
     };
   }

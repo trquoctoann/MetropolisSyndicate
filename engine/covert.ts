@@ -1,7 +1,7 @@
 import { isTileOwned } from './map.ts';
 import { allocateHamilton, ceilRatio } from './math.ts';
 import { closeActiveTerm, getMajorityVoteThreshold } from './politics.ts';
-import { getOwnValue, getPlayerShares } from './shares.ts';
+import { getAvailableUnpledgedShares, getOwnValue } from './shares.ts';
 import {
   appendLedger,
   getFreeCash,
@@ -127,6 +127,7 @@ export function submitCovertAction(
   let baseFee = 0;
   let useEscrow = false;
   let targetTileIndex: number | null = null;
+  let targetPlayerId: PlayerId | null = null;
 
   switch (action.kind) {
     case 'security': {
@@ -146,6 +147,26 @@ export function submitCovertAction(
         };
       }
       baseFee = COVERT_CONSTANTS.securityFee;
+      const isHiredCeo =
+        tile.ceoDelegation !== null &&
+        tile.actingCEO === tile.ceoDelegation.hiredCeo &&
+        tile.actingCEO !== tile.ownerCEO;
+      const effSecFee = applyPoliticianCovertDiscount(baseFee, player, config);
+      if (
+        isHiredCeo &&
+        tile.ceoDelegation?.spendLimit !== null &&
+        tile.ceoDelegation?.spendLimit !== undefined &&
+        effSecFee > tile.ceoDelegation.spendLimit
+      ) {
+        return {
+          ok: false,
+          error: {
+            code: 'HIRED_CEO_LIMIT_EXCEEDED',
+            message: `Security fee $${effSecFee} exceeds hired CEO spend limit $${tile.ceoDelegation.spendLimit}`,
+          },
+          state,
+        };
+      }
       useEscrow = true;
       targetTileIndex = action.tileIndex;
       break;
@@ -185,6 +206,7 @@ export function submitCovertAction(
       }
       baseFee = computeStrikeBaseFee(state, action.tileIndex, config);
       targetTileIndex = action.tileIndex;
+      targetPlayerId = tile.ownerCEO;
       break;
     }
 
@@ -207,6 +229,7 @@ export function submitCovertAction(
         };
       }
       baseFee = COVERT_CONSTANTS.auditFee;
+      targetPlayerId = state.activeTerm.mayorId;
       break;
     }
 
@@ -232,7 +255,21 @@ export function submitCovertAction(
           state,
         };
       }
+      const duplicateNoConf = state.covertOrders.some(
+        (o) => o.year === state.year && o.playerId === playerId && o.action.kind === 'no_confidence',
+      );
+      if (duplicateNoConf) {
+        return {
+          ok: false,
+          error: {
+            code: 'DUPLICATE_NO_CONFIDENCE_ORDER',
+            message: `Player "${playerId}" already filed a no-confidence motion in year ${state.year}`,
+          },
+          state,
+        };
+      }
       baseFee = COVERT_CONSTANTS.noConfidenceFee;
+      targetPlayerId = state.activeTerm.mayorId;
       break;
     }
 
@@ -273,6 +310,7 @@ export function submitCovertAction(
       }
       baseFee = COVERT_CONSTANTS.antitrustFee;
       useEscrow = true;
+      targetPlayerId = action.defendantId;
       break;
     }
   }
@@ -332,6 +370,7 @@ export function submitCovertAction(
     year: state.year,
     playerId,
     action,
+    targetPlayerId,
     feePaid: fee,
     holdId,
     votes: {},
@@ -513,7 +552,8 @@ function selectAntitrustForcedSaleTile(
   const candidates: CandidateTile[] = [];
   for (const tile of state.tiles) {
     if (tile.kind === 'corner' || !isTileOwned(tile) || tile.totalShares <= 0) continue;
-    const shares = getPlayerShares(tile, defendantId);
+    // Never lock or sell shares already pledged to an active P2P loan or prior antitrust lot (GDD Section 12).
+    const shares = getAvailableUnpledgedShares(state, tile.index, defendantId);
     if (shares <= 0) continue;
     if (districtRestricted !== null) {
       if (tile.kind !== 'buildable' || tile.district === null || !districtRestricted.has(tile.district)) {
@@ -987,7 +1027,7 @@ export function resolveCovertStep3(
     if (yesVotes >= threshold) {
       const selectedTile = selectAntitrustForcedSaleTile(next, defendantId, config);
       if (selectedTile !== null) {
-        const sharesLocked = getPlayerShares(next.tiles[selectedTile]!, defendantId);
+        const sharesLocked = getAvailableUnpledgedShares(next, selectedTile, defendantId);
         const lot: AntitrustForcedLot = {
           id: `anti-lot-y${next.year}-${next.antitrustForcedLots.length + 1}`,
           filedYear: next.year,

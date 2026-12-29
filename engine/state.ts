@@ -1,4 +1,5 @@
 import { DEFAULT_CONFIG, validateConfig } from './config.ts';
+import { drawAnnualEvent } from './events.ts';
 import {
   buildInitialTiles,
   computeTileAttraction,
@@ -21,9 +22,13 @@ import { createRngState, shuffleDeterministic } from './rng.ts';
 import {
   BANK_BUCKET_KEY,
   RESERVED_PLAYER_IDS,
+  getLockedAntitrustSharesOnTile,
   getOwnValue,
+  getPlayerActiveP2PDebt,
+  getPlayerActiveP2PReceivables,
   getPlayerShares,
   getPlayerTileBookValueRatio,
+  getPledgedSharesOnTile,
   normalizeSharesRecord,
   resolveOwnerCEO,
 } from './shares.ts';
@@ -34,7 +39,9 @@ import type {
   BuildingType,
   CeoDelegation,
   CoInvestorApproval,
+  CommandResult,
   EscrowHold,
+  EventId,
   GameConfig,
   GameState,
   LedgerEntry,
@@ -50,6 +57,15 @@ import type {
   YearStartPlayerSnapshot,
   YearStartSnapshot,
 } from './types.ts';
+
+const ALL_ROLES_INIT: readonly RoleId[] = Object.freeze([
+  'banker',
+  'politician',
+  'builder',
+  'shark',
+  'media_mogul',
+  'infrastructure_king',
+]);
 
 const RECESSION_TRIGGER_HEAT = 90;
 const RECESSION_RESET_HEAT = 15;
@@ -112,7 +128,7 @@ export function computePlayerNetWorth(
   if (!player) {
     throw new RangeError(`Unknown playerId: ${playerId}`);
   }
-  // Per GDD Section 6: cash (including escrowed cash not yet spent) + share Book values - debt
+  // Per GDD Section 6: cash (including unspent holds) + share Book values + valid P2P receivables - outstanding debt
   let total = rational(player.cash, 1);
   for (const tile of state.tiles) {
     if (tile.kind === 'corner' || tile.totalShares <= 0) continue;
@@ -121,7 +137,12 @@ export function computePlayerNetWorth(
     const book = computeTileBookValue(tile, config);
     total = addRational(total, getPlayerTileBookValueRatio(tile, playerId, book));
   }
-  total = subRational(total, rational(player.bankDebt, 1));
+  const p2pReceivables = getPlayerActiveP2PReceivables(state, playerId);
+  const p2pDebt = getPlayerActiveP2PDebt(state, playerId);
+  if (p2pReceivables > 0) {
+    total = addRational(total, rational(p2pReceivables, 1));
+  }
+  total = subRational(total, rational(player.bankDebt + p2pDebt, 1));
   return {
     exact: total,
     floor: toSafeNumber(floorRational(total), `netWorthFloor(${playerId})`),
@@ -414,12 +435,19 @@ export function createGame(input: CreateGameInput): GameState {
       role: null,
       secretObjective: null,
       objectiveCandidates: [],
+      bankerP2PBonusThisYear: 0,
+      qualifyingP2PInterestCollected: 0,
+      qualifyingP2PBorrowers: [],
+      qualifyingManagementFeesEarned: 0,
+      connectionStatus: 'connected',
+      consecutiveAbsentYears: 0,
     };
   }
 
   const initialRng = createRngState(input.seed);
   const shuffled = shuffleDeterministic(initialRng, playerOrder);
   const draftOrder = shuffled.items;
+  const roleDraftOrder = [...draftOrder].reverse();
   const tieOrder = [...draftOrder];
   const openingMacro = normalizeOpeningMacro(config.years.initialHeat);
 
@@ -440,7 +468,13 @@ export function createGame(input: CreateGameInput): GameState {
     playerOrder,
     draftOrder,
     draftCursor: 0,
+    roleDraftOrder,
+    roleDraftCursor: 0,
+    availableRoles: [...ALL_ROLES_INIT],
     tieOrder,
+    activeEvent: null,
+    previousYearEvent: null,
+    eventHistory: [],
     yearStartSnapshot: null,
     players,
     tiles: buildInitialTiles(config),
@@ -449,6 +483,18 @@ export function createGame(input: CreateGameInput): GameState {
     buildContractAuthorizations: [],
     directTradeOffers: [],
     conditionalConstructionOffers: [],
+    p2pLoanOffers: [],
+    p2pLoans: [],
+    ceoDelegationOffers: [],
+    revenueSharingOffers: [],
+    revenueSharingContracts: [],
+    wagerOffers: [],
+    wagers: [],
+    politicalPledgeOffers: [],
+    politicalPledges: [],
+    disclosedBreachedPledges: [],
+    supplyContractOffers: [],
+    supplyContracts: [],
     insurancePolicies: [],
     phase2LockedBankDebt: null,
     liquidationAuctionsClosed: false,
@@ -538,30 +584,75 @@ export function transitionToYear(
   });
 
   const updatedPlayers: Record<PlayerId, PlayerState> = {};
+  const newlyAdaptivePlayers: PlayerId[] = [];
   for (const playerId of state.playerOrder) {
     const p = state.players[playerId]!;
+    let nextAbsent = p.consecutiveAbsentYears;
+    let nextConn = p.connectionStatus;
+    if (p.connectionStatus !== 'connected') {
+      nextAbsent = p.consecutiveAbsentYears + 1;
+      // GDD Section 1: After more than two consecutive years away (> 2), Adaptive takes over until return.
+      if (nextAbsent > 2 && p.connectionStatus !== 'adaptive_takeover') {
+        nextConn = 'adaptive_takeover';
+        newlyAdaptivePlayers.push(playerId);
+      }
+    }
     updatedPlayers[playerId] = {
       ...p,
       apRemaining: config.players.apPerYear,
+      bankerP2PBonusThisYear: 0,
+      connectionStatus: nextConn,
+      consecutiveAbsentYears: nextAbsent,
     };
+  }
+
+  // Draw annual economic event deterministically when modules.eventsEnabled is true (GDD Section 5).
+  let nextRngState = state.rngState;
+  const prevEvent = nextYear > 1 ? state.activeEvent : null;
+  let activeEvent: EventId | null = null;
+  let nextEventHistory = state.eventHistory;
+  if (config.modules.eventsEnabled) {
+    const drawn = drawAnnualEvent(nextRngState, prevEvent);
+    nextRngState = drawn.rngState;
+    activeEvent = drawn.event;
+    nextEventHistory = [...state.eventHistory, { year: nextYear, event: activeEvent }];
   }
 
   const regularElection = isRegularElectionYear(nextYear);
   const openElection =
     config.modules.politicsEnabled && (regularElection || state.pendingSpecialElection);
 
+  const expireOpen = <T extends { readonly status: string }>(offers: readonly T[]): readonly T[] =>
+    offers.map((o) => (o.status === 'open' ? { ...o, status: 'expired' as const } : o));
+
   let next: GameState = {
     ...state,
+    rngState: nextRngState,
     year: nextYear,
     phase: 'phase2_negotiation',
     macroState: deriveMacroState(state.heat, state.isRecession),
     tieOrder: nextTieOrder,
+    activeEvent,
+    previousYearEvent: prevEvent,
+    eventHistory: nextEventHistory,
     players: updatedPlayers,
     tiles: updatedTiles,
     coInvestorApprovals: [],
     buildContractAuthorizations: [],
     directTradeOffers: [],
     conditionalConstructionOffers: [],
+    p2pLoanOffers: expireOpen(state.p2pLoanOffers) as GameState['p2pLoanOffers'],
+    ceoDelegationOffers: expireOpen(state.ceoDelegationOffers) as GameState['ceoDelegationOffers'],
+    revenueSharingOffers: expireOpen(state.revenueSharingOffers) as GameState['revenueSharingOffers'],
+    revenueSharingContracts: state.revenueSharingContracts.map((c) =>
+      c.status === 'active' && c.endYear < nextYear ? { ...c, status: 'expired' as const } : c,
+    ),
+    wagerOffers: expireOpen(state.wagerOffers) as GameState['wagerOffers'],
+    politicalPledgeOffers: expireOpen(state.politicalPledgeOffers) as GameState['politicalPledgeOffers'],
+    supplyContractOffers: expireOpen(state.supplyContractOffers) as GameState['supplyContractOffers'],
+    supplyContracts: state.supplyContracts.map((c) =>
+      c.status === 'active' && c.endYear < nextYear ? { ...c, status: 'expired' as const } : c,
+    ),
     phase2LockedBankDebt: null,
     liquidationAuctionsClosed: false,
     electionPending: openElection,
@@ -589,6 +680,7 @@ export function transitionToYear(
     yearStartSnapshot: snapshot,
   };
 
+  const entries: LedgerEntry[] = [];
   const appended = appendLedger(next, {
     step: 'year_start',
     kind: 'year_started',
@@ -596,10 +688,132 @@ export function transitionToYear(
       year: nextYear,
       tieOrder: nextTieOrder,
       apResetTo: config.players.apPerYear,
+      ...(config.modules.eventsEnabled ? { activeEvent } : {}),
     },
   });
+  next = appended.state;
+  entries.push(appended.entry);
 
-  return { state: appended.state, entries: [appended.entry] };
+  if (activeEvent !== null) {
+    const evtEntry = appendLedger(next, {
+      step: 'phase1_annual_event',
+      kind: 'annual_event_triggered',
+      playerId: null,
+      detail: { year: nextYear, event: activeEvent, previousYearEvent: prevEvent },
+    });
+    next = evtEntry.state;
+    entries.push(evtEntry.entry);
+  }
+
+  for (const pid of newlyAdaptivePlayers) {
+    const adaptEntry = appendLedger(next, {
+      step: 'year_start',
+      kind: 'adaptive_takeover_activated',
+      playerId: pid,
+      detail: {
+        year: nextYear,
+        consecutiveAbsentYears: next.players[pid]!.consecutiveAbsentYears,
+      },
+    });
+    next = adaptEntry.state;
+    entries.push(adaptEntry.entry);
+  }
+
+  return { state: next, entries };
+}
+
+/**
+ * Records a player disconnection in the authoritative command log (GDD Section 1 / 07F).
+ * Existing submitted orders, escrow holds, bids, contracts, and votes remain preserved.
+ */
+export function disconnectPlayer(state: GameState, playerId: PlayerId): CommandResult {
+  if (state.phase === 'game_over') {
+    return {
+      ok: false,
+      error: { code: 'INVALID_PHASE', message: 'Cannot disconnect after game_over' },
+      state,
+    };
+  }
+  const player = getOwnValue(state.players, playerId);
+  if (!player) {
+    return {
+      ok: false,
+      error: { code: 'UNKNOWN_PLAYER', message: `Unknown player "${playerId}"` },
+      state,
+    };
+  }
+  if (player.connectionStatus !== 'connected') {
+    return {
+      ok: false,
+      error: {
+        code: 'PLAYER_ALREADY_DISCONNECTED',
+        message: `Player "${playerId}" is already ${player.connectionStatus}`,
+      },
+      state,
+    };
+  }
+
+  const nextAbsent = player.consecutiveAbsentYears;
+  let next = updatePlayer(state, playerId, (p) => ({
+    ...p,
+    connectionStatus: 'disconnected',
+    consecutiveAbsentYears: nextAbsent,
+  }));
+  const entry = appendLedger(next, {
+    step: 'connection_lifecycle',
+    kind: 'player_disconnected',
+    playerId,
+    detail: { year: state.year, consecutiveAbsentYears: nextAbsent },
+  });
+  next = entry.state;
+  return { ok: true, state: next, ledgerEntries: [entry.entry] };
+}
+
+/**
+ * Restores human control on player reconnection (GDD Section 1 / 07F), resetting
+ * consecutive absence counters while preserving all existing orders and signed contracts.
+ */
+export function reconnectPlayer(state: GameState, playerId: PlayerId): CommandResult {
+  if (state.phase === 'game_over') {
+    return {
+      ok: false,
+      error: { code: 'INVALID_PHASE', message: 'Cannot reconnect after game_over' },
+      state,
+    };
+  }
+  const player = getOwnValue(state.players, playerId);
+  if (!player) {
+    return {
+      ok: false,
+      error: { code: 'UNKNOWN_PLAYER', message: `Unknown player "${playerId}"` },
+      state,
+    };
+  }
+  if (player.connectionStatus === 'connected') {
+    return {
+      ok: false,
+      error: {
+        code: 'PLAYER_ALREADY_CONNECTED',
+        message: `Player "${playerId}" is already connected`,
+      },
+      state,
+    };
+  }
+
+  const previousStatus = player.connectionStatus;
+  let next = updatePlayer(state, playerId, (p) => ({
+    ...p,
+    connectionStatus: 'connected',
+    consecutiveAbsentYears: 0,
+  }));
+  const entry = appendLedger(next, {
+    step: 'connection_lifecycle',
+    kind: 'player_reconnected',
+    playerId,
+    detail: { year: state.year, previousStatus },
+  });
+  next = entry.state;
+  return { ok: true, state: next, ledgerEntries: [entry.entry] };
 }
 
 export interface ScenarioTileSetup {
@@ -765,6 +979,9 @@ export function configureScenarioPlayer(
     readonly insurancePayoutsReceived?: number;
     readonly liquidationLotsBought?: number;
     readonly cumulativeHubRevenue?: number;
+    readonly qualifyingP2PInterestCollected?: number;
+    readonly qualifyingP2PBorrowers?: readonly PlayerId[];
+    readonly qualifyingManagementFeesEarned?: number;
   },
   providedConfig?: GameConfig,
 ): GameState {
@@ -825,6 +1042,20 @@ export function configureScenarioPlayer(
     patch.cumulativeHubRevenue !== undefined
       ? assertNonNegativeSafeInteger(patch.cumulativeHubRevenue, 'cumulativeHubRevenue')
       : current.cumulativeHubRevenue;
+  const nextQualifyingP2PInterest =
+    patch.qualifyingP2PInterestCollected !== undefined
+      ? assertNonNegativeSafeInteger(
+          patch.qualifyingP2PInterestCollected,
+          'qualifyingP2PInterestCollected',
+        )
+      : current.qualifyingP2PInterestCollected;
+  const nextQualifyingMgmtFees =
+    patch.qualifyingManagementFeesEarned !== undefined
+      ? assertNonNegativeSafeInteger(
+          patch.qualifyingManagementFeesEarned,
+          'qualifyingManagementFeesEarned',
+        )
+      : current.qualifyingManagementFeesEarned;
 
   if (nextCredit < config.players.minCreditScore || nextCredit > config.players.maxCreditScore) {
     throw new RangeError(`creditScore ${nextCredit} out of bounds`);
@@ -848,6 +1079,12 @@ export function configureScenarioPlayer(
     insurancePayoutsReceived: nextInsurancePayouts,
     liquidationLotsBought: nextLiquidationLotsBought,
     cumulativeHubRevenue: nextCumulativeHubRevenue,
+    qualifyingP2PInterestCollected: nextQualifyingP2PInterest,
+    qualifyingP2PBorrowers:
+      patch.qualifyingP2PBorrowers !== undefined
+        ? [...patch.qualifyingP2PBorrowers]
+        : p.qualifyingP2PBorrowers,
+    qualifyingManagementFeesEarned: nextQualifyingMgmtFees,
   }));
 
   if (cashDelta !== 0) {
@@ -1129,9 +1366,14 @@ export function assertStateInvariants(
   // Verify escrow holds sum cleanly per player using Map (immune to prototype keys).
   const holdIds = new Set<string>();
   const holdSums = new Map<PlayerId, number>();
+  const nonWagerHoldSums = new Map<PlayerId, number>();
   for (const id of state.playerOrder) {
     holdSums.set(id, 0);
+    nonWagerHoldSums.set(id, 0);
   }
+  const activeWagersById = new Map(
+    state.wagers.filter((w) => w.status === 'active').map((w) => [w.id, w]),
+  );
   for (const hold of state.escrowHolds) {
     if (holdIds.has(hold.id)) {
       throw new Error(`Duplicate escrow hold id: ${hold.id}`);
@@ -1142,6 +1384,42 @@ export function assertStateInvariants(
     }
     assertNonNegativeSafeInteger(hold.amount, `hold.amount(${hold.id})`);
     holdSums.set(hold.playerId, (holdSums.get(hold.playerId) ?? 0) + hold.amount);
+    if (hold.purpose === 'wager_stake') {
+      const wager = activeWagersById.get(hold.orderId);
+      if (!wager) {
+        throw new Error(
+          `Wager escrow hold ${hold.id} references missing or settled wager ${hold.orderId}`,
+        );
+      }
+      if (hold.amount !== wager.stake) {
+        throw new Error(
+          `Wager escrow hold ${hold.id} amount ${hold.amount} != wager stake ${wager.stake}`,
+        );
+      }
+      if (
+        (hold.playerId !== wager.proposerId || hold.id !== wager.proposerHoldId) &&
+        (hold.playerId !== wager.counterpartyId || hold.id !== wager.counterpartyHoldId)
+      ) {
+        throw new Error(
+          `Wager escrow hold ${hold.id} does not match parties/holdIds of wager ${wager.id}`,
+        );
+      }
+    } else {
+      nonWagerHoldSums.set(
+        hold.playerId,
+        (nonWagerHoldSums.get(hold.playerId) ?? 0) + hold.amount,
+      );
+    }
+  }
+  for (const wager of activeWagersById.values()) {
+    if (wager.proposerHoldId && !holdIds.has(wager.proposerHoldId)) {
+      throw new Error(`Active wager ${wager.id} is missing proposer hold ${wager.proposerHoldId}`);
+    }
+    if (wager.counterpartyHoldId && !holdIds.has(wager.counterpartyHoldId)) {
+      throw new Error(
+        `Active wager ${wager.id} is missing counterparty hold ${wager.counterpartyHoldId}`,
+      );
+    }
   }
 
   // Reconcile ledger cashDeltas and lockedCashDeltas against player balances.
@@ -1198,7 +1476,8 @@ export function assertStateInvariants(
         `lockedCash(${playerId})=${p.lockedCash} does not match sum of active holds ${String(holdSums.get(playerId))}`,
       );
     }
-    if (p.lockedCash > 0 && getFreeCash(p) < 0) {
+    const nonWagerSum = nonWagerHoldSums.get(playerId) ?? 0;
+    if (nonWagerSum > 0 && p.cash - nonWagerSum < 0) {
       throw new Error(`Negative freeCash with active escrow for ${playerId}: ${getFreeCash(p)}`);
     }
     if (p.cash !== ledgerCashSums.get(playerId)) {
@@ -1520,6 +1799,12 @@ export function assertStateInvariants(
     if (stillActive) {
       throw new Error('Active insurance policies cannot carry beyond final year settlement');
     }
+    if (state.escrowHolds.length > 0) {
+      throw new Error(`Active escrow holds cannot remain at game_over (${state.escrowHolds.length} left)`);
+    }
+    if (state.wagers.some((w) => w.status === 'active')) {
+      throw new Error('Active wagers cannot remain unsettled at game_over');
+    }
   } else if (state.finalScoring !== null) {
     throw new Error(`finalScoring must be null prior to game_over (phase=${state.phase})`);
   }
@@ -1639,6 +1924,96 @@ export function assertStateInvariants(
           `Signed ConditionalConstructionOffer ${offer.id} missing matching locked construction order`,
         );
       }
+    }
+  }
+
+  // Wave 07A: Unique non-null roles and non-overlapping objective cards when dealt.
+  const assignedRoles = new Set<RoleId>();
+  const dealtObjectives = new Set<ObjectiveId>();
+  for (const pid of state.playerOrder) {
+    const p = getOwnValue(state.players, pid)!;
+    if (p.role !== null) {
+      if (assignedRoles.has(p.role)) {
+        throw new Error(`Duplicate role "${p.role}" assigned to multiple players`);
+      }
+      assignedRoles.add(p.role);
+    }
+    for (const cand of p.objectiveCandidates) {
+      if (dealtObjectives.has(cand)) {
+        throw new Error(`Objective card "${cand}" was dealt more than once`);
+      }
+      dealtObjectives.add(cand);
+    }
+    if (p.secretObjective !== null && p.objectiveCandidates.length > 0 && !p.objectiveCandidates.includes(p.secretObjective)) {
+      throw new Error(`Player ${pid} selected objective "${p.secretObjective}" not in dealt candidates`);
+    }
+  }
+
+  // Wave 07C & 07D: P2P loans, pledges, and advanced contract bounds (no double-pledging, no contracts past Year 12).
+  const loanIds = new Set<string>();
+  for (const loan of state.p2pLoans) {
+    if (loanIds.has(loan.id)) {
+      throw new Error(`Duplicate P2P loan id: ${loan.id}`);
+    }
+    loanIds.add(loan.id);
+    if (!Object.hasOwn(state.players, loan.lenderId) || !Object.hasOwn(state.players, loan.borrowerId)) {
+      throw new Error(`P2P loan ${loan.id} references unknown player`);
+    }
+    assertPositiveSafeInteger(loan.principal, `p2pLoan.principal(${loan.id})`);
+    assertNonNegativeSafeInteger(loan.remainingPrincipal, `p2pLoan.remainingPrincipal(${loan.id})`);
+    if (loan.maturityYear > config.years.totalYears || loan.maturityYear < loan.originYear) {
+      throw new Error(`P2P loan ${loan.id} maturityYear ${loan.maturityYear} out of range`);
+    }
+    if (state.phase === 'game_over' && loan.status === 'active') {
+      throw new Error(`Active P2P loan ${loan.id} remained unsettled at game_over`);
+    }
+  }
+
+  // Verify no player has double-pledged or antitrust+pledge overcommitted shares on any tile.
+  for (const tile of state.tiles) {
+    if (tile.kind === 'corner' || tile.totalShares <= 0) continue;
+    for (const pid of state.playerOrder) {
+      const owned = getPlayerShares(tile, pid);
+      const pledged = getPledgedSharesOnTile(state, tile.index, pid);
+      const antiLocked = getLockedAntitrustSharesOnTile(state, tile.index, pid);
+      if (pledged + antiLocked > owned) {
+        throw new Error(
+          `Tile ${tile.index} player ${pid} encumbered shares (pledged=${pledged} + antitrust=${antiLocked}) exceed owned=${owned}`,
+        );
+      }
+    }
+  }
+
+  for (const c of state.revenueSharingContracts) {
+    if (c.endYear > config.years.totalYears || c.endYear < c.startYear) {
+      throw new Error(`RevenueSharingContract ${c.id} endYear ${c.endYear} out of bounds`);
+    }
+    if (state.phase === 'game_over' && c.status === 'active') {
+      throw new Error(`Active RevenueSharingContract ${c.id} remained unsettled at game_over`);
+    }
+  }
+  for (const w of state.wagers) {
+    if (w.targetYear > config.years.totalYears || w.targetYear < 1) {
+      throw new Error(`WagerContract ${w.id} targetYear ${w.targetYear} out of bounds`);
+    }
+    if (state.phase === 'game_over' && w.status === 'active') {
+      throw new Error(`Active WagerContract ${w.id} remained unsettled at game_over`);
+    }
+  }
+  for (const pl of state.politicalPledges) {
+    if (pl.targetYear > config.years.totalYears || pl.targetYear < 1) {
+      throw new Error(`PoliticalPledge ${pl.id} targetYear ${pl.targetYear} out of bounds`);
+    }
+    if (state.phase === 'game_over' && pl.status === 'active') {
+      throw new Error(`Active PoliticalPledge ${pl.id} remained unsettled at game_over`);
+    }
+  }
+  for (const sc of state.supplyContracts) {
+    if (sc.endYear > config.years.totalYears || sc.endYear < sc.startYear) {
+      throw new Error(`SupplyContract ${sc.id} endYear ${sc.endYear} out of bounds`);
+    }
+    if (state.phase === 'game_over' && sc.status === 'active') {
+      throw new Error(`Active SupplyContract ${sc.id} remained unsettled at game_over`);
     }
   }
 }

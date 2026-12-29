@@ -17,6 +17,11 @@ import type {
 
 export const WAVE01_CONFIG_SCHEMA_VERSION = '1.0.0';
 export const SUPPORTED_CONFIG_SCHEMA_VERSION = '1.1.0';
+export const WAVE07_CONFIG_SCHEMA_VERSION = '1.2.0';
+
+export function usesWave07Year0Setup(config: Pick<GameConfig, 'schemaVersion'>): boolean {
+  return config.schemaVersion === WAVE07_CONFIG_SCHEMA_VERSION;
+}
 
 const VALID_CREDIT_MODES: readonly CreditCheckMode[] = ['both_ends', 'start_only'];
 const VALID_ANTITRUST_BASES: readonly AntitrustRevenueBasis[] = ['post_fee', 'pre_fee'];
@@ -592,7 +597,10 @@ function validateWave01ConfigCore(
 }
 
 export function validateConfig(raw: unknown): GameConfig {
-  const { root, core } = validateWave01ConfigCore(raw, [SUPPORTED_CONFIG_SCHEMA_VERSION]);
+  const { root, core } = validateWave01ConfigCore(raw, [
+    SUPPORTED_CONFIG_SCHEMA_VERSION,
+    WAVE07_CONFIG_SCHEMA_VERSION,
+  ]);
 
   const macroRaw = expectRecord(root.macro, 'macro');
   const macro = {} as Record<MacroState, MacroMultipliersConfig>;
@@ -650,3 +658,29 @@ export function validateHistoricalWave01Config(
 }
 
 export const DEFAULT_CONFIG: GameConfig = deepFreeze(validateConfig(defaultConfigJson));
+
+/**
+ * Builds a validated Wave 07 complete-ruleset GameConfig (schemaVersion "1.2.0") preserving
+ * all GDD v2.2.1 parameters and prototype defaults while enabling full Year 0 role & objective
+ * setup when those modules are active.
+ */
+export function buildWave07Config(overrides?: {
+  readonly rules?: Partial<GameConfig['rules']>;
+  readonly modules?: Partial<GameConfig['modules']>;
+}): GameConfig {
+  const raw = JSON.parse(JSON.stringify(DEFAULT_CONFIG)) as Record<string, unknown>;
+  raw.schemaVersion = WAVE07_CONFIG_SCHEMA_VERSION;
+  raw.rules = {
+    ...DEFAULT_CONFIG.rules,
+    ...(overrides?.rules ?? {}),
+  };
+  raw.modules = {
+    rolesEnabled: true,
+    objectivesEnabled: true,
+    politicsEnabled: true,
+    insuranceEnabled: true,
+    eventsEnabled: true,
+    ...(overrides?.modules ?? {}),
+  };
+  return deepFreeze(validateConfig(raw));
+}

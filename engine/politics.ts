@@ -323,7 +323,7 @@ export function submitElectionBid(
       state,
     };
   }
-  if (getFreeCash(voter) < input.campaignSpend) {
+  if (input.campaignSpend > 0 && getFreeCash(voter) < input.campaignSpend) {
     return {
       ok: false,
       error: {
@@ -444,6 +444,10 @@ export function resolveElection(
 
   for (const voterId of state.playerOrder) {
     const ballot = ballotByVoter.get(voterId);
+    const voterState = getOwnValue(state.players, voterId)!;
+    // GDD Section 1: Disconnected players preserve any ballot submitted prior to disconnect,
+    // and skip unsubmitted votes while absent (until Adaptive takes over).
+    if (!ballot && voterState.connectionStatus === 'disconnected') continue;
     const spend = ballot ? ballot.campaignSpend : 0;
     const targetCandidate = ballot
       ? ballot.candidateId

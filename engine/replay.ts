@@ -44,6 +44,38 @@ const WAVE02_PLUS_COMMAND_TYPES = new Set<string>([
   'accept_conditional_construction',
   'reject_conditional_construction',
   'cancel_conditional_construction',
+  'year0_select_role',
+  'year0_select_role_timeout',
+  'year0_select_objective',
+  'year0_select_objective_timeout',
+  'propose_p2p_loan',
+  'accept_p2p_loan',
+  'reject_p2p_loan',
+  'cancel_p2p_loan',
+  'repay_p2p_loan',
+  'propose_ceo_delegation',
+  'accept_ceo_delegation',
+  'reject_ceo_delegation',
+  'cancel_ceo_delegation',
+  'terminate_ceo_delegation',
+  'propose_revenue_sharing',
+  'accept_revenue_sharing',
+  'reject_revenue_sharing',
+  'cancel_revenue_sharing',
+  'propose_wager',
+  'accept_wager',
+  'reject_wager',
+  'cancel_wager',
+  'propose_political_pledge',
+  'accept_political_pledge',
+  'reject_political_pledge',
+  'cancel_political_pledge',
+  'propose_supply_contract',
+  'accept_supply_contract',
+  'reject_supply_contract',
+  'cancel_supply_contract',
+  'disconnect_player',
+  'reconnect_player',
   'resolve_covert',
   'resolve_year_end',
   'settle_year',
@@ -246,18 +278,57 @@ export function serializeGameState(state: GameState, space?: number): string {
 
 export function deserializeGameState(json: string): GameState {
   const parsed = deserializeExactJson<GameState>(json);
-  // Default new Wave 06 bilateral offer collections if loading an older serialized GameState snapshot.
-  if (
-    parsed &&
-    typeof parsed === 'object' &&
-    (!Array.isArray(parsed.directTradeOffers) || !Array.isArray(parsed.conditionalConstructionOffers))
-  ) {
+  // Default Wave 06 & Wave 07 fields cleanly when loading an older serialized GameState snapshot.
+  if (parsed && typeof parsed === 'object') {
+    const players: Record<string, GameState['players'][string]> = {};
+    if (parsed.players && typeof parsed.players === 'object') {
+      for (const [pid, p] of Object.entries(parsed.players)) {
+        players[pid] = {
+          ...p,
+          bankerP2PBonusThisYear: p.bankerP2PBonusThisYear ?? 0,
+          qualifyingP2PInterestCollected: p.qualifyingP2PInterestCollected ?? 0,
+          qualifyingP2PBorrowers: Array.isArray(p.qualifyingP2PBorrowers) ? p.qualifyingP2PBorrowers : [],
+          qualifyingManagementFeesEarned: p.qualifyingManagementFeesEarned ?? 0,
+          connectionStatus: p.connectionStatus ?? 'connected',
+          consecutiveAbsentYears: p.consecutiveAbsentYears ?? 0,
+        };
+      }
+    }
     return {
       ...parsed,
+      players,
+      roleDraftOrder: Array.isArray(parsed.roleDraftOrder)
+        ? parsed.roleDraftOrder
+        : Array.isArray(parsed.draftOrder)
+          ? [...parsed.draftOrder].reverse()
+          : [],
+      roleDraftCursor: parsed.roleDraftCursor ?? 0,
+      availableRoles: Array.isArray(parsed.availableRoles)
+        ? parsed.availableRoles
+        : ['banker', 'politician', 'builder', 'shark', 'media_mogul', 'infrastructure_king'],
+      activeEvent: parsed.activeEvent ?? null,
+      previousYearEvent: parsed.previousYearEvent ?? null,
+      eventHistory: Array.isArray(parsed.eventHistory) ? parsed.eventHistory : [],
       directTradeOffers: Array.isArray(parsed.directTradeOffers) ? parsed.directTradeOffers : [],
       conditionalConstructionOffers: Array.isArray(parsed.conditionalConstructionOffers)
         ? parsed.conditionalConstructionOffers
         : [],
+      p2pLoanOffers: Array.isArray(parsed.p2pLoanOffers) ? parsed.p2pLoanOffers : [],
+      p2pLoans: Array.isArray(parsed.p2pLoans) ? parsed.p2pLoans : [],
+      ceoDelegationOffers: Array.isArray(parsed.ceoDelegationOffers) ? parsed.ceoDelegationOffers : [],
+      revenueSharingOffers: Array.isArray(parsed.revenueSharingOffers) ? parsed.revenueSharingOffers : [],
+      revenueSharingContracts: Array.isArray(parsed.revenueSharingContracts)
+        ? parsed.revenueSharingContracts
+        : [],
+      wagerOffers: Array.isArray(parsed.wagerOffers) ? parsed.wagerOffers : [],
+      wagers: Array.isArray(parsed.wagers) ? parsed.wagers : [],
+      politicalPledgeOffers: Array.isArray(parsed.politicalPledgeOffers) ? parsed.politicalPledgeOffers : [],
+      politicalPledges: Array.isArray(parsed.politicalPledges) ? parsed.politicalPledges : [],
+      disclosedBreachedPledges: Array.isArray(parsed.disclosedBreachedPledges)
+        ? parsed.disclosedBreachedPledges
+        : [],
+      supplyContractOffers: Array.isArray(parsed.supplyContractOffers) ? parsed.supplyContractOffers : [],
+      supplyContracts: Array.isArray(parsed.supplyContracts) ? parsed.supplyContracts : [],
     };
   }
   return parsed;

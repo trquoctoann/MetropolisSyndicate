@@ -1,6 +1,6 @@
-# Metropolis Syndicate · Core engine, simulator & web prototype (Waves 01–06)
+# Metropolis Syndicate · Core engine, simulator & complete gameplay prototype (Waves 01–07)
 
-A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md), [Wave 03 review](reviews/03-r3.md), [Wave 04 review](reviews/04-r3.md) and [Wave 05 review](reviews/05-r3.md) for scope and verification status.
+A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md), [Wave 03 review](reviews/03-r3.md), [Wave 04 review](reviews/04-r3.md), [Wave 05 review](reviews/05-r3.md) and [Wave 06 review](reviews/06-r5.md) for scope and verification status.
 
 ## Run on Windows
 
@@ -13,7 +13,10 @@ npm.cmd ci
 # Check the browser engine and the entire project separately
 npm.cmd run typecheck
 
-# Run the full game test suite (Waves 01–06, covering all 25/25 ACs, contracts, simulator, and web prototype)
+# Validate browser client syntax
+node --check web/app.js
+
+# Run the full game test suite (Waves 01–07, covering all 25/25 ACs, roles, objectives, events, P2P, contracts, disconnect/takeover, simulator, and web prototype)
 npm.cmd test
 
 # Replay the Wave 01 fixed-seed construction sample
@@ -28,14 +31,23 @@ npm.cmd run example:wave03
 # Replay the Wave 04 full-game politics, audit, covert and AC17 save/reload sample
 npm.cmd run example:wave04
 
+# Replay the Wave 07 full 12-year complete gameplay systems sample (roles, objectives, events, P2P, supply chain, delegation, pledges, disconnect/takeover/reconnect)
+npm.cmd run example:wave07
+
 # Run the Wave 05 reproducible Monte Carlo balance study (4P/5P/6P baselines + 5 paired single-variable comparisons)
 npm.cmd run sim:wave05
 
-# Launch the Wave 06 local 4–6 player web prototype server (default http://127.0.0.1:4173)
+# Launch the local 4–6 player web prototype server (default http://127.0.0.1:4173)
 npm.cmd run web
 ```
 
-The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`), the Wave 02 sample runs multi-district market settlement (`WAVE02_REPLAY_DETERMINISTIC_OK`), the Wave 03 sample plays a complete 12-year game (`WAVE03_12YEAR_REPLAY_OK`) and the Wave 04 sample plays a complete 12-year political game with per-settlement save/reload replay checks (`WAVE04_FULLGAME_REPLAY_OK`). Independent review probes have their own command in each review report.
+The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`), the Wave 02 sample runs multi-district market settlement (`WAVE02_REPLAY_DETERMINISTIC_OK`), the Wave 03 sample plays a complete 12-year game (`WAVE03_12YEAR_REPLAY_OK`), the Wave 04 sample plays a complete 12-year political game with per-settlement save/reload replay checks (`WAVE04_FULLGAME_REPLAY_OK`), and the Wave 07 sample exercises all Wave 07 gameplay systems across 12 years with per-settlement save/reload replay verification (`WAVE07_FULLGAME_REPLAY_OK`). Independent review probes have their own command in each review report.
+
+## Feature Controls & Configuration Compatibility
+
+- `config/default-v2.2.1.json` remains unchanged at `schemaVersion: "1.1.0"` with accepted prototype defaults (`creditCheckMode: "both_ends"`, `antitrustRevenueBasis: "post_fee"`, `antitrustIncludeHubs: true`) so all Wave 01–06 replay bundles, tests, and Monte Carlo cohorts remain byte-for-byte backward compatible.
+- `buildWave07Config(overrides?)` constructs a validated `schemaVersion: "1.2.0"` configuration enabling the full GDD Section 1 Year 0 setup sequence (land draft -> reverse-order 15s role selection -> private 2-of-12 secret objective selection with 20s clock) and independent Section 11 module toggles (`rolesEnabled`, `objectivesEnabled`, `eventsEnabled`, `politicsEnabled`, `insuranceEnabled`).
+- In the local web lobby (`npm.cmd run web`), players can independently toggle each module (`Roles`, `Secret Objectives`, `Annual Economic Events`, `Politics`, `Recession Insurance`) and inspect rule modes before launching a 4-, 5-, or 6-player table.
 
 ## Wave 01 scope
 
@@ -88,6 +100,20 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 - Add Section 6 **Conditional Construction Contracts** (`propose_conditional_construction`, `accept_conditional_construction`, `reject_conditional_construction`, `cancel_conditional_construction`) in `engine/contracts.ts`: private bilateral proposals with pair-local IDs and atomic dual-party signing locking funder escrow, builder 1 AP, builder shortfall escrow, and `buildContractLockedUntilStep2` with contract-scoped order/hold identifiers decoupled from builder ordinary orders (W6-R6b) so neither party can cancel unilaterally and control stays locked through Step 2 even if `ownerCEO` changes via a direct trade, with full AC16 isolation for third parties and `previewActions` support for both signatories before and after signing.
 - Build an authoritative local 4–6 player **Web Prototype** (`node/web-session.ts`, `node/web-server.ts`, `web/index.html`, `web/styles.css`, `web/app.js`) launched via `npm.cmd run web`, featuring a 32-tile circular ring board, human/bot seat rosters (with bot private desks restricted on active human tables), opaque hotseat privacy curtain with full draft-form isolation on seat handoff and lobby switch (W6-R2), exact `__ms_bigint__` rational decoding for NetWorth and forecasts (W6-R4), authoritative server-enforced GDD Section 1 phase clocks (15s per draft turn, 30s election, 30s public Phase 1 decrees unaffected by private mayor actions, single continuous 120s Phase 2 clock with 30s veto and 90s public liquidation deadlines releasing losing holds for remaining negotiation, readiness gates, and pause accounting — W6-R3 & W6-R7), live AC16-isolated `previewActions` portfolio forecasts, direct trade & conditional construction negotiation desk, table and private DM chat, strict per-viewer HTTP projection and actor authorization, and post-game (`game_over`) deterministic replay export/import verification (W6-R1).
 
+## Wave 07 scope
+
+- **07A · Year 0 Setup, Roles & Secret Objectives (`engine/draft.ts`, `engine/scoring.ts`):** Complete Year 0 land draft -> reverse-order 15s role selection (`year0_role_draft`) -> private 2-of-12 shuffled objective deck without replacement with 20s clock (`year0_objective_draft`) and deterministic timeouts; all six roles (`banker`, `politician`, `builder`, `shark`, `media_mogul`, `infrastructure_king`) and all twelve secret objectives with exact qualifying/nonqualifying thresholds and Year 12 disclosure.
+- **07B · Annual Economic Events (`engine/events.ts`):** 35% annual deterministic trigger probability, uniform draw strictly excluding the previous year's event, one-year duration, and exact composition across all eight events (`tourism_festival`, `supply_chain_crisis`, `immigration_wave`, `tropical_storm`, `climate_summit`, `materials_price_spike`, `green_construction_subsidy`, `bank_inspection`) with macro states, policies, and role perks while preserving list-price Book valuation.
+- **07C · Bilateral P2P Loans & Collateral (`engine/p2p.ts`, `engine/shares.ts`, `engine/banking.ts`):** Private bilateral P2P loans (`propose/accept/reject/cancel_p2p_loan`, `repay_p2p_loan`) with principal, annual interest rate, maturity (<= Year 12), pledged share collateral locking, double-pledge prevention, reduced Bank `MaxDebt` from pledged equity, strict Step 8a -> Step 8b ordering (preventing P2P receipts from retroactively altering Step 8a Bank credit eligibility), single collateral seizure on default, NetWorth/wealth-tax/Chapter 11/Year 12 Legacy integration, Banker 10% P2P bonus, and City Creditor tracking.
+- **07D · Advanced Section 6 Contracts & Priority Supply Chains (`engine/advanced-contracts.ts`, `engine/market.ts`):** Full bilateral lifecycles for CEO Delegation (term, fixed salary, profit share, bonus threshold `P`, `spendLimit`, `salaryPaidOnLoss`, termination, and `professional_manager` fee tracking), Priority Supply Contracts (resolved strictly before spot market with exact per-store `GF_c`, per-store spot fraction, per-factory `SellThrough_i`, cross-district two-active-hubs requirement, deterministic `(startYear, signedOrder, id)` shortage priority, proportional partial delivery + shortfall penalty, exact zero-sum buyer/seller transfers that never inflate city revenue/Heat/hub base fees/antitrust), Revenue Sharing, Wagers (Step 8c and Step 10a recession), and Political Pledges (fulfilled vs broken with `-50` credit, cash penalty, and public `disclosedBreachedPledges`).
+- **07E · Governance Audit (`engine/politics.ts`, `engine/covert.ts`, `engine/auction.ts`):** Enforced hired CEO `spendLimit` on covert security, excluded pledged shares from antitrust forced-sale locking, rejected same-player duplicate `no_confidence`, applied Speculation Shark 10% Bank refund on antitrust forced-sale auctions, and skipped disconnected unsubmitted election votes.
+- **07F · Disconnection, Reconnection & Adaptive Takeover (`engine/state.ts`, `sim/runner.ts`, `node/web-session.ts`, `node/web-server.ts`):** Authoritative `disconnect_player` and `reconnect_player` commands preserving existing orders and signed contracts, skipping absent actions/bids/votes, tracking `consecutiveAbsentYears` into automatic Adaptive takeover after `> 2` consecutive absent years using strictly viewer-isolated state without duplicate actions, and restoring human control cleanly upon reconnect with full save/load and replay compatibility.
+- **07G · Web UI, Simulator & Examples (`sim/`, `node/web-session.ts`, `node/web-server.ts`, `web/`, `node/wave07-full-example.ts`):** Full local Web UI controls for Wave 07 module toggles, Year 0 role and private objective selection, annual event HUD badge, P2P loans & collateral, priority supply agreements & delivery reports, CEO delegation, revenue sharing/wagers/political pledges, breached-pledge disclosure, local disconnect/reconnect/Adaptive-takeover controls (`POST /api/games/:id/connection`), enhanced Year 12 Final Scoring breakdown, and Wave 07 bot/simulator integration while preserving all Wave 06 hotseat privacy and replay protections.
+
+## Documented Limitations & Remaining Scope (Wave 08)
+
+- Local web play runs on a single authoritative local HTTP server (`127.0.0.1`) with hotseat privacy curtains and deterministic local disconnect/reconnect controls (`POST /api/games/:id/connection`); networked multi-client WebSockets, room management, matchmaking, authentication, and production deployment remain assigned to **Wave 08**.
+
 ## Project layout
 
 `config/default-v2.2.1.json` contains the versioned game configuration. Both `engine/` and `sim/` are shared with the browser and type-checked without Node types by `tsconfig.engine.json`.
@@ -97,24 +123,27 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 | `types.ts` | State, command, configuration and ledger types |
 | `math.ts` | `bigint`, `Rational`, `floorRatio`, `ceilRatio`, `roundHalfUp`, `computeBookValue`, `allocateHamilton` and the lossless JSON codec |
 | `rng.ts` | Serializable SFC32 generator and unbiased Fisher–Yates shuffle |
-| `config.ts` | JSON validation and Book divisibility |
+| `config.ts` | JSON validation, Book divisibility, `"1.1.0"` / `"1.2.0"` schema handling and `buildWave07Config` |
 | `map.ts` | Board, immediate neighbors, attraction `A` and Book |
-| `shares.ts` | Ownership ratios, CEO selection, standard and auction ties, contributions and share issuance |
-| `state.ts` | Game creation, annual snapshots, holds, releases, invariants and ledger reconciliation |
-| `draft.ts` | Year 0 land selection and timeouts |
-| `banking.ts` | Credit rates, `MaxDebt`, Phase 2 borrowing/repayment, wealth tax, recession insurance, Phase 2 lock recheck and Bank liquidation lots |
-| `politics.ts` | Elections, voter weights, term budget tracking, mayor decrees, vetoes, embezzlement, reconciliation, Media Mogul inspection and Step 11 term close |
-| `covert.ts` | Phase 2 covert orders (security, strikes, audits, no-confidence, antitrust), voting and Step 3 resolution |
-| `auction.ts` | Phase 2 lock hook, lot-bound public Bank/antitrust liquidation auctions (optional `lotId`, rejecting ambiguous multi-lot bids with `AMBIGUOUS_LIQUIDATION_LOT`) and sealed bid settlement |
-| `construction.ts` | Building, upgrades, demolition votes, joint funding and dilution |
+| `shares.ts` | Ownership ratios, unpledged share availability, active P2P receivables/debt, CEO selection, standard/auction ties, contributions and share issuance |
+| `state.ts` | Game creation, annual snapshots, holds, releases, disconnect/reconnect lifecycle, invariants and ledger reconciliation |
+| `draft.ts` | Year 0 land draft, reverse-order role selection (`ALL_ROLE_IDS`), private 2-of-12 secret objective dealing/selection (`ALL_OBJECTIVE_IDS`) and timeouts |
+| `events.ts` | Deterministic 35% annual event draw, 8 economic event modifiers, effective base interest rate adjustment and composed construction cost modifiers |
+| `banking.ts` | Credit rates, unpledged-equity `MaxDebt`, Phase 2 borrowing/repayment, wealth tax, recession insurance, Phase 2 lock recheck and Bank liquidation lots |
+| `p2p.ts` | Private bilateral P2P loan offers, collateral locking, voluntary repayment, Step 8b interest/principal settlement, Banker P2P bonus, City Creditor tracking and single collateral seizure on default |
+| `politics.ts` | Elections (skipping disconnected unsubmitted ballots), voter weights, term budget tracking, mayor decrees, vetoes, embezzlement, reconciliation, Media Mogul inspection and Step 11 term close |
+| `covert.ts` | Phase 2 covert orders (security with hired CEO `spendLimit`, strikes, audits, duplicate-guarded no-confidence, antitrust with unpledged locking), voting and Step 3 resolution |
+| `auction.ts` | Phase 2 lock hook, lot-bound public Bank/antitrust liquidation auctions (with Speculation Shark 10% Bank refund) and sealed bid settlement |
+| `construction.ts` | Building, upgrades (with Builder/event cost modifiers & list-price Book/share issuance), demolition votes, joint funding and dilution |
 | `contracts.ts` | Private bilateral Direct Share Trades and escrow-backed Conditional Construction Contracts (GDD Section 6) |
-| `market.ts` | Step 4 public service benefits and park Prestige, four-district labor/goods market, hub transport, fee tracing, administration, profit allocation, antitrust eligibility and portfolio impact preview |
+| `advanced-contracts.ts` | Private bilateral CEO Delegation, Priority Supply Contracts, Revenue Sharing, Wagers and Political Pledges (plus breach disclosure & Step 8c/10a settlement) |
+| `market.ts` | Step 4 public service benefits & park Prestige, pre-spot Priority Supply Contract resolution, four-district labor/goods market, hub transport, fee tracing, administration, CEO delegation compensation & `salaryPaidOnLoss`, profit allocation, antitrust eligibility and portfolio impact preview |
 | `heat.ts` | Exact utilization Heat, citywide voluntary debt `L`, annual construction spend `B` and macro cycle transitions |
-| `scoring.ts` | Year 12 tile `Vfinal`, secret objective evaluation (`guardian_of_justice`, `supreme_leader` and state-verifiable cards), `LegacyScore` and shared competition rankings |
-| `settlement.ts` | Steps 8–12 annual settlement, Step 10b rescue borrowing, forced liquidation, Chapter 11 restructuring, Step 11 term close and Year 12 close |
-| `commands.ts` | Command dispatch, atomic rejection and `settleYear` full-year orchestrator |
+| `scoring.ts` | Year 12 tile `Vfinal`, all 12 secret objective evaluators, P2P receivables/debt integration, `LegacyScore` and shared competition rankings |
+| `settlement.ts` | Steps 8–12 annual settlement (Step 8a Bank -> Step 8b P2P -> Step 8c Contracts -> Step 10a Heat/Wagers -> Step 10b unpledged-only forced liquidation/Chapter 11 -> Step 11–12 close) |
+| `commands.ts` | Command dispatch, disconnected-player gate, atomic rejection and `settleYear` full-year orchestrator |
 | `views.ts` | Deep-frozen detached `buildPublicState`, `buildPlayerPrivateState` and `previewActions` information-isolated forecasts |
-| `replay.ts` | Replay bundles, playback and exact JSON serialization |
+| `replay.ts` | Replay bundles, backward-compatible deserialization, playback and exact JSON serialization |
 | `index.ts` | Public exports |
 
-`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json), `node/wave04-fullgame-example.ts` plays [the Wave 04 full-game sample](examples/wave04-fullgame-sample.json), `node/wave05-simulator.ts` runs the reproducible Wave 05 Monte Carlo balance study, and `node/web-server.ts` + `node/web-session.ts` serve the Wave 06 4–6 player web prototype from `web/`. `tests/` exercises the real engine, simulator, web session store, HTTP server, and Node adapters.
+`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json), `node/wave04-fullgame-example.ts` plays [the Wave 04 full-game sample](examples/wave04-fullgame-sample.json), `node/wave07-full-example.ts` plays a complete 12-year fixed-seed Wave 07 game exercising all Wave 07 systems, `node/wave05-simulator.ts` runs the reproducible Wave 05 Monte Carlo balance study, and `node/web-server.ts` + `node/web-session.ts` serve the 4–6 player web prototype from `web/`. `tests/` exercises the real engine, simulator, web session store, HTTP server, and Node adapters.

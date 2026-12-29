@@ -1,3 +1,4 @@
+import { applyConstructionCostModifiers } from './events.ts';
 import { computeTileBookValue, isTileOwned, recomputeAllAttractions } from './map.ts';
 import { allocateHamilton } from './math.ts';
 import {
@@ -170,7 +171,14 @@ export function approveCoInvestment(
     };
   }
 
-  const costInfo = getConstructionCost(tile, input.action, input.buildingType, config);
+  const costInfo = getEffectiveConstructionCost(
+    state,
+    tile,
+    input.action,
+    input.buildingType,
+    input.orderingPlayerId,
+    config,
+  );
   if (!costInfo.ok) {
     return {
       ok: false,
@@ -323,6 +331,44 @@ export function getConstructionCost(
     ok: false,
     code: 'INVALID_CONSTRUCTION_ACTION',
     message: `Unsupported construction action "${String(action)}"`,
+  };
+}
+
+/**
+ * Computes effective construction/upgrade cash cost and unmodified list-price delta,
+ * composing Construction Tycoon (-20%), Materials Price Spike (+20%), and
+ * Green Construction Subsidy (-30% on P and R).
+ */
+export function getEffectiveConstructionCost(
+  state: GameState,
+  tile: TileState,
+  action: ConstructionActionKind,
+  buildingType: BuildingType | undefined,
+  actingPlayerId: PlayerId,
+  config: GameConfig,
+):
+  | {
+      readonly ok: true;
+      readonly cost: number;
+      readonly listCostDelta: number;
+      readonly resolvedType: BuildingType | null;
+    }
+  | { readonly ok: false; readonly code: string; readonly message: string } {
+  const base = getConstructionCost(tile, action, buildingType, config);
+  if (!base.ok) return base;
+  const actingPlayer = getOwnValue(state.players, actingPlayerId);
+  const adjusted = applyConstructionCostModifiers(
+    base.cost,
+    base.resolvedType,
+    actingPlayer,
+    state,
+    config,
+  );
+  return {
+    ok: true,
+    cost: adjusted.actualCost,
+    listCostDelta: adjusted.listCostDelta,
+    resolvedType: base.resolvedType,
   };
 }
 
@@ -488,7 +534,14 @@ export function submitConstructionOrder(
     };
   }
 
-  const costInfo = getConstructionCost(tile, input.action, input.buildingType, config);
+  const costInfo = getEffectiveConstructionCost(
+    state,
+    tile,
+    input.action,
+    input.buildingType,
+    input.playerId,
+    config,
+  );
   if (!costInfo.ok) {
     return {
       ok: false,
@@ -498,6 +551,7 @@ export function submitConstructionOrder(
   }
 
   const totalCost = costInfo.cost;
+  const listCostDelta = costInfo.listCostDelta;
 
   if (
     isHiredCeo &&
@@ -654,7 +708,7 @@ export function submitConstructionOrder(
   }
 
   const orderingPlayerLocked = totalCost - totalCoInvestorCommit;
-  if (getFreeCash(player) < orderingPlayerLocked) {
+  if (orderingPlayerLocked > 0 && getFreeCash(player) < orderingPlayerLocked) {
     return {
       ok: false,
       error: {
@@ -829,6 +883,7 @@ export function submitConstructionOrder(
     action: input.action,
     buildingType: costInfo.resolvedType,
     totalCost,
+    ...(listCostDelta !== totalCost ? { listCostDelta } : {}),
     orderingPlayerLocked,
     orderingPlayerHoldId,
     coInvestors: coInvestorCommitments,
@@ -1297,7 +1352,7 @@ export function resolveConstruction(
     });
 
     let remainingLimit = player.autoFundLimit;
-    let remainingFreeCash = getFreeCash(player);
+    let remainingFreeCash = Math.max(0, getFreeCash(player));
 
     for (const inv of sortedInvites) {
       if (
@@ -1481,9 +1536,17 @@ export function resolveConstruction(
     }
 
     // Compute Book before build from pre-Step-2 snapshot, mint & distribute new shares via Hamilton.
+    // Per GDD Section 3.2 Proposal & Section 12, use listCostDelta (construction-related Book increase)
+    // when discounts or surcharges apply (identical to order.totalCost when no discount/event is active).
     const bookBefore = computeTileBookValue(preTile, config);
     const totalSharesBefore = preTile.totalShares;
-    const newShares = computeNewSharesToIssue(totalSharesBefore, order.totalCost, bookBefore, config);
+    const shareIssuanceBasisCost = order.listCostDelta ?? order.totalCost;
+    const newShares = computeNewSharesToIssue(
+      totalSharesBefore,
+      shareIssuanceBasisCost,
+      bookBefore,
+      config,
+    );
     const mintedMap = distributeMintedShares(newShares, actualContributions, next.tieOrder);
 
     const currentTile = next.tiles[order.tileIndex]!;

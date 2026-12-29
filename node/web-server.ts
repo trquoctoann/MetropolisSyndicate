@@ -318,6 +318,47 @@ export async function startWebServer(options?: {
           return;
         }
 
+        if (method === 'POST' && action === 'connection') {
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as {
+                  readonly viewerId?: string;
+                  readonly playerId?: string;
+                  readonly action?: 'disconnect' | 'reconnect';
+                })
+              : {};
+          if (
+            typeof body.viewerId !== 'string' ||
+            (body.action !== 'disconnect' && body.action !== 'reconnect')
+          ) {
+            sendJson(res, 400, {
+              ok: false,
+              error: {
+                code: 'INVALID_REQUEST',
+                message: 'viewerId and action ("disconnect" | "reconnect") are required',
+              },
+            });
+            return;
+          }
+          const targetPlayerId =
+            typeof body.playerId === 'string' && body.playerId.trim().length > 0
+              ? body.playerId
+              : body.viewerId;
+          const connRes = store.setPlayerConnection(
+            gameId,
+            body.viewerId,
+            targetPlayerId,
+            body.action,
+          );
+          if (!connRes.ok) {
+            sendJson(res, 400, { ok: false, error: connRes.error });
+            return;
+          }
+          sendJson(res, 200, { ok: true, view: connRes.payload });
+          return;
+        }
+
         if (method === 'GET' && action === 'replay') {
           const exported = store.exportAndVerifyReplay(gameId);
           sendJson(res, 200, {

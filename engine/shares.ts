@@ -285,3 +285,99 @@ export function normalizeSharesRecord(
   }
   return cleaned;
 }
+
+/**
+ * Total shares on a tile currently locked as pledged collateral for active P2P loans
+ * owed by playerId (GDD Section 6).
+ */
+export function getPledgedSharesOnTile(
+  state: Pick<GameState, 'p2pLoans'>,
+  tileIndex: number,
+  playerId: PlayerId,
+): number {
+  let pledged = 0;
+  for (const loan of state.p2pLoans) {
+    if (
+      loan.status === 'active' &&
+      !loan.collateralSeized &&
+      loan.borrowerId === playerId
+    ) {
+      for (const lot of loan.pledgedCollateral) {
+        if (lot.tileIndex === tileIndex) {
+          pledged += lot.shareAmount;
+        }
+      }
+    }
+  }
+  return pledged;
+}
+
+/**
+ * Total shares on a tile locked by pending antitrust forced-sale lots for playerId.
+ */
+export function getLockedAntitrustSharesOnTile(
+  state: Pick<GameState, 'antitrustForcedLots'>,
+  tileIndex: number,
+  playerId: PlayerId,
+): number {
+  let locked = 0;
+  for (const lot of state.antitrustForcedLots) {
+    if (
+      lot.tileIndex === tileIndex &&
+      lot.defendantId === playerId &&
+      lot.status === 'pending_auction'
+    ) {
+      locked += lot.sharesLocked;
+    }
+  }
+  return locked;
+}
+
+/**
+ * Shares owned by playerId on a tile that are free of both active P2P pledges
+ * and pending antitrust forced-sale locks.
+ */
+export function getAvailableUnpledgedShares(
+  state: Pick<GameState, 'tiles' | 'p2pLoans' | 'antitrustForcedLots'>,
+  tileIndex: number,
+  playerId: PlayerId,
+): number {
+  const tile = state.tiles[tileIndex];
+  if (!tile || tile.kind === 'corner' || tile.totalShares <= 0) return 0;
+  const owned = getPlayerShares(tile, playerId);
+  const pledged = getPledgedSharesOnTile(state, tileIndex, playerId);
+  const antiLocked = getLockedAntitrustSharesOnTile(state, tileIndex, playerId);
+  return Math.max(0, owned - pledged - antiLocked);
+}
+
+/**
+ * Sum of valid active P2P principal receivable by playerId (excludes repaid and defaulted/written-off loans).
+ */
+export function getPlayerActiveP2PReceivables(
+  state: Pick<GameState, 'p2pLoans'>,
+  playerId: PlayerId,
+): number {
+  let sum = 0;
+  for (const loan of state.p2pLoans) {
+    if (loan.status === 'active' && loan.lenderId === playerId) {
+      sum += loan.remainingPrincipal;
+    }
+  }
+  return sum;
+}
+
+/**
+ * Sum of active P2P principal payable by playerId (excludes repaid and defaulted/written-off loans).
+ */
+export function getPlayerActiveP2PDebt(
+  state: Pick<GameState, 'p2pLoans'>,
+  playerId: PlayerId,
+): number {
+  let sum = 0;
+  for (const loan of state.p2pLoans) {
+    if (loan.status === 'active' && loan.borrowerId === playerId) {
+      sum += loan.remainingPrincipal;
+    }
+  }
+  return sum;
+}

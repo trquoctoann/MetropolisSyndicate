@@ -8,15 +8,21 @@ import {
 } from './banking.ts';
 import { applyCommand } from './commands.ts';
 import { validateConfig } from './config.ts';
-import { resolveConstruction } from './construction.ts';
+import { resolveConstruction, getEffectiveConstructionCost } from './construction.ts';
 import { resolveCovertStep3 } from './covert.ts';
+import { getActiveEvent, getEffectiveBaseRateAdjustmentPct } from './events.ts';
 import { getMajorityVoteThreshold } from './politics.ts';
 import {
   type PortfolioMarketImpact,
   evaluatePortfolioMarketImpact,
 } from './market.ts';
 import { rational } from './math.ts';
-import { getOwnValue, getPlayerShares } from './shares.ts';
+import {
+  getOwnValue,
+  getPlayerActiveP2PDebt,
+  getPlayerActiveP2PReceivables,
+  getPlayerShares,
+} from './shares.ts';
 import {
   computePlayerNetWorth,
   deriveMacroState,
@@ -25,17 +31,22 @@ import {
 } from './state.ts';
 import type {
   ActivePolicyEffects,
+  AnnualEventRecord,
   AntitrustAssessment,
   AntitrustForcedLot,
+  CeoDelegation,
+  CeoDelegationOffer,
   CoInvestorApproval,
   CommandError,
   ConditionalConstructionOffer,
   ConstructionOrder,
   CovertOrder,
   DirectTradeOffer,
+  DisclosedBreachedPledge,
   ElectionBallotOrder,
   EmbezzlementRecord,
   EscrowHold,
+  EventId,
   FinalScoringReport,
   GameCommand,
   GameConfig,
@@ -48,13 +59,24 @@ import type {
   MarketSettlementReport,
   MayorDecreeOrder,
   ObjectiveId,
+  P2PLoan,
+  P2PLoanOffer,
+  PlayerConnectionStatus,
   PlayerId,
   PlayerState,
   PolicyTarget,
+  PoliticalPledge,
+  PoliticalPledgeOffer,
   Rational,
+  RevenueSharingContract,
+  RevenueSharingOffer,
   RoleId,
   SealedBidOrder,
+  SupplyContract,
+  SupplyContractOffer,
   TileState,
+  WagerContract,
+  WagerOffer,
   YearStartSnapshot,
 } from './types.ts';
 
@@ -72,6 +94,15 @@ export interface PublicPlayerInfo {
   readonly consecutiveMayorTerms: number;
   readonly antitrustMonitored: boolean;
   readonly role: RoleId | null;
+  readonly connectionStatus: PlayerConnectionStatus;
+  readonly consecutiveAbsentYears: number;
+}
+
+export interface PublicCeoDelegationSummary {
+  readonly ownerId: PlayerId | null;
+  readonly hiredCeo: PlayerId;
+  readonly startYear: number | null;
+  readonly expiresYear: number;
 }
 
 export interface PublicTileState {
@@ -86,7 +117,7 @@ export interface PublicTileState {
   readonly totalShares: number;
   readonly ownerCEO: PlayerId | null;
   readonly actingCEO: PlayerId | null;
-  readonly ceoDelegation: TileState['ceoDelegation'];
+  readonly ceoDelegation: PublicCeoDelegationSummary | null;
   readonly buildContractLockedUntilStep2: boolean;
   readonly acquiredYear: number | null;
   readonly building: TileState['building'];
@@ -174,7 +205,15 @@ export interface PublicState {
   readonly playerOrder: readonly PlayerId[];
   readonly draftOrder: readonly PlayerId[];
   readonly draftCursor: number;
+  readonly roleDraftOrder: readonly PlayerId[];
+  readonly roleDraftCursor: number;
+  readonly availableRoles: readonly RoleId[];
+  readonly objectiveSelectedPlayers: readonly PlayerId[];
   readonly tieOrder: readonly PlayerId[];
+  readonly activeEvent: EventId | null;
+  readonly previousYearEvent: EventId | null;
+  readonly eventHistory: readonly AnnualEventRecord[];
+  readonly disclosedBreachedPledges: readonly DisclosedBreachedPledge[];
   readonly publicPlayers: Readonly<Record<PlayerId, PublicPlayerInfo>>;
   readonly tiles: readonly PublicTileState[];
   readonly liquidationAuctionsClosed: boolean;
@@ -223,6 +262,14 @@ export interface PlayerPrivateState {
   readonly insurancePayoutsReceived: number;
   readonly liquidationLotsBought: number;
   readonly cumulativeHubRevenue: number;
+  readonly bankerP2PBonusThisYear: number;
+  readonly qualifyingP2PInterestCollected: number;
+  readonly qualifyingP2PBorrowers: readonly PlayerId[];
+  readonly qualifyingManagementFeesEarned: number;
+  readonly connectionStatus: PlayerConnectionStatus;
+  readonly consecutiveAbsentYears: number;
+  readonly activeP2PReceivables: number;
+  readonly activeP2PDebt: number;
   readonly ownEscrowHolds: readonly EscrowHold[];
   readonly ownOrderCoInvestorHolds: readonly EscrowHold[];
   readonly ownSealedBids: readonly SealedBidOrder[];
@@ -233,6 +280,21 @@ export interface PlayerPrivateState {
   readonly ownCoInvestorApprovals: readonly CoInvestorApproval[];
   readonly ownDirectTradeOffers: readonly DirectTradeOffer[];
   readonly ownConditionalConstructionOffers: readonly ConditionalConstructionOffer[];
+  readonly ownP2PLoanOffers: readonly P2PLoanOffer[];
+  readonly ownP2PLoans: readonly P2PLoan[];
+  readonly ownCeoDelegationOffers: readonly CeoDelegationOffer[];
+  readonly ownActiveCeoDelegations: readonly {
+    readonly tileIndex: number;
+    readonly delegation: CeoDelegation;
+  }[];
+  readonly ownRevenueSharingOffers: readonly RevenueSharingOffer[];
+  readonly ownRevenueSharingContracts: readonly RevenueSharingContract[];
+  readonly ownWagerOffers: readonly WagerOffer[];
+  readonly ownWagers: readonly WagerContract[];
+  readonly ownPoliticalPledgeOffers: readonly PoliticalPledgeOffer[];
+  readonly ownPoliticalPledges: readonly PoliticalPledge[];
+  readonly ownSupplyContractOffers: readonly SupplyContractOffer[];
+  readonly ownSupplyContracts: readonly SupplyContract[];
   readonly ownInsurancePolicies: readonly InsurancePolicy[];
   readonly protectedTileIndices: readonly number[];
   readonly actualCityBudget: number | null;
@@ -276,6 +338,49 @@ const PUBLIC_LEDGER_HIDDEN_KINDS = new Set<LedgerEntry['kind']>([
   'conditional_construction_rejected',
   'conditional_construction_cancelled',
   'conditional_construction_signed',
+  'objective_dealt',
+  'objective_selected',
+  'objective_timeout_selection',
+  'p2p_loan_proposed',
+  'p2p_loan_rejected',
+  'p2p_loan_cancelled',
+  'p2p_loan_disbursed',
+  'p2p_loan_received',
+  'p2p_loan_repaid_voluntary',
+  'p2p_loan_repayment_received',
+  'p2p_loan_step8_paid',
+  'p2p_loan_step8_received',
+  'banker_p2p_bonus_paid',
+  'p2p_loan_defaulted',
+  'p2p_collateral_seized',
+  'ceo_delegation_proposed',
+  'ceo_delegation_rejected',
+  'ceo_delegation_cancelled',
+  'ceo_salary_on_loss_charged',
+  'revenue_sharing_proposed',
+  'revenue_sharing_rejected',
+  'revenue_sharing_cancelled',
+  'revenue_sharing_signed',
+  'revenue_sharing_paid',
+  'revenue_sharing_received',
+  'wager_proposed',
+  'wager_rejected',
+  'wager_cancelled',
+  'wager_signed',
+  'wager_settled_paid',
+  'wager_settled_received',
+  'political_pledge_proposed',
+  'political_pledge_rejected',
+  'political_pledge_cancelled',
+  'political_pledge_signed',
+  'political_pledge_fulfilled',
+  'political_pledge_penalty_paid',
+  'political_pledge_penalty_received',
+  'supply_contract_proposed',
+  'supply_contract_rejected',
+  'supply_contract_cancelled',
+  'supply_contract_signed',
+  'supply_contract_settled',
 ]);
 
 /**
@@ -317,6 +422,8 @@ export function buildPublicState(serverState: ServerState): PublicState {
       consecutiveMayorTerms: p.consecutiveMayorTerms,
       antitrustMonitored: p.antitrustMonitored,
       role: p.role,
+      connectionStatus: p.connectionStatus,
+      consecutiveAbsentYears: p.consecutiveAbsentYears,
     };
   }
 
@@ -332,7 +439,16 @@ export function buildPublicState(serverState: ServerState): PublicState {
     totalShares: t.totalShares,
     ownerCEO: t.ownerCEO,
     actingCEO: t.actingCEO,
-    ceoDelegation: t.ceoDelegation ? { ...t.ceoDelegation } : null,
+    // Expose only public management identity and term years on PublicState; bilateral pay,
+    // bonuses, salary guarantees, and spending limits remain private to signatories (W7-R5a).
+    ceoDelegation: t.ceoDelegation
+      ? {
+          ownerId: t.ceoDelegation.ownerId ?? t.ownerCEO,
+          hiredCeo: t.ceoDelegation.hiredCeo,
+          startYear: t.ceoDelegation.startYear ?? null,
+          expiresYear: t.ceoDelegation.expiresYear,
+        }
+      : null,
     // Keep private signed construction contracts hidden from third parties in PublicState until
     // an ownerCEO change makes the active control lock publicly observable (GDD Section 11 / AC16).
     buildContractLockedUntilStep2:
@@ -422,6 +538,19 @@ export function buildPublicState(serverState: ServerState): PublicState {
       ) {
         continue;
       }
+      // Strip private bilateral CEO compensation and spend limits from public ledger (W7-R5a).
+      if (
+        kind === 'ceo_delegation_signed' &&
+        (k === 'offerId' ||
+          k === 'fixedSalary' ||
+          k === 'profitSharePct' ||
+          k === 'bonusThresholdP' ||
+          k === 'bonusAmount' ||
+          k === 'spendLimit' ||
+          k === 'salaryPaidOnLoss')
+      ) {
+        continue;
+      }
       out[k] = v;
     }
     return out;
@@ -431,7 +560,8 @@ export function buildPublicState(serverState: ServerState): PublicState {
     .filter(
       (e) =>
         !PUBLIC_LEDGER_HIDDEN_KINDS.has(e.kind) &&
-        !(e.kind === 'game_initialized' && e.detail.reason === 'scenario_cash_adjustment'),
+        !(e.kind === 'game_initialized' && e.detail.reason === 'scenario_cash_adjustment') &&
+        !(e.kind === 'ceo_fee_paid' && e.detail.salaryPaidOnLoss === true),
     )
     .map((e, idx) => ({
       id: idx + 1,
@@ -487,6 +617,42 @@ export function buildPublicState(serverState: ServerState): PublicState {
       };
     });
 
+  const publicLastMarketReport: MarketSettlementReport | null =
+    serverState.lastMarketReport === null
+      ? null
+      : (() => {
+          const src = serverState.lastMarketReport;
+          const sanitizedTiles: Record<number, MarketSettlementReport['tiles'][number]> = {};
+          const sanitizedPlayerCashDeltas: Record<PlayerId, number> = { ...src.playerCashDeltas };
+          for (const [key, tileRep] of Object.entries(src.tiles)) {
+            const tileIdx = Number(key);
+            const salAmt = tileRep.ceoSalaryOnLossAmount ?? 0;
+            if (salAmt > 0) {
+              if (tileRep.ceoSalaryOnLossPayer) {
+                sanitizedPlayerCashDeltas[tileRep.ceoSalaryOnLossPayer] =
+                  (getOwnValue(sanitizedPlayerCashDeltas, tileRep.ceoSalaryOnLossPayer) ?? 0) +
+                  salAmt;
+              }
+              if (tileRep.ceoFeeRecipient) {
+                sanitizedPlayerCashDeltas[tileRep.ceoFeeRecipient] =
+                  (getOwnValue(sanitizedPlayerCashDeltas, tileRep.ceoFeeRecipient) ?? 0) -
+                  salAmt;
+              }
+            }
+            const {
+              ceoSalaryOnLossPayer: _omitPayer,
+              ceoSalaryOnLossAmount: _omitAmt,
+              ...publicTileRep
+            } = tileRep;
+            sanitizedTiles[tileIdx] = publicTileRep;
+          }
+          return {
+            ...src,
+            tiles: sanitizedTiles,
+            playerCashDeltas: sanitizedPlayerCashDeltas,
+          };
+        })();
+
   return deepCloneAndFreeze({
     config: validateConfig(serverState.config),
     configVersion: serverState.configVersion,
@@ -501,7 +667,24 @@ export function buildPublicState(serverState: ServerState): PublicState {
     playerOrder: [...serverState.playerOrder],
     draftOrder: [...serverState.draftOrder],
     draftCursor: serverState.draftCursor,
+    roleDraftOrder: [...serverState.roleDraftOrder],
+    roleDraftCursor: serverState.roleDraftCursor,
+    availableRoles: [...serverState.availableRoles],
+    objectiveSelectedPlayers:
+      serverState.phase === 'year0_objective_draft'
+        ? serverState.playerOrder.filter(
+            (pid) => getOwnValue(serverState.players, pid)?.secretObjective !== null,
+          )
+        : [],
     tieOrder: [...serverState.tieOrder],
+    activeEvent: getActiveEvent(serverState),
+    previousYearEvent: serverState.config.modules.eventsEnabled
+      ? serverState.previousYearEvent
+      : null,
+    eventHistory: serverState.config.modules.eventsEnabled
+      ? serverState.eventHistory.map((e) => ({ ...e }))
+      : [],
+    disclosedBreachedPledges: serverState.disclosedBreachedPledges.map((d) => ({ ...d })),
     publicPlayers,
     tiles,
     liquidationAuctionsClosed: serverState.liquidationAuctionsClosed,
@@ -532,7 +715,7 @@ export function buildPublicState(serverState: ServerState): PublicState {
     openAntitrustCases,
     struckTilesThisYear: [...serverState.struckTilesThisYear],
     antitrustForcedLots: serverState.antitrustForcedLots.map((l) => ({ ...l })),
-    lastMarketReport: serverState.lastMarketReport,
+    lastMarketReport: publicLastMarketReport,
     lastYearEndAntitrust: serverState.lastYearEndAntitrust,
     lastAnnualSettlementPublic,
     finalScoring: serverState.phase === 'game_over' ? serverState.finalScoring : null,
@@ -614,6 +797,14 @@ export function buildPlayerPrivateState(
     insurancePayoutsReceived: player.insurancePayoutsReceived,
     liquidationLotsBought: player.liquidationLotsBought,
     cumulativeHubRevenue: player.cumulativeHubRevenue,
+    bankerP2PBonusThisYear: player.bankerP2PBonusThisYear,
+    qualifyingP2PInterestCollected: player.qualifyingP2PInterestCollected,
+    qualifyingP2PBorrowers: [...player.qualifyingP2PBorrowers],
+    qualifyingManagementFeesEarned: player.qualifyingManagementFeesEarned,
+    connectionStatus: player.connectionStatus,
+    consecutiveAbsentYears: player.consecutiveAbsentYears,
+    activeP2PReceivables: getPlayerActiveP2PReceivables(serverState, viewerId),
+    activeP2PDebt: getPlayerActiveP2PDebt(serverState, viewerId),
     ownEscrowHolds: serverState.escrowHolds
       .filter((h) => h.playerId === viewerId)
       .map((h) => ({ ...h })),
@@ -652,6 +843,51 @@ export function buildPlayerPrivateState(
     ownConditionalConstructionOffers: serverState.conditionalConstructionOffers
       .filter((o) => o.proposerId === viewerId || o.counterpartyId === viewerId)
       .map((o) => ({ ...o })),
+    ownP2PLoanOffers: serverState.p2pLoanOffers
+      .filter((o) => o.proposerId === viewerId || o.counterpartyId === viewerId)
+      .map((o) => ({ ...o, pledgedCollateral: o.pledgedCollateral.map((c) => ({ ...c })) })),
+    ownP2PLoans: serverState.p2pLoans
+      .filter((l) => l.lenderId === viewerId || l.borrowerId === viewerId)
+      .map((l) => ({ ...l, pledgedCollateral: l.pledgedCollateral.map((c) => ({ ...c })) })),
+    ownCeoDelegationOffers: serverState.ceoDelegationOffers
+      .filter((o) => o.proposerId === viewerId || o.counterpartyId === viewerId)
+      .map((o) => ({ ...o })),
+    ownActiveCeoDelegations: serverState.tiles
+      .filter(
+        (t) =>
+          t.ceoDelegation !== null &&
+          (t.ceoDelegation.ownerId === viewerId ||
+            t.ownerCEO === viewerId ||
+            t.ceoDelegation.hiredCeo === viewerId),
+      )
+      .map((t) => ({
+        tileIndex: t.index,
+        delegation: { ...t.ceoDelegation! },
+      })),
+    ownRevenueSharingOffers: serverState.revenueSharingOffers
+      .filter((o) => o.proposerId === viewerId || o.counterpartyId === viewerId)
+      .map((o) => ({ ...o })),
+    ownRevenueSharingContracts: serverState.revenueSharingContracts
+      .filter((c) => c.payerId === viewerId || c.recipientId === viewerId)
+      .map((c) => ({ ...c })),
+    ownWagerOffers: serverState.wagerOffers
+      .filter((o) => o.proposerId === viewerId || o.counterpartyId === viewerId)
+      .map((o) => ({ ...o, condition: { ...o.condition } })),
+    ownWagers: serverState.wagers
+      .filter((w) => w.proposerId === viewerId || w.counterpartyId === viewerId)
+      .map((w) => ({ ...w, condition: { ...w.condition } })),
+    ownPoliticalPledgeOffers: serverState.politicalPledgeOffers
+      .filter((o) => o.proposerId === viewerId || o.counterpartyId === viewerId)
+      .map((o) => ({ ...o, commitment: { ...o.commitment } })),
+    ownPoliticalPledges: serverState.politicalPledges
+      .filter((p) => p.promisorId === viewerId || p.beneficiaryId === viewerId)
+      .map((p) => ({ ...p, commitment: { ...p.commitment } })),
+    ownSupplyContractOffers: serverState.supplyContractOffers
+      .filter((o) => o.proposerId === viewerId || o.counterpartyId === viewerId)
+      .map((o) => ({ ...o })),
+    ownSupplyContracts: serverState.supplyContracts
+      .filter((c) => c.supplierPartyId === viewerId || c.recipientPartyId === viewerId)
+      .map((c) => ({ ...c })),
     ownInsurancePolicies: serverState.insurancePolicies
       .filter((p) => p.playerId === viewerId)
       .map((p) => ({ ...p })),
@@ -776,6 +1012,59 @@ function reconstructHypotheticalState(
       }
     }
   }
+  // Extend conditional partner funding to open Wave 07 bilateral offers visible to the viewer
+  // without reading rival balances (W7-R6 / AC16).
+  for (const offer of privateState.ownP2PLoanOffers) {
+    if (
+      offer.year === publicState.year &&
+      offer.status === 'open' &&
+      offer.lenderId !== viewerId &&
+      offer.principal > 0
+    ) {
+      conditionalPartnerCash.set(
+        offer.lenderId,
+        (conditionalPartnerCash.get(offer.lenderId) ?? 0) + offer.principal,
+      );
+    }
+  }
+  for (const offer of privateState.ownWagerOffers) {
+    if (offer.year === publicState.year && offer.status === 'open' && offer.stake > 0) {
+      const nonViewer =
+        offer.proposerId !== viewerId ? offer.proposerId : offer.counterpartyId;
+      if (nonViewer !== viewerId) {
+        conditionalPartnerCash.set(
+          nonViewer,
+          (conditionalPartnerCash.get(nonViewer) ?? 0) + offer.stake,
+        );
+      }
+    }
+  }
+  for (const offer of privateState.ownRevenueSharingOffers) {
+    if (
+      offer.year === publicState.year &&
+      offer.status === 'open' &&
+      offer.recipientId !== viewerId &&
+      offer.upfrontPayment > 0
+    ) {
+      conditionalPartnerCash.set(
+        offer.recipientId,
+        (conditionalPartnerCash.get(offer.recipientId) ?? 0) + offer.upfrontPayment,
+      );
+    }
+  }
+  for (const offer of privateState.ownPoliticalPledgeOffers) {
+    if (
+      offer.year === publicState.year &&
+      offer.status === 'open' &&
+      offer.beneficiaryId !== viewerId &&
+      offer.consideration > 0
+    ) {
+      conditionalPartnerCash.set(
+        offer.beneficiaryId,
+        (conditionalPartnerCash.get(offer.beneficiaryId) ?? 0) + offer.consideration,
+      );
+    }
+  }
 
   for (const pid of publicState.playerOrder) {
     const pub = getOwnValue(publicState.publicPlayers, pid)!;
@@ -806,6 +1095,12 @@ function reconstructHypotheticalState(
         role: pub.role,
         secretObjective: privateState.secretObjective,
         objectiveCandidates: [...privateState.objectiveCandidates],
+        bankerP2PBonusThisYear: privateState.bankerP2PBonusThisYear,
+        qualifyingP2PInterestCollected: privateState.qualifyingP2PInterestCollected,
+        qualifyingP2PBorrowers: [...privateState.qualifyingP2PBorrowers],
+        qualifyingManagementFeesEarned: privateState.qualifyingManagementFeesEarned,
+        connectionStatus: privateState.connectionStatus,
+        consecutiveAbsentYears: privateState.consecutiveAbsentYears,
       };
     } else {
       // Rivals have zero hidden cash/debt/order assumptions in the viewer's isolated forecast;
@@ -839,11 +1134,23 @@ function reconstructHypotheticalState(
         role: pub.role,
         secretObjective: null,
         objectiveCandidates: [],
+        bankerP2PBonusThisYear: 0,
+        qualifyingP2PInterestCollected: 0,
+        qualifyingP2PBorrowers: [],
+        qualifyingManagementFeesEarned: 0,
+        connectionStatus: pub.connectionStatus,
+        consecutiveAbsentYears: pub.consecutiveAbsentYears,
       };
     }
   }
 
   const protectedSet = new Set(privateState.protectedTileIndices);
+  const ownActiveDelegationByTile = new Map<number, CeoDelegation>(
+    (privateState.ownActiveCeoDelegations ?? []).map((entry) => [
+      entry.tileIndex,
+      entry.delegation,
+    ]),
+  );
   const viewerLockedContractTiles = new Set(
     privateState.ownConstructionOrders
       .filter(
@@ -851,18 +1158,40 @@ function reconstructHypotheticalState(
       )
       .map((o) => o.tileIndex),
   );
-  const tiles: TileState[] = publicState.tiles.map((t) => ({
-    ...t,
-    shares: { ...t.shares },
-    ceoDelegation: t.ceoDelegation ? { ...t.ceoDelegation } : null,
-    buildContractLockedUntilStep2:
-      t.buildContractLockedUntilStep2 || viewerLockedContractTiles.has(t.index),
-    building: t.building
-      ? { ...t.building, profitHistory: [...t.building.profitHistory] }
-      : null,
-    hubProfitHistory: [...t.hubProfitHistory],
-    securityUntilYear: protectedSet.has(t.index) ? publicState.year : null,
-  }));
+  const tiles: TileState[] = publicState.tiles.map((t) => {
+    const ownDel = ownActiveDelegationByTile.get(t.index);
+    const reconstructedDelegation: CeoDelegation | null = ownDel
+      ? { ...ownDel }
+      : t.ceoDelegation
+        ? {
+            // Third parties observe public management identity only; use neutral zero-pay terms
+            // so unseen bilateral salaries/bonuses never perturb outsider forecasts (W7-R5a / AC16).
+            ...(t.ceoDelegation.ownerId !== null ? { ownerId: t.ceoDelegation.ownerId } : {}),
+            hiredCeo: t.ceoDelegation.hiredCeo,
+            spendLimit: null,
+            ...(t.ceoDelegation.startYear !== null ? { startYear: t.ceoDelegation.startYear } : {}),
+            expiresYear: t.ceoDelegation.expiresYear,
+            fixedSalary: 0,
+            profitShareNumerator: 0,
+            profitShareDenominator: 100,
+            bonusThresholdP: null,
+            bonusAmount: 0,
+            salaryPaidOnLoss: false,
+          }
+        : null;
+    return {
+      ...t,
+      shares: { ...t.shares },
+      ceoDelegation: reconstructedDelegation,
+      buildContractLockedUntilStep2:
+        t.buildContractLockedUntilStep2 || viewerLockedContractTiles.has(t.index),
+      building: t.building
+        ? { ...t.building, profitHistory: [...t.building.profitHistory] }
+        : null,
+      hubProfitHistory: [...t.hubProfitHistory],
+      securityUntilYear: protectedSet.has(t.index) ? publicState.year : null,
+    };
+  });
 
   const snapPlayers: Record<PlayerId, {
     readonly playerId: PlayerId;
@@ -915,7 +1244,13 @@ function reconstructHypotheticalState(
     playerOrder: [...publicState.playerOrder],
     draftOrder: [...publicState.draftOrder],
     draftCursor: publicState.draftCursor,
+    roleDraftOrder: [...publicState.roleDraftOrder],
+    roleDraftCursor: publicState.roleDraftCursor,
+    availableRoles: [...publicState.availableRoles],
     tieOrder: [...publicState.tieOrder],
+    activeEvent: publicState.activeEvent,
+    previousYearEvent: publicState.previousYearEvent,
+    eventHistory: publicState.eventHistory.map((e) => ({ ...e })),
     yearStartSnapshot: publicState.year >= 1 ? syntheticSnapshot : null,
     players,
     tiles,
@@ -929,6 +1264,30 @@ function reconstructHypotheticalState(
     conditionalConstructionOffers: privateState.ownConditionalConstructionOffers.map((o) => ({
       ...o,
     })),
+    p2pLoanOffers: privateState.ownP2PLoanOffers.map((o) => ({
+      ...o,
+      pledgedCollateral: o.pledgedCollateral.map((c) => ({ ...c })),
+    })),
+    p2pLoans: privateState.ownP2PLoans.map((l) => ({
+      ...l,
+      pledgedCollateral: l.pledgedCollateral.map((c) => ({ ...c })),
+    })),
+    ceoDelegationOffers: privateState.ownCeoDelegationOffers.map((o) => ({ ...o })),
+    revenueSharingOffers: privateState.ownRevenueSharingOffers.map((o) => ({ ...o })),
+    revenueSharingContracts: privateState.ownRevenueSharingContracts.map((c) => ({ ...c })),
+    wagerOffers: privateState.ownWagerOffers.map((o) => ({ ...o, condition: { ...o.condition } })),
+    wagers: privateState.ownWagers.map((w) => ({ ...w, condition: { ...w.condition } })),
+    politicalPledgeOffers: privateState.ownPoliticalPledgeOffers.map((o) => ({
+      ...o,
+      commitment: { ...o.commitment },
+    })),
+    politicalPledges: privateState.ownPoliticalPledges.map((p) => ({
+      ...p,
+      commitment: { ...p.commitment },
+    })),
+    disclosedBreachedPledges: publicState.disclosedBreachedPledges.map((d) => ({ ...d })),
+    supplyContractOffers: privateState.ownSupplyContractOffers.map((o) => ({ ...o })),
+    supplyContracts: privateState.ownSupplyContracts.map((c) => ({ ...c })),
     insurancePolicies: privateState.ownInsurancePolicies.map((p) => ({ ...p })),
     phase2LockedBankDebt: null,
     liquidationAuctionsClosed: publicState.liquidationAuctionsClosed,
@@ -1004,6 +1363,7 @@ function reconstructHypotheticalState(
           year: publicState.year,
           playerId: placeholderFiler,
           action: { kind: 'no_confidence' },
+          targetPlayerId: publicState.openNoConfidenceMotion.targetMayorId,
           feePaid: 0,
           holdId: null,
           votes: { ...publicState.openNoConfidenceMotion.votes },
@@ -1028,6 +1388,7 @@ function reconstructHypotheticalState(
             year: publicState.year,
             playerId: placeholderFiler,
             action: { kind: 'antitrust', defendantId: antiCase.defendantId },
+            targetPlayerId: antiCase.defendantId,
             feePaid: 0,
             holdId: null,
             votes: { ...antiCase.votes },
@@ -1152,16 +1513,16 @@ export function previewActions(
       if (act.builderPlayerId !== viewerId) {
         const tile = baseHypothetical.tiles[act.tileIndex];
         if (tile && tile.kind === 'buildable') {
-          const bType = act.action === 'build' ? act.buildingType : tile.building?.type;
-          if (bType && Object.hasOwn(config.buildings, bType)) {
-            const bCfg = config.buildings[bType];
-            const cost =
-              act.action === 'build'
-                ? bCfg.listPrices[0]!
-                : tile.building && tile.building.level < bCfg.maxLevel
-                  ? bCfg.listPrices[tile.building.level]! - bCfg.listPrices[tile.building.level - 1]!
-                  : 0;
-            const builderPart = Math.max(0, cost - act.funderContribution);
+          const eff = getEffectiveConstructionCost(
+            baseHypothetical,
+            tile,
+            act.action,
+            act.buildingType,
+            act.builderPlayerId,
+            config,
+          );
+          if (eff.ok) {
+            const builderPart = Math.max(0, eff.cost - act.funderContribution);
             if (builderPart > 0) {
               candidateRivalFunding.set(
                 act.builderPlayerId,
@@ -1171,6 +1532,30 @@ export function previewActions(
           }
         }
       }
+    } else if (act.type === 'propose_p2p_loan' && act.lenderId !== viewerId && act.principal > 0) {
+      candidateRivalFunding.set(
+        act.lenderId,
+        (candidateRivalFunding.get(act.lenderId) ?? 0) + act.principal,
+      );
+    } else if (act.type === 'propose_revenue_sharing' && act.recipientId !== viewerId && (act.upfrontPayment ?? 0) > 0) {
+      candidateRivalFunding.set(
+        act.recipientId,
+        (candidateRivalFunding.get(act.recipientId) ?? 0) + (act.upfrontPayment ?? 0),
+      );
+    } else if (act.type === 'propose_wager' && act.stake > 0) {
+      const nonViewer =
+        act.proposerId !== viewerId ? act.proposerId : act.counterpartyId;
+      if (nonViewer !== viewerId) {
+        candidateRivalFunding.set(
+          nonViewer,
+          (candidateRivalFunding.get(nonViewer) ?? 0) + act.stake,
+        );
+      }
+    } else if (act.type === 'propose_political_pledge' && act.beneficiaryId !== viewerId && (act.consideration ?? 0) > 0) {
+      candidateRivalFunding.set(
+        act.beneficiaryId,
+        (candidateRivalFunding.get(act.beneficiaryId) ?? 0) + (act.consideration ?? 0),
+      );
     }
   }
   if (candidateRivalFunding.size > 0) {
@@ -1232,13 +1617,14 @@ export function previewActions(
   }
 
   const applyBankerDiscount = config.modules.rolesEnabled && afterPlayer.role === 'banker';
+  const effectiveRateAdj = getEffectiveBaseRateAdjustmentPct(afterBoard, config);
   const estimatedInterest = computeBankInterestDue(
     afterPlayer.bankDebt,
     afterPlayer.creditScore,
     afterBoard.macroState,
     config,
     {
-      rateAdjustmentPct: afterBoard.activePolicyEffects.rateAdjustmentPct,
+      ...(effectiveRateAdj !== 0 ? { rateAdjustmentPct: effectiveRateAdj } : {}),
       applyBankerDiscount,
     },
   );
@@ -1262,8 +1648,8 @@ export function previewActions(
     projectedOwnershipChanges: ownershipChanges,
     assumptions: [
       'Conditional forecast using only public board data and viewer authorized private state',
-      'Excludes unseen opponent sealed bids, construction orders, covert orders, and hidden budgets',
-      'Assumes approved co-investors can fund up to their explicitly authorized unconsumed maxContribution ceilings without inspecting partner wallets',
+      'Excludes unseen opponent sealed bids, construction orders, covert orders, private CEO pay terms, and hidden budgets',
+      'Assumes counterparties in open bilateral offers and unconsumed co-investment approvals visible to the viewer can fund the explicitly named amounts without inspecting rival wallets; actual acceptance rechecks solvency on the server',
       'Shares the exact server resolveMarket computation core',
     ],
   });

@@ -1,26 +1,32 @@
 import {
   COVERT_CONSTANTS,
+  EVENT_CONSTANTS,
   POLITICS_CONSTANTS,
   ceilRatio,
+  ceilRational,
   computeBookValue,
   floorRatio,
   floorRational,
   getInsurancePremium,
   getMinimumSealedBid,
   getOwnValue,
+  mulRational,
   nextInt,
   previewActions,
   rational,
   toSafeNumber,
+  usesWave07Year0Setup,
   type BuildingType,
   type DistrictId,
   type GameCommand,
   type GameConfig,
+  type ObjectiveId,
   type PlayerId,
   type PlayerPrivateState,
   type PolicyTarget,
   type PublicState,
   type PublicTileState,
+  type RoleId,
 } from '../engine/index.ts';
 import type { BotDecisionContext, BotPolicy, BotStepOutput, BotStrategyId } from './types.ts';
 
@@ -201,7 +207,18 @@ function computeViewerMaxDebt(
   let eqDen = 1n;
   for (const tile of pub.tiles) {
     if (tile.kind === 'corner' || tile.totalShares <= 0) continue;
-    const sh = getPlayerSharesOnPublicTile(tile, viewerId);
+    const owned = getPlayerSharesOnPublicTile(tile, viewerId);
+    if (owned <= 0) continue;
+    // Subtract shares actively pledged as collateral on viewer's own P2P loans (Wave 07C).
+    let pledged = 0;
+    for (const loan of priv.ownP2PLoans) {
+      if (loan.status === 'active' && loan.borrowerId === viewerId && !loan.collateralSeized) {
+        for (const lot of loan.pledgedCollateral) {
+          if (lot.tileIndex === tile.index) pledged += lot.shareAmount;
+        }
+      }
+    }
+    const sh = Math.max(0, owned - pledged);
     if (sh <= 0) continue;
     const book = computePublicTileBook(tile, pub.config);
     const num = BigInt(book) * BigInt(sh);
@@ -349,6 +366,140 @@ function scoreYear0Tile(
   return score;
 }
 
+function computePublicEffectiveBuildCost(
+  listCost: number,
+  buildingType: BuildingType,
+  pub: PublicState,
+  viewerRole: RoleId | null,
+): number {
+  let factor = rational(1, 1);
+  if (pub.config.modules.rolesEnabled && viewerRole === 'builder') {
+    factor = mulRational(
+      factor,
+      rational(EVENT_CONSTANTS.builderDiscountNum, EVENT_CONSTANTS.builderDiscountDen),
+    );
+  }
+  const activeEvent = pub.config.modules.eventsEnabled ? pub.activeEvent : null;
+  if (activeEvent === 'materials_price_spike') {
+    factor = mulRational(
+      factor,
+      rational(EVENT_CONSTANTS.materialsPriceSpikeNum, EVENT_CONSTANTS.materialsPriceSpikeDen),
+    );
+  } else if (
+    activeEvent === 'green_construction_subsidy' &&
+    (buildingType === 'P' || buildingType === 'R')
+  ) {
+    factor = mulRational(
+      factor,
+      rational(
+        EVENT_CONSTANTS.greenConstructionSubsidyNum,
+        EVENT_CONSTANTS.greenConstructionSubsidyDen,
+      ),
+    );
+  }
+  if (factor.n === factor.d) return listCost;
+  return toSafeNumber(
+    ceilRational(mulRational(rational(listCost, 1), factor)),
+    'botEffectiveBuildCost',
+  );
+}
+
+const ROLE_PREFERENCES: Readonly<Record<BotStrategyId, readonly RoleId[]>> = Object.freeze({
+  adaptive: ['builder', 'infrastructure_king', 'banker', 'politician', 'shark', 'media_mogul'],
+  industrialist: ['builder', 'infrastructure_king', 'shark', 'banker', 'media_mogul', 'politician'],
+  merchant: ['infrastructure_king', 'builder', 'shark', 'media_mogul', 'banker', 'politician'],
+  credit_financier: ['banker', 'shark', 'builder', 'infrastructure_king', 'politician', 'media_mogul'],
+  civic_politician: ['politician', 'media_mogul', 'infrastructure_king', 'banker', 'builder', 'shark'],
+  conservative: ['banker', 'media_mogul', 'builder', 'infrastructure_king', 'shark', 'politician'],
+});
+
+const OBJECTIVE_PREFERENCES: Readonly<Record<BotStrategyId, readonly ObjectiveId[]>> = Object.freeze({
+  adaptive: [
+    'supply_chain_network',
+    'district_overlord',
+    'transit_tycoon',
+    'wall_street_phantom',
+    'professional_manager',
+    'industrial_king',
+    'green_architect',
+    'city_creditor',
+    'cash_fortress',
+    'recession_hunter',
+    'guardian_of_justice',
+    'supreme_leader',
+  ],
+  industrialist: [
+    'industrial_king',
+    'supply_chain_network',
+    'district_overlord',
+    'transit_tycoon',
+    'recession_hunter',
+    'wall_street_phantom',
+    'city_creditor',
+    'cash_fortress',
+    'professional_manager',
+    'green_architect',
+    'guardian_of_justice',
+    'supreme_leader',
+  ],
+  merchant: [
+    'transit_tycoon',
+    'supply_chain_network',
+    'district_overlord',
+    'wall_street_phantom',
+    'recession_hunter',
+    'cash_fortress',
+    'industrial_king',
+    'green_architect',
+    'city_creditor',
+    'professional_manager',
+    'guardian_of_justice',
+    'supreme_leader',
+  ],
+  credit_financier: [
+    'city_creditor',
+    'recession_hunter',
+    'wall_street_phantom',
+    'district_overlord',
+    'supply_chain_network',
+    'transit_tycoon',
+    'industrial_king',
+    'guardian_of_justice',
+    'professional_manager',
+    'cash_fortress',
+    'green_architect',
+    'supreme_leader',
+  ],
+  civic_politician: [
+    'green_architect',
+    'supreme_leader',
+    'guardian_of_justice',
+    'district_overlord',
+    'professional_manager',
+    'cash_fortress',
+    'transit_tycoon',
+    'supply_chain_network',
+    'city_creditor',
+    'wall_street_phantom',
+    'recession_hunter',
+    'industrial_king',
+  ],
+  conservative: [
+    'cash_fortress',
+    'green_architect',
+    'district_overlord',
+    'city_creditor',
+    'guardian_of_justice',
+    'transit_tycoon',
+    'supply_chain_network',
+    'wall_street_phantom',
+    'professional_manager',
+    'recession_hunter',
+    'industrial_king',
+    'supreme_leader',
+  ],
+});
+
 function buildPolicy(profile: StrategyProfile): BotPolicy {
   return {
     id: profile.id,
@@ -387,6 +538,60 @@ function buildPolicy(profile: StrategyProfile): BotPolicy {
             type: 'year0_draft_land',
             playerId: priv.viewerId,
             tileIndex: bestTile.index,
+          },
+        ],
+        rng,
+      };
+    },
+
+    chooseYear0Role(ctx: BotDecisionContext): BotStepOutput {
+      const { publicState: pub, privateState: priv } = ctx;
+      const rng = ctx.rng;
+      if (pub.phase !== 'year0_role_draft' || pub.availableRoles.length === 0) {
+        return { commands: [], rng };
+      }
+      const prefs = ROLE_PREFERENCES[profile.id];
+      const chosen = prefs.find((r) => pub.availableRoles.includes(r)) ?? pub.availableRoles[0]!;
+      return {
+        commands: [
+          {
+            type: 'year0_select_role',
+            playerId: priv.viewerId,
+            role: chosen,
+          },
+        ],
+        rng,
+      };
+    },
+
+    chooseYear0Objective(ctx: BotDecisionContext): BotStepOutput {
+      const { publicState: pub, privateState: priv } = ctx;
+      const rng = ctx.rng;
+      if (
+        pub.phase !== 'year0_objective_draft' ||
+        priv.secretObjective !== null ||
+        priv.objectiveCandidates.length === 0
+      ) {
+        return { commands: [], rng };
+      }
+      const prefs = OBJECTIVE_PREFERENCES[profile.id];
+      let bestObj = priv.objectiveCandidates[0]!;
+      let bestRank = prefs.indexOf(bestObj);
+      if (bestRank < 0) bestRank = 999;
+      for (const cand of priv.objectiveCandidates) {
+        const rank = prefs.indexOf(cand);
+        const effRank = rank < 0 ? 999 : rank;
+        if (effRank < bestRank) {
+          bestRank = effRank;
+          bestObj = cand;
+        }
+      }
+      return {
+        commands: [
+          {
+            type: 'year0_select_objective',
+            playerId: priv.viewerId,
+            objective: bestObj,
           },
         ],
         rng,
@@ -992,7 +1197,8 @@ function buildPolicy(profile: StrategyProfile): BotPolicy {
             const typesToTry: readonly BuildingType[] =
               pub.year === config.years.totalYears ? ['I', 'R'] : ['R', 'I', 'C', 'P'];
             for (const bType of typesToTry) {
-              const cost = config.buildings[bType].listPrices[0]!;
+              const listCost = config.buildings[bType].listPrices[0]!;
+              const cost = computePublicEffectiveBuildCost(listCost, bType, pub, pubPlayer.role);
               if (freeCash < cost + Math.min(profile.minCashReserve, 80)) continue;
               let preScore =
                 kMult * 60 +
@@ -1026,8 +1232,9 @@ function buildPolicy(profile: StrategyProfile): BotPolicy {
             const bType = tile.building.type;
             const bCfg = config.buildings[bType];
             if (tile.building.level < bCfg.maxLevel) {
-              const cost =
+              const listCost =
                 bCfg.listPrices[tile.building.level]! - bCfg.listPrices[tile.building.level - 1]!;
+              const cost = computePublicEffectiveBuildCost(listCost, bType, pub, pubPlayer.role);
               if (freeCash < cost + Math.min(profile.minCashReserve, 80)) continue;
               const prevProfit = pub.lastMarketReport?.tiles[tile.index]?.profitP ?? 60;
               const preScore =
@@ -1341,6 +1548,222 @@ function buildPolicy(profile: StrategyProfile): BotPolicy {
             });
             freeCash -= COVERT_CONSTANTS.noConfidenceFee;
             ap -= 1;
+          }
+        }
+      }
+
+      return { commands, rng };
+    },
+
+    chooseWave07BilateralActions(ctx: BotDecisionContext): BotStepOutput {
+      const { publicState: pub, privateState: priv } = ctx;
+      let rng = ctx.rng;
+      if (!usesWave07Year0Setup(pub.config) || pub.phase !== 'phase2_negotiation') {
+        return { commands: [], rng };
+      }
+
+      const viewerId = priv.viewerId;
+      const pubPlayer = getOwnValue(pub.publicPlayers, viewerId);
+      if (!pubPlayer) return { commands: [], rng };
+      const commands: GameCommand[] = [];
+      let freeCash = priv.freeCash;
+
+      // 1) Respond to open incoming P2P loan offers (viewer-only private offers).
+      for (const offer of priv.ownP2PLoanOffers) {
+        if (offer.status !== 'open' || offer.counterpartyId !== viewerId) continue;
+        const baseRate = pub.config.macro[pub.macroState].baseRatePct;
+        const rateReasonable = offer.annualInterestRatePct <= baseRate + 6;
+        if (offer.borrowerId === viewerId) {
+          // Verify borrower has unpledged shares covering all collateral lots before accepting.
+          const hasAllCollateral = offer.pledgedCollateral.every((lot) => {
+            const tile = pub.tiles[lot.tileIndex];
+            if (!tile) return false;
+            const owned = getPlayerSharesOnPublicTile(tile, viewerId);
+            let alreadyPledged = 0;
+            for (const loan of priv.ownP2PLoans) {
+              if (loan.status === 'active' && loan.borrowerId === viewerId && !loan.collateralSeized) {
+                for (const cl of loan.pledgedCollateral) {
+                  if (cl.tileIndex === lot.tileIndex) alreadyPledged += cl.shareAmount;
+                }
+              }
+            }
+            let lockedAnti = 0;
+            for (const al of pub.antitrustForcedLots) {
+              if (
+                al.tileIndex === lot.tileIndex &&
+                al.defendantId === viewerId &&
+                al.status === 'pending_auction'
+              ) {
+                lockedAnti += al.sharesLocked;
+              }
+            }
+            return owned - alreadyPledged - lockedAnti >= lot.shareAmount;
+          });
+          if (rateReasonable && hasAllCollateral && freeCash < 900) {
+            commands.push({ type: 'accept_p2p_loan', playerId: viewerId, offerId: offer.id });
+            freeCash += offer.principal;
+          } else {
+            commands.push({ type: 'reject_p2p_loan', playerId: viewerId, offerId: offer.id });
+          }
+        } else if (offer.lenderId === viewerId) {
+          if (freeCash >= offer.principal + profile.minCashReserve + 150) {
+            commands.push({ type: 'accept_p2p_loan', playerId: viewerId, offerId: offer.id });
+            freeCash -= offer.principal;
+          } else {
+            commands.push({ type: 'reject_p2p_loan', playerId: viewerId, offerId: offer.id });
+          }
+        }
+      }
+
+      // 2) Respond to open incoming Priority Supply Contract offers.
+      for (const offer of priv.ownSupplyContractOffers) {
+        if (offer.status !== 'open' || offer.counterpartyId !== viewerId) continue;
+        const unitPrice = offer.annualPrice / Math.max(1, offer.quantity);
+        if (unitPrice >= 20 && unitPrice <= 90) {
+          commands.push({
+            type: 'accept_supply_contract',
+            playerId: viewerId,
+            offerId: offer.id,
+          });
+        } else {
+          commands.push({
+            type: 'reject_supply_contract',
+            playerId: viewerId,
+            offerId: offer.id,
+          });
+        }
+      }
+
+      // 3) Respond to open incoming Revenue Sharing / Wager / Political Pledge offers.
+      for (const offer of priv.ownRevenueSharingOffers) {
+        if (offer.status !== 'open' || offer.counterpartyId !== viewerId) continue;
+        if (offer.upfrontPayment === 0 || freeCash >= offer.upfrontPayment + profile.minCashReserve) {
+          commands.push({
+            type: 'accept_revenue_sharing',
+            playerId: viewerId,
+            offerId: offer.id,
+          });
+        } else {
+          commands.push({
+            type: 'reject_revenue_sharing',
+            playerId: viewerId,
+            offerId: offer.id,
+          });
+        }
+      }
+
+      // 4) Voluntary early repayment of own active P2P debt when cash is abundant in late years.
+      if (pub.year >= pub.config.years.totalYears - 1) {
+        for (const loan of priv.ownP2PLoans) {
+          if (loan.status !== 'active' || loan.borrowerId !== viewerId) continue;
+          const totalDue = loan.remainingPrincipal;
+          if (totalDue > 0 && freeCash >= totalDue + profile.minCashReserve + 100) {
+            commands.push({
+              type: 'repay_p2p_loan',
+              playerId: viewerId,
+              loanId: loan.id,
+              amount: totalDue,
+            });
+            freeCash -= totalDue;
+          }
+        }
+      }
+
+      // 5) Propose a collateralized P2P loan (Banker or cash-rich lender, Years 2..9).
+      const alreadyHasActiveLenderLoan = priv.ownP2PLoans.some(
+        (l) => l.status === 'active' && l.lenderId === viewerId,
+      );
+      const alreadyHasOpenLoanOffer = priv.ownP2PLoanOffers.some(
+        (o) => o.status === 'open' && o.proposerId === viewerId,
+      );
+      if (
+        !alreadyHasActiveLenderLoan &&
+        !alreadyHasOpenLoanOffer &&
+        pub.year >= 2 &&
+        pub.year <= pub.config.years.totalYears - 3 &&
+        freeCash >= 650 + profile.minCashReserve &&
+        (pubPlayer.role === 'banker' ||
+          profile.id === 'credit_financier' ||
+          priv.secretObjective === 'city_creditor')
+      ) {
+        const roll = nextInt(rng, 100);
+        rng = roll.state;
+        if (roll.value < 35) {
+          const candidates = pub.playerOrder.filter((pid) => pid !== viewerId);
+          for (const borrowerId of candidates) {
+            const targetTile = pub.tiles.find(
+              (t) =>
+                t.kind === 'buildable' &&
+                getPlayerSharesOnPublicTile(t, borrowerId) >= 2500 &&
+                !pub.antitrustForcedLots.some(
+                  (al) =>
+                    al.tileIndex === t.index &&
+                    al.defendantId === borrowerId &&
+                    al.status === 'pending_auction',
+                ),
+            );
+            if (!targetTile) continue;
+            const principal = 300;
+            const baseRate = pub.config.macro[pub.macroState].baseRatePct;
+            const ratePct = Math.min(20, Math.max(4, baseRate + 2));
+            commands.push({
+              type: 'propose_p2p_loan',
+              proposerId: viewerId,
+              counterpartyId: borrowerId,
+              lenderId: viewerId,
+              borrowerId,
+              principal,
+              annualInterestRatePct: ratePct,
+              maturityYear: Math.min(pub.config.years.totalYears, pub.year + 2),
+              pledgedCollateral: [{ tileIndex: targetTile.index, shareAmount: 2500 }],
+            });
+            freeCash -= principal;
+            break;
+          }
+        }
+      }
+
+      // 6) Propose a same-district Priority Supply Contract (Factory CEO -> Store CEO, Years 2..10).
+      const hasActiveOrOpenSupply =
+        priv.ownSupplyContracts.some((c) => c.status === 'active' && c.supplierPartyId === viewerId) ||
+        priv.ownSupplyContractOffers.some((o) => o.status === 'open' && o.proposerId === viewerId);
+      if (
+        !hasActiveOrOpenSupply &&
+        pub.year >= 2 &&
+        pub.year <= pub.config.years.totalYears - 2
+      ) {
+        const myFactory = pub.tiles.find(
+          (t) =>
+            t.kind === 'buildable' &&
+            t.actingCEO === viewerId &&
+            t.building?.type === 'I' &&
+            t.district !== null,
+        );
+        if (myFactory) {
+          const rivalStore = pub.tiles.find(
+            (t) =>
+              t.kind === 'buildable' &&
+              t.district === myFactory.district &&
+              t.actingCEO !== null &&
+              t.actingCEO !== viewerId &&
+              t.building?.type === 'C',
+          );
+          if (rivalStore && rivalStore.actingCEO) {
+            const roll = nextInt(rng, 100);
+            rng = roll.state;
+            if (roll.value < 45) {
+              commands.push({
+                type: 'propose_supply_contract',
+                proposerId: viewerId,
+                counterpartyId: rivalStore.actingCEO,
+                supplierTileIndex: myFactory.index,
+                recipientTileIndex: rivalStore.index,
+                quantity: 2,
+                annualPrice: 80,
+                shortfallPenaltyPerUnit: 25,
+                endYear: Math.min(pub.config.years.totalYears, pub.year + 2),
+              });
+            }
           }
         }
       }

@@ -1,6 +1,12 @@
 import { computeTileBookValue, isTileOwned, recomputeAllAttractions } from './map.ts';
 import { compareRational, floorRational, rational, toSafeNumber } from './math.ts';
-import { getOwnValue, getPlayerShares } from './shares.ts';
+import { P2P_CONSTANTS } from './p2p.ts';
+import {
+  getOwnValue,
+  getPlayerActiveP2PDebt,
+  getPlayerActiveP2PReceivables,
+  getPlayerShares,
+} from './shares.ts';
 import { computePlayerNetWorth, resolveBoundConfig } from './state.ts';
 import type {
   FinalScoringReport,
@@ -155,7 +161,8 @@ export function evaluateObjective(
           developedCeoCount++;
         }
       }
-      achieved = player.cash >= 3000 && player.bankDebt === 0 && developedCeoCount >= 4;
+      const totalDebt = player.bankDebt + getPlayerActiveP2PDebt(state, playerId);
+      achieved = player.cash >= 3000 && totalDebt === 0 && developedCeoCount >= 4;
       break;
     }
     case 'supply_chain_network': {
@@ -207,9 +214,14 @@ export function evaluateObjective(
       achieved = player.supremeLeaderQualified;
       break;
     }
-    case 'city_creditor':
+    case 'city_creditor': {
+      achieved =
+        player.qualifyingP2PInterestCollected >= P2P_CONSTANTS.cityCreditorMinInterest &&
+        player.qualifyingP2PBorrowers.length >= P2P_CONSTANTS.cityCreditorMinOpponents;
+      break;
+    }
     case 'professional_manager': {
-      achieved = false;
+      achieved = player.qualifyingManagementFeesEarned >= 600;
       break;
     }
   }
@@ -260,7 +272,16 @@ export function computeFinalScoring(
     }
 
     const finalNetWorth = computePlayerNetWorth(stateWithAttractions, playerId, config).exact;
-    const hasOverdueDebt = player.cash < 0 && player.bankDebt > 0;
+    const validReceivables = getPlayerActiveP2PReceivables(stateWithAttractions, playerId);
+    const totalDebt = player.bankDebt + getPlayerActiveP2PDebt(stateWithAttractions, playerId);
+    const hasOverdueDebt =
+      (player.cash < 0 && totalDebt > 0) ||
+      stateWithAttractions.p2pLoans.some(
+        (l) =>
+          l.borrowerId === playerId &&
+          (l.status === 'defaulted_collateral_seized' || l.status === 'defaulted_written_off') &&
+          l.residualUnpaidDebt > 0,
+      );
     const reducedPenaltyApplies =
       compareRational(finalNetWorth, reducedThreshold) >= 0 && !hasOverdueDebt;
     const chapter11PenaltyPerEvent = reducedPenaltyApplies
@@ -276,8 +297,6 @@ export function computeFinalScoring(
       objectiveBonus = obj.points;
     }
 
-    const validReceivables = 0;
-    const totalDebt = player.bankDebt;
     const legacyScore =
       player.cash +
       propertyValue +

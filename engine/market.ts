@@ -1,9 +1,11 @@
 import { resolveCovertStep3 } from './covert.ts';
+import { getActiveEvent, resolveEffectiveMarketModifiers } from './events.ts';
 import { isTileOwned, recomputeAllAttractions } from './map.ts';
 import {
   addRational,
   allocateHamiltonBigInt,
   ceilRatio,
+  ceilRational,
   compareRational,
   divRational,
   floorRatio,
@@ -37,6 +39,7 @@ import type {
   PlayerAntitrustStatus,
   PlayerId,
   Rational,
+  SupplyContractDeliveryReport,
   TileMarketReport,
   TileState,
 } from './types.ts';
@@ -271,6 +274,12 @@ export function resolveMarket(
   const macro = config.macro[state.macroState];
   const mCfg = config.market;
   const tiles = recomputeAllAttractions(state.tiles, config);
+  const activeEvent = getActiveEvent(state, config);
+  const effectiveModifiers = resolveEffectiveMarketModifiers(
+    { ...state, tiles },
+    config,
+    modifiers,
+  );
 
   const hubSurplusShare = rational(
     mCfg.hubSurplusShareNumerator,
@@ -343,7 +352,7 @@ export function resolveMarket(
       else if (tile.building.type === 'P') pTiles.push(tile);
     }
 
-    const npcLabor = modifiers?.overrideNpcLabor ?? dCfg.npcLabor;
+    const npcLabor = effectiveModifiers?.overrideNpcLabor ?? dCfg.npcLabor;
     let laborSupBig = BigInt(npcLabor);
     for (const r of rTiles) {
       laborSupBig += BigInt(config.buildings.R.laborSupply[r.building!.level - 1]!);
@@ -426,13 +435,21 @@ export function resolveMarket(
       d.laborDemand.n === 0n ? ONE : minRational(ONE, divRational(fulfilled, d.laborDemand));
   }
 
-  // Step 4.1.2 & 4.1.3: Factory production, local deliveries, inter-district goods transport, NPC goods.
+  // Step 4.1.2: Factory production, priority supply contracts BEFORE spot market, then local/import/NPC spot allocation.
   const factoryProdByTile = new Map<number, Rational>();
+  const remainingFactorySupply = new Map<number, Rational>();
+  const factoryContractDelivered = new Map<number, Rational>();
   const factoryLocalDeliveredByTile = new Map<number, Rational>();
   const factoryExportedByTile = new Map<number, Rational>();
+  const factorySellThroughByTile = new Map<number, Rational>();
 
-  let totalGoodsOffer = ZERO;
-  let totalGoodsNeed = ZERO;
+  const storeNeedByTile = new Map<number, Rational>();
+  const remainingStoreDemand = new Map<number, Rational>();
+  const storeContractDelivered = new Map<number, Rational>();
+  const storeGoodsFactorByTile = new Map<number, Rational>();
+  const storeSpotFractionByTile = new Map<number, Rational>();
+  const tileSupplyContractNetCash = new Map<number, number>();
+  const supplyContractDeliveries: SupplyContractDeliveryReport[] = [];
 
   for (const d of districtWorkMap.values()) {
     let prodSum = ZERO;
@@ -440,28 +457,164 @@ export function resolveMarket(
       const outBase = config.buildings.I.goodsOutput[iTile.building!.level - 1]!;
       const prod = mulRational(rational(outBase, 1), d.laborFactor);
       factoryProdByTile.set(iTile.index, prod);
+      remainingFactorySupply.set(iTile.index, prod);
+      factoryContractDelivered.set(iTile.index, ZERO);
       prodSum = addRational(prodSum, prod);
     }
     d.factoryProduction = prodSum;
 
     let storeDemInt = 0;
     for (const cTile of d.cTiles) {
-      storeDemInt += config.buildings.C.goodsNeed[cTile.building!.level - 1]!;
+      const need = config.buildings.C.goodsNeed[cTile.building!.level - 1]!;
+      storeNeedByTile.set(cTile.index, rational(need, 1));
+      remainingStoreDemand.set(cTile.index, rational(need, 1));
+      storeContractDelivered.set(cTile.index, ZERO);
+      storeDemInt += need;
     }
     d.storeDemand = rational(storeDemInt, 1);
+  }
 
-    d.localFactoryToStores = minRational(d.factoryProduction, d.storeDemand);
+  // Priority supply contracts resolved strictly before spot market in deterministic signing order (GDD 4.1.2 & 4.1.5).
+  const activeSupplyContracts = state.supplyContracts
+    .filter(
+      (c) => c.status === 'active' && c.startYear <= state.year && c.endYear >= state.year,
+    )
+    .sort((a, b) =>
+      a.startYear !== b.startYear
+        ? a.startYear - b.startYear
+        : a.signedOrder !== b.signedOrder
+          ? a.signedOrder - b.signedOrder
+          : a.id < b.id
+            ? -1
+            : a.id > b.id
+              ? 1
+              : 0,
+    );
+
+  for (const sc of activeSupplyContracts) {
+    const supTile = tiles[sc.supplierTileIndex];
+    const recTile = tiles[sc.recipientTileIndex];
+    const supAlive = supTile !== undefined && supTile.kind === 'buildable' && supTile.building?.type === 'I';
+    const recAlive = recTile !== undefined && recTile.kind === 'buildable' && recTile.building?.type === 'C';
+    const crossDistrict =
+      supTile !== undefined && recTile !== undefined && supTile.district !== recTile.district;
+    const hubsConnected =
+      !crossDistrict ||
+      (supTile?.district != null &&
+        recTile?.district != null &&
+        districtWorkMap.get(supTile.district)!.hubActive &&
+        districtWorkMap.get(recTile.district)!.hubActive);
+    const contractedQty = rational(sc.quantity, 1);
+
+    let delivered = ZERO;
+    let shortfall = ZERO;
+    let grossPayment = 0;
+    let shortfallPenalty = 0;
+
+    if (!recAlive) {
+      // Recipient store no longer stands; no delivery or seller penalty.
+      delivered = ZERO;
+      shortfall = ZERO;
+    } else if (!supAlive || !hubsConnected) {
+      // Supplier factory demolished or cross-district hub link unavailable: full shortfall.
+      delivered = ZERO;
+      shortfall = contractedQty;
+      shortfallPenalty =
+        sc.shortfallPenaltyPerUnit > 0
+          ? toSafeNumber(
+              ceilRational(mulRational(shortfall, rational(sc.shortfallPenaltyPerUnit, 1))),
+              `supplyPenalty(${sc.id})`,
+            )
+          : 0;
+    } else {
+      const availSup = remainingFactorySupply.get(sc.supplierTileIndex) ?? ZERO;
+      const availDem = remainingStoreDemand.get(sc.recipientTileIndex) ?? ZERO;
+      const targetQty = minRational(contractedQty, availDem);
+      delivered = minRational(targetQty, availSup);
+
+      remainingFactorySupply.set(sc.supplierTileIndex, subRational(availSup, delivered));
+      remainingStoreDemand.set(sc.recipientTileIndex, subRational(availDem, delivered));
+      factoryContractDelivered.set(
+        sc.supplierTileIndex,
+        addRational(factoryContractDelivered.get(sc.supplierTileIndex) ?? ZERO, delivered),
+      );
+      storeContractDelivered.set(
+        sc.recipientTileIndex,
+        addRational(storeContractDelivered.get(sc.recipientTileIndex) ?? ZERO, delivered),
+      );
+
+      shortfall = maxRational(ZERO, subRational(targetQty, delivered));
+      if (delivered.n > 0n && sc.annualPrice > 0) {
+        grossPayment = toSafeNumber(
+          floorRational(mulRational(rational(sc.annualPrice, 1), divRational(delivered, contractedQty))),
+          `supplyPayment(${sc.id})`,
+        );
+      }
+      if (shortfall.n > 0n && sc.shortfallPenaltyPerUnit > 0) {
+        shortfallPenalty = toSafeNumber(
+          ceilRational(mulRational(shortfall, rational(sc.shortfallPenaltyPerUnit, 1))),
+          `supplyPenalty(${sc.id})`,
+        );
+      }
+    }
+
+    const netTransfer = grossPayment - shortfallPenalty;
+    if (netTransfer !== 0) {
+      tileSupplyContractNetCash.set(
+        sc.supplierTileIndex,
+        (tileSupplyContractNetCash.get(sc.supplierTileIndex) ?? 0) + netTransfer,
+      );
+      tileSupplyContractNetCash.set(
+        sc.recipientTileIndex,
+        (tileSupplyContractNetCash.get(sc.recipientTileIndex) ?? 0) - netTransfer,
+      );
+    }
+
+    supplyContractDeliveries.push({
+      contractId: sc.id,
+      supplierTileIndex: sc.supplierTileIndex,
+      recipientTileIndex: sc.recipientTileIndex,
+      contractedQty: sc.quantity,
+      deliveredQty: detachRational(delivered),
+      shortfallQty: detachRational(shortfall),
+      grossPayment,
+      shortfallPenalty,
+      netTransfer,
+      crossDistrict,
+      hubsConnected,
+    });
+  }
+
+  // Step 4.1.3: Spot market allocation strictly on remaining factory supply and remaining store demand.
+  const remProdByDistrict = new Map<DistrictId, Rational>();
+  const remStoreDemByDistrict = new Map<DistrictId, Rational>();
+  let totalGoodsOffer = ZERO;
+  let totalGoodsNeed = ZERO;
+
+  for (const d of districtWorkMap.values()) {
+    let remProdSum = ZERO;
     for (const iTile of d.iTiles) {
-      const prod = factoryProdByTile.get(iTile.index)!;
+      remProdSum = addRational(remProdSum, remainingFactorySupply.get(iTile.index) ?? ZERO);
+    }
+    let remDemSum = ZERO;
+    for (const cTile of d.cTiles) {
+      remDemSum = addRational(remDemSum, remainingStoreDemand.get(cTile.index) ?? ZERO);
+    }
+    remProdByDistrict.set(d.districtId, remProdSum);
+    remStoreDemByDistrict.set(d.districtId, remDemSum);
+
+    d.localFactoryToStores = minRational(remProdSum, remDemSum);
+    for (const iTile of d.iTiles) {
+      const remSup = remainingFactorySupply.get(iTile.index) ?? ZERO;
       const localDel =
-        d.factoryProduction.n > 0n
-          ? mulRational(d.localFactoryToStores, divRational(prod, d.factoryProduction))
+        remProdSum.n > 0n
+          ? mulRational(d.localFactoryToStores, divRational(remSup, remProdSum))
           : ZERO;
       factoryLocalDeliveredByTile.set(iTile.index, localDel);
     }
 
-    const remSurplus = subRational(d.factoryProduction, d.localFactoryToStores);
-    const remShortage = subRational(d.storeDemand, d.localFactoryToStores);
+    const remSurplus = subRational(remProdSum, d.localFactoryToStores);
+    const remShortage = subRational(remDemSum, d.localFactoryToStores);
 
     d.goodsOffer = d.hubActive ? mulRational(remSurplus, hubSurplusShare) : ZERO;
     d.goodsImportNeed = d.hubActive ? remShortage : ZERO;
@@ -475,10 +628,12 @@ export function resolveMarket(
   for (const d of districtWorkMap.values()) {
     const dCfg = config.map.districts.find((cfg) => cfg.id === d.districtId)!;
     const npcSupplyCap = rational(
-      BigInt(modifiers?.overrideNpcGoodsSupply ?? dCfg.npcGoodsSupply),
+      BigInt(effectiveModifiers?.overrideNpcGoodsSupply ?? dCfg.npcGoodsSupply),
       1n,
     );
     const npcDemandCap = rational(dCfg.npcGoodsDemand, 1);
+    const remProdSum = remProdByDistrict.get(d.districtId) ?? ZERO;
+    const remDemSum = remStoreDemByDistrict.get(d.districtId) ?? ZERO;
 
     d.goodsExported =
       totalGoodsOffer.n > 0n && d.goodsOffer.n > 0n
@@ -490,23 +645,45 @@ export function resolveMarket(
         : ZERO;
 
     for (const iTile of d.iTiles) {
-      const prod = factoryProdByTile.get(iTile.index)!;
+      const remSup = remainingFactorySupply.get(iTile.index) ?? ZERO;
       const exp =
-        d.factoryProduction.n > 0n && d.goodsExported.n > 0n
-          ? mulRational(d.goodsExported, divRational(prod, d.factoryProduction))
+        remProdSum.n > 0n && d.goodsExported.n > 0n
+          ? mulRational(d.goodsExported, divRational(remSup, remProdSum))
           : ZERO;
       factoryExportedByTile.set(iTile.index, exp);
     }
 
     const shortageAfterImport = subRational(
-      subRational(d.storeDemand, d.localFactoryToStores),
+      subRational(remDemSum, d.localFactoryToStores),
       d.goodsImported,
     );
     d.npcGoodsToStores = minRational(npcSupplyCap, maxRational(ZERO, shortageAfterImport));
 
-    const totalStoreDelivered = addRational(
+    const districtSpotDeliveredToStores = addRational(
       addRational(d.localFactoryToStores, d.goodsImported),
       d.npcGoodsToStores,
+    );
+
+    let districtContractDeliveredToStores = ZERO;
+    for (const cTile of d.cTiles) {
+      const needC = storeNeedByTile.get(cTile.index) ?? ZERO;
+      const remDemC = remainingStoreDemand.get(cTile.index) ?? ZERO;
+      const contractDelC = storeContractDelivered.get(cTile.index) ?? ZERO;
+      districtContractDeliveredToStores = addRational(districtContractDeliveredToStores, contractDelC);
+      const spotDelC =
+        remDemSum.n > 0n
+          ? mulRational(districtSpotDeliveredToStores, divRational(remDemC, remDemSum))
+          : ZERO;
+      const totalDelC = addRational(contractDelC, spotDelC);
+      const gfC = needC.n === 0n ? ONE : minRational(ONE, divRational(totalDelC, needC));
+      const spotFracC = totalDelC.n > 0n ? divRational(spotDelC, totalDelC) : ZERO;
+      storeGoodsFactorByTile.set(cTile.index, gfC);
+      storeSpotFractionByTile.set(cTile.index, spotFracC);
+    }
+
+    const totalStoreDelivered = addRational(
+      districtContractDeliveredToStores,
+      districtSpotDeliveredToStores,
     );
     d.goodsFactor =
       d.storeDemand.n === 0n
@@ -514,7 +691,7 @@ export function resolveMarket(
         : minRational(ONE, divRational(totalStoreDelivered, d.storeDemand));
 
     const surplusAfterExport = subRational(
-      subRational(d.factoryProduction, d.localFactoryToStores),
+      subRational(remProdSum, d.localFactoryToStores),
       d.goodsExported,
     );
     d.npcGoodsBoughtFromFactories = minRational(
@@ -522,9 +699,32 @@ export function resolveMarket(
       maxRational(ZERO, surplusAfterExport),
     );
 
+    let districtContractDeliveredFromFactories = ZERO;
+    for (const iTile of d.iTiles) {
+      const prodI = factoryProdByTile.get(iTile.index) ?? ZERO;
+      const remSupI = remainingFactorySupply.get(iTile.index) ?? ZERO;
+      const contractDelI = factoryContractDelivered.get(iTile.index) ?? ZERO;
+      districtContractDeliveredFromFactories = addRational(
+        districtContractDeliveredFromFactories,
+        contractDelI,
+      );
+      const localSpotI = factoryLocalDeliveredByTile.get(iTile.index) ?? ZERO;
+      const expSpotI = factoryExportedByTile.get(iTile.index) ?? ZERO;
+      const npcSoldI =
+        remProdSum.n > 0n && d.npcGoodsBoughtFromFactories.n > 0n
+          ? mulRational(d.npcGoodsBoughtFromFactories, divRational(remSupI, remProdSum))
+          : ZERO;
+      const totalSoldI = addRational(
+        addRational(contractDelI, localSpotI),
+        addRational(expSpotI, npcSoldI),
+      );
+      const stI = prodI.n === 0n ? ZERO : minRational(ONE, divRational(totalSoldI, prodI));
+      factorySellThroughByTile.set(iTile.index, stI);
+    }
+
     const totalFactorySold = addRational(
-      addRational(d.localFactoryToStores, d.goodsExported),
-      d.npcGoodsBoughtFromFactories,
+      addRational(districtContractDeliveredFromFactories, d.localFactoryToStores),
+      addRational(d.goodsExported, d.npcGoodsBoughtFromFactories),
     );
     d.sellThrough =
       d.factoryProduction.n === 0n
@@ -552,8 +752,8 @@ export function resolveMarket(
     const dCfg = config.map.districts.find((cfg) => cfg.id === districtId)!;
     const baseCap = config.buildings[bType].baseCap[tile.building!.level - 1]!;
     const distK = rational(dCfg.kNumerator, dCfg.kDenominator);
-    let distPol = modifiers?.districtPolicyMultipliers?.[districtId] ?? ONE;
-    let typePol = modifiers?.buildingPolicyMultipliers?.[bType] ?? ONE;
+    let distPol = effectiveModifiers?.districtPolicyMultipliers?.[districtId] ?? ONE;
+    let typePol = effectiveModifiers?.buildingPolicyMultipliers?.[bType] ?? ONE;
 
     const sub = state.activePolicyEffects.subsidyTarget;
     if (sub !== null) {
@@ -572,7 +772,7 @@ export function resolveMarket(
       }
     }
 
-    const capEvt = modifiers?.tileCapacityEventMultipliers?.[tile.index] ?? ONE;
+    const capEvt = effectiveModifiers?.tileCapacityEventMultipliers?.[tile.index] ?? ONE;
     return mulRational(
       mulRational(
         mulRational(rational(baseCap, 1), macroMultForType(bType)),
@@ -608,16 +808,17 @@ export function resolveMarket(
       cityEconomicRevenue += rev;
     }
 
-    // Industrial I base revenue.
+    // Industrial I base revenue (using per-factory sellThrough when supply contracts exist).
     const iBaseFloor = rational(mCfg.industrialBaseFloorNumerator, mCfg.industrialBaseDenominator);
     const iBaseSell = rational(mCfg.industrialBaseSellNumerator, mCfg.industrialBaseDenominator);
-    const sellMult = addRational(iBaseFloor, mulRational(iBaseSell, d.sellThrough));
 
     for (const iTile of d.iTiles) {
       const D = computeDesignCap(iTile, 'I', d.districtId);
       designCapByTile.set(iTile.index, D);
       cityDesignCapacity = addRational(cityDesignCapacity, D);
 
+      const tileSellThrough = factorySellThroughByTile.get(iTile.index) ?? d.sellThrough;
+      const sellMult = addRational(iBaseFloor, mulRational(iBaseSell, tileSellThrough));
       const rawRev = toSafeNumber(
         floorRational(mulRational(mulRational(D, d.laborFactor), sellMult)),
         `revI(${iTile.index})`,
@@ -640,7 +841,7 @@ export function resolveMarket(
       sumILevels += iTile.building!.level;
     }
 
-    const penaltyStep = modifiers?.climateSummitActive
+    const penaltyStep = effectiveModifiers?.climateSummitActive
       ? mCfg.pollutionPenaltyClimateSummitNumerator
       : mCfg.pollutionPenaltyPerILevelNumerator;
     const pollutionMult = maxRational(
@@ -651,7 +852,7 @@ export function resolveMarket(
       ),
     );
     const macroDemandMult = rational(macro.demandNumerator, macro.denominator);
-    const demandEvtMult = modifiers?.districtDemandEventMultipliers?.[d.districtId] ?? ONE;
+    const demandEvtMult = effectiveModifiers?.districtDemandEventMultipliers?.[d.districtId] ?? ONE;
     d.purchasingPower = toSafeNumber(
       floorRational(
         mulRational(
@@ -662,7 +863,7 @@ export function resolveMarket(
       `purchasingPower(${d.districtId})`,
     );
 
-    // Commercial C exact-rational water-filling by weight W subject to cap E.
+    // Commercial C exact-rational water-filling by weight W subject to cap E (using per-store GF).
     interface CSlot {
       readonly tileIndex: number;
       readonly E: number;
@@ -675,6 +876,7 @@ export function resolveMarket(
       designCapByTile.set(cTile.index, D);
       cityDesignCapacity = addRational(cityDesignCapacity, D);
 
+      const tileGF = storeGoodsFactorByTile.get(cTile.index) ?? d.goodsFactor;
       const capFactor = maxRational(
         rational(mCfg.commercialCapFloorNumerator, mCfg.commercialDenominator),
         rational(
@@ -683,7 +885,7 @@ export function resolveMarket(
         ),
       );
       const E = toSafeNumber(
-        floorRational(mulRational(mulRational(D, d.goodsFactor), capFactor)),
+        floorRational(mulRational(mulRational(D, tileGF), capFactor)),
         `storeCapE(${cTile.index})`,
       );
       if (E <= 0) {
@@ -741,7 +943,7 @@ export function resolveMarket(
       }
     }
 
-    // Collect Commercial spot fees (15% ceil per store when no supply contracts exist).
+    // Collect Commercial spot fees: ceil(15% * retail revenue * spotFraction) per GDD Section 4.2.
     let districtSpotFees = 0;
     for (const cTile of d.cTiles) {
       const rawRevC = preFeeRevByTile.get(cTile.index) ?? 0;
@@ -750,7 +952,19 @@ export function resolveMarket(
         preFeeRevByTile.set(cTile.index, revC);
       }
       cityEconomicRevenue += revC;
-      const fee = revC > 0 ? ceilRatio(revC * mCfg.spotFeeNumerator, mCfg.spotFeeDenominator) : 0;
+      const spotFrac = storeSpotFractionByTile.get(cTile.index) ?? ONE;
+      const fee =
+        revC > 0 && spotFrac.n > 0n
+          ? toSafeNumber(
+              ceilRational(
+                mulRational(
+                  rational(revC * mCfg.spotFeeNumerator, mCfg.spotFeeDenominator),
+                  spotFrac,
+                ),
+              ),
+              `spotFee(${cTile.index})`,
+            )
+          : 0;
       spotFeePaidByTile.set(cTile.index, fee);
       districtSpotFees += fee;
     }
@@ -968,6 +1182,78 @@ export function resolveMarket(
     playerPrestigeDeltas[pid] = (getOwnValue(playerPrestigeDeltas, pid) ?? 0) + delta;
   };
 
+  // Shared CEO compensation helper covering operating buildings, vacant/demolished plots,
+  // and owned Hubs uniformly (GDD Sections 3.2 & 6, W7-R2).
+  const resolveTileCeoCompensation = (
+    tile: TileState,
+    profitP: number,
+    allowSelfManagedFee: boolean,
+  ): {
+    readonly ceoFee: number;
+    readonly ceoFeeRecipient: PlayerId | null;
+    readonly ceoSalaryOnLossPayer: PlayerId | null;
+    readonly ceoSalaryOnLossAmount: number;
+  } => {
+    let ceoFee = 0;
+    let ceoFeeRecipient: PlayerId | null = null;
+    let ceoSalaryOnLossPayer: PlayerId | null = null;
+    let ceoSalaryOnLossAmount = 0;
+
+    const isHiredDelegated =
+      tile.ceoDelegation !== null &&
+      tile.actingCEO !== null &&
+      tile.actingCEO === tile.ceoDelegation.hiredCeo &&
+      tile.actingCEO !== tile.ownerCEO;
+
+    if (profitP > 0 && tile.ownerCEO !== null) {
+      if (isHiredDelegated && tile.ceoDelegation !== null) {
+        const fixed = Math.max(0, tile.ceoDelegation.fixedSalary ?? 0);
+        const shareNum = tile.ceoDelegation.profitShareNumerator ?? 0;
+        const shareDen = tile.ceoDelegation.profitShareDenominator ?? 100;
+        const variable = shareNum > 0 ? floorRatio(profitP * shareNum, shareDen) : 0;
+        const bonus =
+          tile.ceoDelegation.bonusThresholdP != null &&
+          (tile.ceoDelegation.bonusAmount ?? 0) > 0 &&
+          profitP >= tile.ceoDelegation.bonusThresholdP
+            ? tile.ceoDelegation.bonusAmount!
+            : 0;
+        ceoFee = Math.min(profitP, fixed + variable + bonus);
+        ceoFeeRecipient = tile.actingCEO;
+        // If signed delegation guarantees fixedSalary above operating profit, the contracting
+        // owner funds the difference directly without charging minority shareholders.
+        if (tile.ceoDelegation.salaryPaidOnLoss === true && fixed > profitP) {
+          const payer = tile.ceoDelegation.ownerId ?? tile.ownerCEO;
+          if (payer !== null && payer !== tile.actingCEO) {
+            ceoSalaryOnLossPayer = payer;
+            ceoSalaryOnLossAmount = fixed - profitP;
+          }
+        }
+      } else if (allowSelfManagedFee) {
+        ceoFee = floorRatio(
+          profitP * mCfg.ceoSelfManagedFeeNumerator,
+          mCfg.ceoSelfManagedFeeDenominator,
+        );
+        ceoFeeRecipient = tile.actingCEO;
+      }
+    } else if (
+      isHiredDelegated &&
+      tile.ceoDelegation !== null &&
+      tile.ceoDelegation.salaryPaidOnLoss === true &&
+      (tile.ceoDelegation.fixedSalary ?? 0) > 0
+    ) {
+      // Honor explicit salaryPaidOnLoss delegation guarantee on zero-profit or loss tiles
+      // (including vacant/demolished plots and inactive Hubs).
+      const payer = tile.ceoDelegation.ownerId ?? tile.ownerCEO;
+      if (payer !== null && payer !== tile.actingCEO) {
+        ceoFeeRecipient = tile.actingCEO;
+        ceoSalaryOnLossPayer = payer;
+        ceoSalaryOnLossAmount = tile.ceoDelegation.fixedSalary!;
+      }
+    }
+
+    return { ceoFee, ceoFeeRecipient, ceoSalaryOnLossPayer, ceoSalaryOnLossAmount };
+  };
+
   for (const tile of tiles) {
     if (tile.kind === 'corner') continue;
 
@@ -977,36 +1263,37 @@ export function resolveMarket(
       const profitP = hubTotal;
       let ceoFee = 0;
       let ceoFeeRecipient: PlayerId | null = null;
+      let ceoSalaryOnLossPayer: PlayerId | null = null;
+      let ceoSalaryOnLossAmount = 0;
       let bankRetainedProfit = 0;
       const shareholderCashDeltas: Record<PlayerId, number> = {};
 
-      if (d.hubActive && profitP > 0) {
-        if (tile.ownerCEO === null) {
-          bankRetainedProfit = profitP;
-        } else {
-          if (tile.ceoDelegation !== null && tile.actingCEO !== tile.ownerCEO) {
-            const fixed = Math.max(0, tile.ceoDelegation.fixedSalary ?? 0);
-            const shareNum = tile.ceoDelegation.profitShareNumerator ?? 0;
-            const shareDen = tile.ceoDelegation.profitShareDenominator ?? 100;
-            const variable = shareNum > 0 ? floorRatio(profitP * shareNum, shareDen) : 0;
-            ceoFee = Math.min(profitP, fixed + variable);
-            ceoFeeRecipient = tile.actingCEO;
+      if (isTileOwned(tile)) {
+        const comp = resolveTileCeoCompensation(tile, profitP, d.hubActive);
+        ceoFee = comp.ceoFee;
+        ceoFeeRecipient = comp.ceoFeeRecipient;
+        ceoSalaryOnLossPayer = comp.ceoSalaryOnLossPayer;
+        ceoSalaryOnLossAmount = comp.ceoSalaryOnLossAmount;
+
+        if (ceoSalaryOnLossAmount > 0 && ceoSalaryOnLossPayer && ceoFeeRecipient !== null) {
+          addPlayerCash(ceoSalaryOnLossPayer, -ceoSalaryOnLossAmount);
+          addPlayerCash(ceoFeeRecipient, ceoSalaryOnLossAmount);
+        }
+
+        if (d.hubActive && profitP > 0) {
+          if (tile.ownerCEO === null) {
+            bankRetainedProfit = profitP;
           } else {
-            ceoFee = floorRatio(
-              profitP * mCfg.ceoSelfManagedFeeNumerator,
-              mCfg.ceoSelfManagedFeeDenominator,
-            );
-            ceoFeeRecipient = tile.actingCEO;
-          }
-          if (ceoFee > 0 && ceoFeeRecipient !== null) {
-            addPlayerCash(ceoFeeRecipient, ceoFee);
-          }
-          const distributable = profitP - ceoFee;
-          const split = allocateAcrossShareholders(distributable, tile, state.tieOrder);
-          bankRetainedProfit = split.bankAmount;
-          for (const [pid, amt] of Object.entries(split.playerAmounts)) {
-            shareholderCashDeltas[pid] = amt;
-            addPlayerCash(pid, amt);
+            if (ceoFee > 0 && ceoFeeRecipient !== null) {
+              addPlayerCash(ceoFeeRecipient, ceoFee);
+            }
+            const distributable = profitP - ceoFee;
+            const split = allocateAcrossShareholders(distributable, tile, state.tieOrder);
+            bankRetainedProfit = split.bankAmount;
+            for (const [pid, amt] of Object.entries(split.playerAmounts)) {
+              shareholderCashDeltas[pid] = amt;
+              addPlayerCash(pid, amt);
+            }
           }
         }
       }
@@ -1032,6 +1319,9 @@ export function resolveMarket(
         profitP,
         ceoFee,
         ceoFeeRecipient,
+        ...(ceoSalaryOnLossAmount > 0
+          ? { ceoSalaryOnLossPayer, ceoSalaryOnLossAmount }
+          : {}),
         shareholderCashDeltas,
         bankRetainedProfit,
         parkPrestigeAwarded: {},
@@ -1041,6 +1331,41 @@ export function resolveMarket(
 
     // Buildable tile.
     if (tile.building === null) {
+      // Handle vacant/demolished plots: honor signed salaryPaidOnLoss CEO delegation guarantees
+      // and any residual supply contract penalty transfers (W7-R2).
+      const supplyNet = tileSupplyContractNetCash.get(tile.index) ?? 0;
+      const shareholderCashDeltas: Record<PlayerId, number> = {};
+      let bankRetainedProfit = 0;
+      let ceoFee = 0;
+      let ceoFeeRecipient: PlayerId | null = null;
+      let ceoSalaryOnLossPayer: PlayerId | null = null;
+      let ceoSalaryOnLossAmount = 0;
+
+      if (isTileOwned(tile)) {
+        const comp = resolveTileCeoCompensation(tile, supplyNet, false);
+        ceoFee = comp.ceoFee;
+        ceoFeeRecipient = comp.ceoFeeRecipient;
+        ceoSalaryOnLossPayer = comp.ceoSalaryOnLossPayer;
+        ceoSalaryOnLossAmount = comp.ceoSalaryOnLossAmount;
+
+        if (ceoFee > 0 && ceoFeeRecipient !== null) {
+          addPlayerCash(ceoFeeRecipient, ceoFee);
+        }
+        if (ceoSalaryOnLossAmount > 0 && ceoSalaryOnLossPayer && ceoFeeRecipient !== null) {
+          addPlayerCash(ceoSalaryOnLossPayer, -ceoSalaryOnLossAmount);
+          addPlayerCash(ceoFeeRecipient, ceoSalaryOnLossAmount);
+        }
+
+        const distributable = supplyNet > 0 ? supplyNet - ceoFee : supplyNet;
+        if (distributable !== 0) {
+          const split = allocateAcrossShareholders(distributable, tile, state.tieOrder);
+          bankRetainedProfit = split.bankAmount;
+          for (const [pid, amt] of Object.entries(split.playerAmounts)) {
+            shareholderCashDeltas[pid] = amt;
+            addPlayerCash(pid, amt);
+          }
+        }
+      }
       tileReports[tile.index] = {
         tileIndex: tile.index,
         kind: 'buildable',
@@ -1056,14 +1381,18 @@ export function resolveMarket(
         hubBaseFee: 0,
         hubTransportFee: 0,
         postFeeRevenue: 0,
+        ...(supplyNet !== 0 ? { supplyContractNetCash: supplyNet } : {}),
         maintenance: 0,
         adminRatePct: 0,
         adminFee: 0,
-        profitP: 0,
-        ceoFee: 0,
-        ceoFeeRecipient: null,
-        shareholderCashDeltas: {},
-        bankRetainedProfit: 0,
+        profitP: supplyNet,
+        ceoFee,
+        ceoFeeRecipient,
+        ...(ceoSalaryOnLossAmount > 0
+          ? { ceoSalaryOnLossPayer, ceoSalaryOnLossAmount }
+          : {}),
+        shareholderCashDeltas,
+        bankRetainedProfit,
         parkPrestigeAwarded: {},
       };
       continue;
@@ -1121,31 +1450,26 @@ export function resolveMarket(
         ? ceilRatio(postFeeRevenue * adminRatePct, mCfg.adminFeeDenominator)
         : 0;
 
-    const profitP = postFeeRevenue - maintenance - adminFee;
+    const supplyContractNetCash = tileSupplyContractNetCash.get(tile.index) ?? 0;
+    const profitP = postFeeRevenue + supplyContractNetCash - maintenance - adminFee;
 
-    let ceoFee = 0;
-    let ceoFeeRecipient: PlayerId | null = null;
+    const comp = resolveTileCeoCompensation(tile, profitP, true);
+    const ceoFee = comp.ceoFee;
+    const ceoFeeRecipient = comp.ceoFeeRecipient;
+    const ceoSalaryOnLossPayer = comp.ceoSalaryOnLossPayer;
+    const ceoSalaryOnLossAmount = comp.ceoSalaryOnLossAmount;
     let bankRetainedProfit = 0;
     const shareholderCashDeltas: Record<PlayerId, number> = {};
+
+    if (ceoSalaryOnLossAmount > 0 && ceoSalaryOnLossPayer && ceoFeeRecipient !== null) {
+      addPlayerCash(ceoSalaryOnLossPayer, -ceoSalaryOnLossAmount);
+      addPlayerCash(ceoFeeRecipient, ceoSalaryOnLossAmount);
+    }
 
     if (profitP > 0) {
       if (tile.ownerCEO === null) {
         bankRetainedProfit = profitP;
       } else {
-        if (tile.ceoDelegation !== null && tile.actingCEO !== tile.ownerCEO) {
-          const fixed = Math.max(0, tile.ceoDelegation.fixedSalary ?? 0);
-          const shareNum = tile.ceoDelegation.profitShareNumerator ?? 0;
-          const shareDen = tile.ceoDelegation.profitShareDenominator ?? 100;
-          const variable = shareNum > 0 ? floorRatio(profitP * shareNum, shareDen) : 0;
-          ceoFee = Math.min(profitP, fixed + variable);
-          ceoFeeRecipient = tile.actingCEO;
-        } else {
-          ceoFee = floorRatio(
-            profitP * mCfg.ceoSelfManagedFeeNumerator,
-            mCfg.ceoSelfManagedFeeDenominator,
-          );
-          ceoFeeRecipient = tile.actingCEO;
-        }
         if (ceoFee > 0 && ceoFeeRecipient !== null) {
           addPlayerCash(ceoFeeRecipient, ceoFee);
         }
@@ -1158,7 +1482,6 @@ export function resolveMarket(
         }
       }
     } else if (profitP < 0) {
-      // No 10% CEO fee on loss; allocate loss across shareholders by Hamilton (negating abs).
       if (tile.ownerCEO === null) {
         bankRetainedProfit = profitP;
       } else {
@@ -1171,6 +1494,9 @@ export function resolveMarket(
       }
     }
 
+    const tileGF = storeGoodsFactorByTile.get(tile.index);
+    const tileSpotFrac = storeSpotFractionByTile.get(tile.index);
+    const tileST = factorySellThroughByTile.get(tile.index);
     tileReports[tile.index] = {
       tileIndex: tile.index,
       kind: 'buildable',
@@ -1186,12 +1512,19 @@ export function resolveMarket(
       hubBaseFee: 0,
       hubTransportFee: 0,
       postFeeRevenue,
+      ...(supplyContractNetCash !== 0 ? { supplyContractNetCash } : {}),
+      ...(tileGF ? { storeGoodsFactor: detachRational(tileGF) } : {}),
+      ...(tileSpotFrac ? { storeSpotFraction: detachRational(tileSpotFrac) } : {}),
+      ...(tileST ? { factorySellThrough: detachRational(tileST) } : {}),
       maintenance,
       adminRatePct,
       adminFee,
       profitP,
       ceoFee,
       ceoFeeRecipient,
+      ...(ceoSalaryOnLossAmount > 0
+        ? { ceoSalaryOnLossPayer, ceoSalaryOnLossAmount }
+        : {}),
       shareholderCashDeltas,
       bankRetainedProfit,
       parkPrestigeAwarded,
@@ -1245,10 +1578,12 @@ export function resolveMarket(
   return {
     year: state.year,
     macroState: state.macroState,
+    ...(activeEvent !== null ? { activeEvent } : {}),
     cityEconomicRevenue,
     cityDesignCapacity: detachRational(cityDesignCapacity),
     districts,
     tiles: tileReports,
+    ...(supplyContractDeliveries.length > 0 ? { supplyContractDeliveries } : {}),
     adminManagedCounts,
     adminRatesPct,
     playerCashDeltas,
@@ -1312,10 +1647,12 @@ export function evaluatePortfolioMarketImpact(
     if (!bTile && !aTile) continue;
 
     const bCash =
-      (bTile?.ceoFeeRecipient === playerId ? bTile.ceoFee : 0) +
+      (bTile?.ceoFeeRecipient === playerId ? bTile.ceoFee + (bTile.ceoSalaryOnLossAmount ?? 0) : 0) -
+      (bTile?.ceoSalaryOnLossPayer === playerId ? (bTile.ceoSalaryOnLossAmount ?? 0) : 0) +
       (bTile ? (getOwnValue(bTile.shareholderCashDeltas, playerId) ?? 0) : 0);
     const aCash =
-      (aTile?.ceoFeeRecipient === playerId ? aTile.ceoFee : 0) +
+      (aTile?.ceoFeeRecipient === playerId ? aTile.ceoFee + (aTile.ceoSalaryOnLossAmount ?? 0) : 0) -
+      (aTile?.ceoSalaryOnLossPayer === playerId ? (aTile.ceoSalaryOnLossAmount ?? 0) : 0) +
       (aTile ? (getOwnValue(aTile.shareholderCashDeltas, playerId) ?? 0) : 0);
 
     if (bCash !== 0 || aCash !== 0) {
@@ -1470,6 +1807,33 @@ export function settleMarketAndDistribution(
     entries.push(appended.entry);
   }
 
+  // Log priority supply contract deliveries cleanly if any settled in Step 5.
+  if (report.supplyContractDeliveries && report.supplyContractDeliveries.length > 0) {
+    for (const del of report.supplyContractDeliveries) {
+      const supEntry = appendLedger(next, {
+        step: 'step5_supply_contracts',
+        kind: 'supply_contract_settled',
+        playerId: null,
+        tileIndex: del.supplierTileIndex,
+        detail: {
+          contractId: del.contractId,
+          supplierTileIndex: del.supplierTileIndex,
+          recipientTileIndex: del.recipientTileIndex,
+          contractedQty: del.contractedQty,
+          deliveredQty: del.deliveredQty,
+          shortfallQty: del.shortfallQty,
+          grossPayment: del.grossPayment,
+          shortfallPenalty: del.shortfallPenalty,
+          netTransfer: del.netTransfer,
+          crossDistrict: del.crossDistrict,
+          hubsConnected: del.hubsConnected,
+        },
+      });
+      next = supEntry.state;
+      entries.push(supEntry.entry);
+    }
+  }
+
   // Steps 6 & 7: Record tile profit history P, pay CEO compensation, and distribute dividends/losses.
   for (const tile of next.tiles) {
     const tr = report.tiles[tile.index];
@@ -1477,7 +1841,10 @@ export function settleMarketAndDistribution(
 
     const isActiveTile =
       (tile.kind === 'buildable' && tile.building !== null) ||
-      (tile.kind === 'hub' && isTileOwned(tile));
+      (tile.kind === 'hub' && isTileOwned(tile)) ||
+      (tr.supplyContractNetCash ?? 0) !== 0 ||
+      tr.ceoFee > 0 ||
+      (tr.ceoSalaryOnLossAmount ?? 0) > 0;
     if (!isActiveTile) continue;
 
     // Record P in profitHistory before CEO compensation (buildings and owned hubs).
@@ -1527,6 +1894,7 @@ export function settleMarketAndDistribution(
     next = settledEntry.state;
     entries.push(settledEntry.entry);
 
+    const totalManagerComp = tr.ceoFee + (tr.ceoSalaryOnLossAmount ?? 0);
     if (tr.ceoFee > 0 && tr.ceoFeeRecipient !== null) {
       next = updatePlayer(next, tr.ceoFeeRecipient, (p) => ({
         ...p,
@@ -1542,6 +1910,61 @@ export function settleMarketAndDistribution(
       });
       next = feeEntry.state;
       entries.push(feeEntry.entry);
+    }
+
+    if (
+      (tr.ceoSalaryOnLossAmount ?? 0) > 0 &&
+      tr.ceoSalaryOnLossPayer &&
+      tr.ceoFeeRecipient !== null
+    ) {
+      const salAmt = tr.ceoSalaryOnLossAmount!;
+      next = updatePlayer(next, tr.ceoSalaryOnLossPayer, (p) => ({
+        ...p,
+        cash: p.cash - salAmt,
+      }));
+      const paySalEntry = appendLedger(next, {
+        step: 'step7_profit_distribution',
+        kind: 'ceo_salary_on_loss_charged',
+        playerId: tr.ceoSalaryOnLossPayer,
+        tileIndex: tile.index,
+        cashDelta: -salAmt,
+        detail: { hiredCeo: tr.ceoFeeRecipient, amount: salAmt },
+      });
+      next = paySalEntry.state;
+      entries.push(paySalEntry.entry);
+
+      next = updatePlayer(next, tr.ceoFeeRecipient, (p) => ({
+        ...p,
+        cash: p.cash + salAmt,
+      }));
+      const recvSalEntry = appendLedger(next, {
+        step: 'step7_profit_distribution',
+        kind: 'ceo_fee_paid',
+        playerId: tr.ceoFeeRecipient,
+        tileIndex: tile.index,
+        cashDelta: salAmt,
+        detail: { profitP: tr.profitP, ceoFee: salAmt, salaryPaidOnLoss: true },
+      });
+      next = recvSalEntry.state;
+      entries.push(recvSalEntry.entry);
+    }
+
+    // Track qualifying management fees for Professional Manager objective (GDD Section 10):
+    // fees from CEO delegation OR management fees on tiles where manager owns < 50% shares.
+    if (totalManagerComp > 0 && tr.ceoFeeRecipient !== null) {
+      const isHiredDelegation =
+        tile.ceoDelegation !== null &&
+        tile.actingCEO === tile.ceoDelegation.hiredCeo &&
+        tile.actingCEO !== tile.ownerCEO;
+      const ownsUnderHalf =
+        tile.totalShares > 0 &&
+        2n * BigInt(getPlayerShares(tile, tr.ceoFeeRecipient)) < BigInt(tile.totalShares);
+      if (isHiredDelegation || ownsUnderHalf) {
+        next = updatePlayer(next, tr.ceoFeeRecipient, (p) => ({
+          ...p,
+          qualifyingManagementFeesEarned: p.qualifyingManagementFeesEarned + totalManagerComp,
+        }));
+      }
     }
 
     for (const pid of next.playerOrder) {

@@ -451,6 +451,57 @@ textarea:focus {
 .macro-overheat { background: #78350f; color: #fde68a; }
 .macro-recession { background: #881337; color: #fda4af; }
 
+.event-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #4c1d95;
+  border: 1px solid #a855f7;
+  color: #f3e8ff;
+}
+
+.role-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.choice-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  background: #101929;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.choice-card:hover:not(:disabled) {
+  border-color: var(--cyan);
+  background: #17253e;
+}
+
+.choice-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.conn-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+.conn-connected { background: #065f46; color: #a7f3d0; }
+.conn-disconnected { background: #7f1d1d; color: #fecaca; }
+.conn-adaptive_takeover { background: #78350f; color: #fde68a; }
+
 .heat-meter {
   display: flex;
   align-items: center;

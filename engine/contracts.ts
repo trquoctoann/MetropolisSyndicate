@@ -1,11 +1,13 @@
 import { computePlayerMaxDebt } from './banking.ts';
 import {
   applyActingCeoChange,
-  getConstructionCost,
+  getEffectiveConstructionCost,
   submitConstructionOrder,
 } from './construction.ts';
 import { isTileOwned } from './map.ts';
 import {
+  getAvailableUnpledgedShares,
+  getLockedAntitrustSharesOnTile,
   getOwnValue,
   getPlayerShares,
   normalizeSharesRecord,
@@ -43,32 +45,19 @@ export function getLockedAntitrustShares(
   tileIndex: number,
   playerId: PlayerId,
 ): number {
-  let locked = 0;
-  for (const lot of state.antitrustForcedLots) {
-    if (
-      lot.tileIndex === tileIndex &&
-      lot.defendantId === playerId &&
-      lot.status === 'pending_auction'
-    ) {
-      locked += lot.sharesLocked;
-    }
-  }
-  return locked;
+  return getLockedAntitrustSharesOnTile(state, tileIndex, playerId);
 }
 
 /**
- * Unrestricted shares available for voluntary direct transfer by a player on a tile.
+ * Unrestricted shares available for voluntary direct transfer by a player on a tile
+ * (free of both pending antitrust locks and active P2P collateral pledges).
  */
 export function getUnrestrictedPlayerShares(
   state: GameState,
   tileIndex: number,
   playerId: PlayerId,
 ): number {
-  const tile = state.tiles[tileIndex];
-  if (!tile || tile.kind === 'corner' || !isTileOwned(tile)) return 0;
-  const owned = getPlayerShares(tile, playerId);
-  const locked = getLockedAntitrustShares(state, tileIndex, playerId);
-  return Math.max(0, owned - locked);
+  return getAvailableUnpledgedShares(state, tileIndex, playerId);
 }
 
 function buildPostTradeTile(
@@ -224,20 +213,33 @@ export function proposeDirectTrade(
     };
   }
 
-  const unrestricted = getUnrestrictedPlayerShares(state, input.tileIndex, input.sellerId);
-  if (unrestricted < input.shareAmount) {
+  // Validate public antitrust share lock for either proposer, and private P2P pledge locks
+  // ONLY when the seller is the proposer so a buyer cannot probe the seller's private P2P loans (AC16).
+  const publicUnrestricted = Math.max(
+    0,
+    getPlayerShares(tile, input.sellerId) - getLockedAntitrustShares(state, input.tileIndex, input.sellerId),
+  );
+  const checkedAvailable =
+    input.proposerId === input.sellerId
+      ? getUnrestrictedPlayerShares(state, input.tileIndex, input.sellerId)
+      : publicUnrestricted;
+  if (checkedAvailable < input.shareAmount) {
     return {
       ok: false,
       error: {
         code: 'INSUFFICIENT_UNRESTRICTED_SHARES',
-        message: `Seller "${input.sellerId}" has ${unrestricted} unrestricted shares on tile ${input.tileIndex} (requested ${input.shareAmount})`,
+        message: `Seller "${input.sellerId}" has ${checkedAvailable} unrestricted shares on tile ${input.tileIndex} (requested ${input.shareAmount})`,
       },
       state,
     };
   }
 
   // Validate only the proposer's own private constraints to prevent counterparty balance probing.
-  if (input.proposerId === input.buyerId && getFreeCash(proposer) < input.cashPrice) {
+  if (
+    input.proposerId === input.buyerId &&
+    input.cashPrice > 0 &&
+    getFreeCash(proposer) < input.cashPrice
+  ) {
     return {
       ok: false,
       error: {
@@ -405,18 +407,22 @@ export function acceptDirectTrade(
 
   const unrestricted = getUnrestrictedPlayerShares(state, offer.tileIndex, offer.sellerId);
   if (unrestricted < offer.shareAmount) {
+    const shareMsg =
+      offer.sellerId === input.playerId
+        ? `Seller "${offer.sellerId}" has ${unrestricted} unrestricted shares on tile ${offer.tileIndex} (required ${offer.shareAmount})`
+        : `Counterparty "${offer.sellerId}" does not have ${offer.shareAmount} unencumbered shares available on tile ${offer.tileIndex} for trade "${offer.id}"`;
     return {
       ok: false,
       error: {
         code: 'INSUFFICIENT_UNRESTRICTED_SHARES',
-        message: `Seller "${offer.sellerId}" has ${unrestricted} unrestricted shares on tile ${offer.tileIndex} (required ${offer.shareAmount})`,
+        message: shareMsg,
       },
       state,
     };
   }
 
   const buyer = getOwnValue(state.players, offer.buyerId)!;
-  if (getFreeCash(buyer) < offer.cashPrice) {
+  if (offer.cashPrice > 0 && getFreeCash(buyer) < offer.cashPrice) {
     // Only disclose exact available cash to the buyer themselves; withhold counterparty wallet balance (W6-R5).
     const buyerMsg =
       offer.buyerId === input.playerId
@@ -860,7 +866,14 @@ export function proposeConditionalConstruction(
     };
   }
 
-  const costInfo = getConstructionCost(tile, input.action, input.buildingType, config);
+  const costInfo = getEffectiveConstructionCost(
+    state,
+    tile,
+    input.action,
+    input.buildingType,
+    input.builderPlayerId,
+    config,
+  );
   if (!costInfo.ok || costInfo.resolvedType === null) {
     return {
       ok: false,
@@ -928,7 +941,8 @@ export function proposeConditionalConstruction(
       };
     }
     const builderShortfall = totalCost - input.funderContribution;
-    if (getFreeCash(proposer) < builderShortfall) {
+    // Only require free cash when the builder actually owes a positive shortfall (W7-R3a).
+    if (builderShortfall > 0 && getFreeCash(proposer) < builderShortfall) {
       return {
         ok: false,
         error: {

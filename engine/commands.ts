@@ -1,4 +1,27 @@
 import {
+  acceptCeoDelegation,
+  acceptPoliticalPledge,
+  acceptRevenueSharing,
+  acceptSupplyContract,
+  acceptWager,
+  cancelCeoDelegation,
+  cancelPoliticalPledge,
+  cancelRevenueSharing,
+  cancelSupplyContract,
+  cancelWager,
+  proposeCeoDelegation,
+  proposePoliticalPledge,
+  proposeRevenueSharing,
+  proposeSupplyContract,
+  proposeWager,
+  rejectCeoDelegation,
+  rejectPoliticalPledge,
+  rejectRevenueSharing,
+  rejectSupplyContract,
+  rejectWager,
+  terminateCeoDelegation,
+} from './advanced-contracts.ts';
+import {
   resolveLiquidationAuctions,
   resolveSealedAuction,
   submitLiquidationBid,
@@ -27,9 +50,26 @@ import {
   voteAntitrust,
   voteNoConfidence,
 } from './covert.ts';
-import { handleYear0DraftLand, handleYear0DraftLandTimeout } from './draft.ts';
+import {
+  ALL_OBJECTIVE_IDS,
+  ALL_ROLE_IDS,
+  handleYear0DraftLand,
+  handleYear0DraftLandTimeout,
+  handleYear0SelectObjective,
+  handleYear0SelectObjectiveTimeout,
+  handleYear0SelectRole,
+  handleYear0SelectRoleTimeout,
+} from './draft.ts';
+import { ALL_EVENT_IDS } from './events.ts';
 import { settleMarketAndDistribution } from './market.ts';
 import { rational } from './math.ts';
+import {
+  acceptP2PLoan,
+  cancelP2PLoan,
+  proposeP2PLoan,
+  rejectP2PLoan,
+  repayP2PLoan,
+} from './p2p.ts';
 import {
   closeVetoWindow,
   inspectEmbezzlementLog,
@@ -39,7 +79,15 @@ import {
   voteVeto,
 } from './politics.ts';
 import { resolveYearEnd } from './settlement.ts';
-import { appendLedger, resolveBoundConfig, transitionToYear, updatePlayer } from './state.ts';
+import { getOwnValue } from './shares.ts';
+import {
+  appendLedger,
+  disconnectPlayer,
+  reconnectPlayer,
+  resolveBoundConfig,
+  transitionToYear,
+  updatePlayer,
+} from './state.ts';
 import type {
   AnnualSettlementReport,
   BuildingType,
@@ -50,17 +98,24 @@ import type {
   ConstructionActionKind,
   CovertActionInput,
   DistrictId,
+  EventId,
   FinalScoringReport,
   GameCommand,
   GameConfig,
   GameState,
   LedgerEntry,
+  MacroState,
   MarketModifiers,
   MarketSettlementReport,
   MayorDecreeInput,
+  ObjectiveId,
   PlayerId,
+  PledgedShareLot,
+  PoliticalPledgeCommitment,
   Rational,
+  RoleId,
   SettleYearOptions,
+  WagerCondition,
   YearEndOptions,
 } from './types.ts';
 
@@ -105,7 +160,37 @@ const PHASE2_ACTION_COMMAND_TYPES: ReadonlySet<GameCommand['type']> = new Set<Ga
   'accept_conditional_construction',
   'reject_conditional_construction',
   'cancel_conditional_construction',
+  'propose_p2p_loan',
+  'accept_p2p_loan',
+  'reject_p2p_loan',
+  'cancel_p2p_loan',
+  'repay_p2p_loan',
+  'propose_ceo_delegation',
+  'accept_ceo_delegation',
+  'reject_ceo_delegation',
+  'cancel_ceo_delegation',
+  'terminate_ceo_delegation',
+  'propose_revenue_sharing',
+  'accept_revenue_sharing',
+  'reject_revenue_sharing',
+  'cancel_revenue_sharing',
+  'propose_wager',
+  'accept_wager',
+  'reject_wager',
+  'cancel_wager',
+  'propose_political_pledge',
+  'accept_political_pledge',
+  'reject_political_pledge',
+  'cancel_political_pledge',
+  'propose_supply_contract',
+  'accept_supply_contract',
+  'reject_supply_contract',
+  'cancel_supply_contract',
+  'disconnect_player',
+  'reconnect_player',
 ]);
+
+const VALID_MACRO_STATES: readonly MacroState[] = ['recovery', 'boom', 'overheat', 'recession'];
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -562,7 +647,11 @@ export function validateAndCloneCommand(
       };
     }
 
-    case 'year0_draft_land_timeout': {
+    case 'year0_draft_land_timeout':
+    case 'year0_select_role_timeout':
+    case 'year0_select_objective_timeout':
+    case 'disconnect_player':
+    case 'reconnect_player': {
       const extra = findUnexpectedKey(raw, ['type', 'playerId']);
       if (extra !== null) {
         return {
@@ -580,6 +669,34 @@ export function validateAndCloneCommand(
         ok: true,
         command: { type, playerId: raw.playerId },
       };
+    }
+
+    case 'year0_select_role': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'role']);
+      if (extra !== null) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` } };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` } };
+      }
+      if (typeof raw.role !== 'string' || !ALL_ROLE_IDS.includes(raw.role as RoleId)) {
+        return { ok: false, error: { code: 'INVALID_ROLE', message: `${type}.role must be a valid RoleId` } };
+      }
+      return { ok: true, command: { type, playerId: raw.playerId, role: raw.role as RoleId } };
+    }
+
+    case 'year0_select_objective': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'objective']);
+      if (extra !== null) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` } };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` } };
+      }
+      if (typeof raw.objective !== 'string' || !ALL_OBJECTIVE_IDS.includes(raw.objective as ObjectiveId)) {
+        return { ok: false, error: { code: 'INVALID_OBJECTIVE_CHOICE', message: `${type}.objective must be a valid ObjectiveId` } };
+      }
+      return { ok: true, command: { type, playerId: raw.playerId, objective: raw.objective as ObjectiveId } };
     }
 
     case 'set_auto_fund_limit': {
@@ -1402,7 +1519,25 @@ export function validateAndCloneCommand(
     case 'cancel_direct_trade':
     case 'accept_conditional_construction':
     case 'reject_conditional_construction':
-    case 'cancel_conditional_construction': {
+    case 'cancel_conditional_construction':
+    case 'accept_p2p_loan':
+    case 'reject_p2p_loan':
+    case 'cancel_p2p_loan':
+    case 'accept_ceo_delegation':
+    case 'reject_ceo_delegation':
+    case 'cancel_ceo_delegation':
+    case 'accept_revenue_sharing':
+    case 'reject_revenue_sharing':
+    case 'cancel_revenue_sharing':
+    case 'accept_wager':
+    case 'reject_wager':
+    case 'cancel_wager':
+    case 'accept_political_pledge':
+    case 'reject_political_pledge':
+    case 'cancel_political_pledge':
+    case 'accept_supply_contract':
+    case 'reject_supply_contract':
+    case 'cancel_supply_contract': {
       const extra = findUnexpectedKey(raw, ['type', 'playerId', 'offerId']);
       if (extra !== null) {
         return {
@@ -1425,6 +1560,449 @@ export function validateAndCloneCommand(
           type,
           playerId: raw.playerId,
           offerId: raw.offerId,
+        },
+      };
+    }
+
+    case 'propose_p2p_loan': {
+      const extra = findUnexpectedKey(raw, [
+        'type',
+        'proposerId',
+        'counterpartyId',
+        'lenderId',
+        'borrowerId',
+        'principal',
+        'annualInterestRatePct',
+        'maturityYear',
+        'pledgedCollateral',
+      ]);
+      if (extra !== null) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` } };
+      }
+      if (
+        !isNonEmptyString(raw.proposerId) ||
+        !isNonEmptyString(raw.counterpartyId) ||
+        !isNonEmptyString(raw.lenderId) ||
+        !isNonEmptyString(raw.borrowerId)
+      ) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires valid party strings` } };
+      }
+      if (!isSafeInt(raw.principal) || !isSafeInt(raw.annualInterestRatePct) || !isSafeInt(raw.maturityYear)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires safe integers for principal, annualInterestRatePct, maturityYear` } };
+      }
+      let pledgedCollateral: PledgedShareLot[] | undefined;
+      if (raw.pledgedCollateral !== undefined) {
+        if (!Array.isArray(raw.pledgedCollateral)) {
+          return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.pledgedCollateral must be an array` } };
+        }
+        pledgedCollateral = [];
+        for (let i = 0; i < raw.pledgedCollateral.length; i++) {
+          const item = raw.pledgedCollateral[i];
+          if (!isPlainRecord(item)) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.pledgedCollateral[${i}] must be an object` } };
+          }
+          const subExtra = findUnexpectedKey(item, ['tileIndex', 'shareAmount']);
+          if (subExtra !== null || !isSafeInt(item.tileIndex) || !isSafeInt(item.shareAmount)) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.pledgedCollateral[${i}] requires safe integer tileIndex and shareAmount` } };
+          }
+          pledgedCollateral.push({ tileIndex: normInt(item.tileIndex), shareAmount: normInt(item.shareAmount) });
+        }
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          proposerId: raw.proposerId,
+          counterpartyId: raw.counterpartyId,
+          lenderId: raw.lenderId,
+          borrowerId: raw.borrowerId,
+          principal: normInt(raw.principal),
+          annualInterestRatePct: normInt(raw.annualInterestRatePct),
+          maturityYear: normInt(raw.maturityYear),
+          ...(pledgedCollateral !== undefined ? { pledgedCollateral } : {}),
+        },
+      };
+    }
+
+    case 'repay_p2p_loan': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'loanId', 'amount']);
+      if (extra !== null) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` } };
+      }
+      if (!isNonEmptyString(raw.playerId) || !isNonEmptyString(raw.loanId) || !isSafeInt(raw.amount)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires playerId, loanId, and safe integer amount` } };
+      }
+      return { ok: true, command: { type, playerId: raw.playerId, loanId: raw.loanId, amount: normInt(raw.amount) } };
+    }
+
+    case 'propose_ceo_delegation': {
+      const extra = findUnexpectedKey(raw, [
+        'type',
+        'proposerId',
+        'counterpartyId',
+        'ownerId',
+        'hiredCeo',
+        'tileIndex',
+        'expiresYear',
+        'fixedSalary',
+        'profitSharePct',
+        'bonusThresholdP',
+        'bonusAmount',
+        'spendLimit',
+        'salaryPaidOnLoss',
+      ]);
+      if (extra !== null) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` } };
+      }
+      if (
+        !isNonEmptyString(raw.proposerId) ||
+        !isNonEmptyString(raw.counterpartyId) ||
+        !isNonEmptyString(raw.ownerId) ||
+        !isNonEmptyString(raw.hiredCeo)
+      ) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires valid party strings` } };
+      }
+      if (
+        !isSafeInt(raw.tileIndex) ||
+        !isSafeInt(raw.expiresYear) ||
+        !isSafeInt(raw.fixedSalary) ||
+        !isSafeInt(raw.profitSharePct)
+      ) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires safe integer terms` } };
+      }
+      if (raw.bonusThresholdP !== undefined && raw.bonusThresholdP !== null && !isSafeInt(raw.bonusThresholdP)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.bonusThresholdP must be null or safe integer` } };
+      }
+      if (raw.bonusAmount !== undefined && !isSafeInt(raw.bonusAmount)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.bonusAmount must be safe integer` } };
+      }
+      if (raw.spendLimit !== undefined && raw.spendLimit !== null && !isSafeInt(raw.spendLimit)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.spendLimit must be null or safe integer` } };
+      }
+      if (raw.salaryPaidOnLoss !== undefined && typeof raw.salaryPaidOnLoss !== 'boolean') {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.salaryPaidOnLoss must be boolean` } };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          proposerId: raw.proposerId,
+          counterpartyId: raw.counterpartyId,
+          ownerId: raw.ownerId,
+          hiredCeo: raw.hiredCeo,
+          tileIndex: normInt(raw.tileIndex),
+          expiresYear: normInt(raw.expiresYear),
+          fixedSalary: normInt(raw.fixedSalary),
+          profitSharePct: normInt(raw.profitSharePct),
+          ...(raw.bonusThresholdP !== undefined
+            ? { bonusThresholdP: raw.bonusThresholdP === null ? null : normInt(raw.bonusThresholdP) }
+            : {}),
+          ...(raw.bonusAmount !== undefined ? { bonusAmount: normInt(raw.bonusAmount) } : {}),
+          ...(raw.spendLimit !== undefined
+            ? { spendLimit: raw.spendLimit === null ? null : normInt(raw.spendLimit) }
+            : {}),
+          ...(raw.salaryPaidOnLoss !== undefined ? { salaryPaidOnLoss: raw.salaryPaidOnLoss } : {}),
+        },
+      };
+    }
+
+    case 'terminate_ceo_delegation': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'tileIndex']);
+      if (extra !== null) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` } };
+      }
+      if (!isNonEmptyString(raw.playerId) || !isSafeInt(raw.tileIndex)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires playerId and safe integer tileIndex` } };
+      }
+      return { ok: true, command: { type, playerId: raw.playerId, tileIndex: normInt(raw.tileIndex) } };
+    }
+
+    case 'propose_revenue_sharing': {
+      const extra = findUnexpectedKey(raw, [
+        'type',
+        'proposerId',
+        'counterpartyId',
+        'payerId',
+        'recipientId',
+        'tileIndex',
+        'sharePct',
+        'upfrontPayment',
+        'endYear',
+      ]);
+      if (extra !== null) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` } };
+      }
+      if (
+        !isNonEmptyString(raw.proposerId) ||
+        !isNonEmptyString(raw.counterpartyId) ||
+        !isNonEmptyString(raw.payerId) ||
+        !isNonEmptyString(raw.recipientId)
+      ) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires valid party strings` } };
+      }
+      if (!isSafeInt(raw.tileIndex) || !isSafeInt(raw.sharePct) || !isSafeInt(raw.endYear)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires safe integers for tileIndex, sharePct, endYear` } };
+      }
+      if (raw.upfrontPayment !== undefined && !isSafeInt(raw.upfrontPayment)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.upfrontPayment must be safe integer` } };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          proposerId: raw.proposerId,
+          counterpartyId: raw.counterpartyId,
+          payerId: raw.payerId,
+          recipientId: raw.recipientId,
+          tileIndex: normInt(raw.tileIndex),
+          sharePct: normInt(raw.sharePct),
+          ...(raw.upfrontPayment !== undefined ? { upfrontPayment: normInt(raw.upfrontPayment) } : {}),
+          endYear: normInt(raw.endYear),
+        },
+      };
+    }
+
+    case 'propose_wager': {
+      const extra = findUnexpectedKey(raw, [
+        'type',
+        'proposerId',
+        'counterpartyId',
+        'stake',
+        'targetYear',
+        'condition',
+        'proposerWinsIfTrue',
+      ]);
+      if (extra !== null) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` } };
+      }
+      if (!isNonEmptyString(raw.proposerId) || !isNonEmptyString(raw.counterpartyId)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires proposerId and counterpartyId` } };
+      }
+      if (!isSafeInt(raw.stake) || !isSafeInt(raw.targetYear) || typeof raw.proposerWinsIfTrue !== 'boolean') {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires safe integers stake/targetYear and boolean proposerWinsIfTrue` } };
+      }
+      if (!isPlainRecord(raw.condition) || !isNonEmptyString(raw.condition.kind)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.condition must be a valid condition object` } };
+      }
+      let cond: WagerCondition;
+      switch (raw.condition.kind) {
+        case 'macro_state': {
+          if (findUnexpectedKey(raw.condition, ['kind', 'targetMacro']) !== null || !VALID_MACRO_STATES.includes(raw.condition.targetMacro as MacroState)) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid macro_state wager condition' } };
+          }
+          cond = { kind: 'macro_state', targetMacro: raw.condition.targetMacro as MacroState };
+          break;
+        }
+        case 'city_revenue_gte': {
+          if (findUnexpectedKey(raw.condition, ['kind', 'threshold']) !== null || !isSafeInt(raw.condition.threshold)) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid city_revenue_gte wager condition' } };
+          }
+          cond = { kind: 'city_revenue_gte', threshold: normInt(raw.condition.threshold) };
+          break;
+        }
+        case 'tile_profit_gte': {
+          if (findUnexpectedKey(raw.condition, ['kind', 'tileIndex', 'threshold']) !== null || !isSafeInt(raw.condition.tileIndex) || !isSafeInt(raw.condition.threshold)) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid tile_profit_gte wager condition' } };
+          }
+          cond = { kind: 'tile_profit_gte', tileIndex: normInt(raw.condition.tileIndex), threshold: normInt(raw.condition.threshold) };
+          break;
+        }
+        case 'mayor_is': {
+          if (findUnexpectedKey(raw.condition, ['kind', 'playerId']) !== null || !isNonEmptyString(raw.condition.playerId)) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid mayor_is wager condition' } };
+          }
+          cond = { kind: 'mayor_is', playerId: raw.condition.playerId };
+          break;
+        }
+        case 'event_is': {
+          if (findUnexpectedKey(raw.condition, ['kind', 'eventId']) !== null || !ALL_EVENT_IDS.includes(raw.condition.eventId as EventId)) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid event_is wager condition' } };
+          }
+          cond = { kind: 'event_is', eventId: raw.condition.eventId as EventId };
+          break;
+        }
+        case 'recession_occurs': {
+          if (findUnexpectedKey(raw.condition, ['kind']) !== null) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid recession_occurs wager condition' } };
+          }
+          cond = { kind: 'recession_occurs' };
+          break;
+        }
+        default:
+          return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unsupported wager condition kind "${raw.condition.kind}"` } };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          proposerId: raw.proposerId,
+          counterpartyId: raw.counterpartyId,
+          stake: normInt(raw.stake),
+          targetYear: normInt(raw.targetYear),
+          condition: cond,
+          proposerWinsIfTrue: raw.proposerWinsIfTrue,
+        },
+      };
+    }
+
+    case 'propose_political_pledge': {
+      const extra = findUnexpectedKey(raw, [
+        'type',
+        'proposerId',
+        'counterpartyId',
+        'promisorId',
+        'beneficiaryId',
+        'consideration',
+        'breachPenaltyCash',
+        'targetYear',
+        'commitment',
+      ]);
+      if (extra !== null) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` } };
+      }
+      if (
+        !isNonEmptyString(raw.proposerId) ||
+        !isNonEmptyString(raw.counterpartyId) ||
+        !isNonEmptyString(raw.promisorId) ||
+        !isNonEmptyString(raw.beneficiaryId)
+      ) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires valid party strings` } };
+      }
+      if (!isSafeInt(raw.targetYear)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.targetYear must be safe integer` } };
+      }
+      if (raw.consideration !== undefined && !isSafeInt(raw.consideration)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.consideration must be safe integer` } };
+      }
+      if (raw.breachPenaltyCash !== undefined && !isSafeInt(raw.breachPenaltyCash)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.breachPenaltyCash must be safe integer` } };
+      }
+      if (!isPlainRecord(raw.commitment) || !isNonEmptyString(raw.commitment.kind)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.commitment must be an object` } };
+      }
+      let commitment: PoliticalPledgeCommitment;
+      switch (raw.commitment.kind) {
+        case 'vote_election_for': {
+          if (findUnexpectedKey(raw.commitment, ['kind', 'candidateId']) !== null || !isNonEmptyString(raw.commitment.candidateId)) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid vote_election_for commitment' } };
+          }
+          commitment = { kind: 'vote_election_for', candidateId: raw.commitment.candidateId };
+          break;
+        }
+        case 'issue_decree': {
+          if (findUnexpectedKey(raw.commitment, ['kind', 'decreeKind', 'targetType', 'target']) !== null) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid issue_decree commitment' } };
+          }
+          const dk = raw.commitment.decreeKind;
+          if (dk !== 'subsidy' && dk !== 'inspection' && dk !== 'stimulus' && dk !== 'rate_adjustment') {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid decreeKind in issue_decree commitment' } };
+          }
+          const tt = raw.commitment.targetType;
+          const tg = raw.commitment.target;
+          if (tt !== undefined && tt !== 'district' && tt !== 'building') {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid targetType in issue_decree commitment' } };
+          }
+          if (tg !== undefined) {
+            const validT =
+              (tt === 'district' && VALID_DISTRICTS.includes(tg as DistrictId)) ||
+              (tt === 'building' && isBuildingType(tg));
+            if (!validT) {
+              return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid target in issue_decree commitment' } };
+            }
+          }
+          commitment = {
+            kind: 'issue_decree',
+            decreeKind: dk,
+            ...(tt !== undefined ? { targetType: tt } : {}),
+            ...(tg !== undefined ? { target: tg as DistrictId | BuildingType } : {}),
+          };
+          break;
+        }
+        case 'vote_veto':
+        case 'vote_no_confidence': {
+          if (findUnexpectedKey(raw.commitment, ['kind', 'approve']) !== null || typeof raw.commitment.approve !== 'boolean') {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: `Invalid ${raw.commitment.kind} commitment` } };
+          }
+          commitment = { kind: raw.commitment.kind, approve: raw.commitment.approve };
+          break;
+        }
+        case 'vote_antitrust': {
+          if (findUnexpectedKey(raw.commitment, ['kind', 'defendantId', 'approve']) !== null || !isNonEmptyString(raw.commitment.defendantId) || typeof raw.commitment.approve !== 'boolean') {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid vote_antitrust commitment' } };
+          }
+          commitment = { kind: 'vote_antitrust', defendantId: raw.commitment.defendantId, approve: raw.commitment.approve };
+          break;
+        }
+        case 'not_file_covert_against': {
+          if (findUnexpectedKey(raw.commitment, ['kind', 'targetPlayerId']) !== null || !isNonEmptyString(raw.commitment.targetPlayerId)) {
+            return { ok: false, error: { code: 'INVALID_COMMAND', message: 'Invalid not_file_covert_against commitment' } };
+          }
+          commitment = { kind: 'not_file_covert_against', targetPlayerId: raw.commitment.targetPlayerId };
+          break;
+        }
+        default:
+          return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unsupported commitment kind "${raw.commitment.kind}"` } };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          proposerId: raw.proposerId,
+          counterpartyId: raw.counterpartyId,
+          promisorId: raw.promisorId,
+          beneficiaryId: raw.beneficiaryId,
+          ...(raw.consideration !== undefined ? { consideration: normInt(raw.consideration) } : {}),
+          ...(raw.breachPenaltyCash !== undefined ? { breachPenaltyCash: normInt(raw.breachPenaltyCash) } : {}),
+          targetYear: normInt(raw.targetYear),
+          commitment,
+        },
+      };
+    }
+
+    case 'propose_supply_contract': {
+      const extra = findUnexpectedKey(raw, [
+        'type',
+        'proposerId',
+        'counterpartyId',
+        'supplierTileIndex',
+        'recipientTileIndex',
+        'quantity',
+        'annualPrice',
+        'shortfallPenaltyPerUnit',
+        'endYear',
+      ]);
+      if (extra !== null) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` } };
+      }
+      if (!isNonEmptyString(raw.proposerId) || !isNonEmptyString(raw.counterpartyId)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires proposerId and counterpartyId` } };
+      }
+      if (
+        !isSafeInt(raw.supplierTileIndex) ||
+        !isSafeInt(raw.recipientTileIndex) ||
+        !isSafeInt(raw.quantity) ||
+        !isSafeInt(raw.annualPrice) ||
+        !isSafeInt(raw.endYear)
+      ) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type} requires safe integer terms` } };
+      }
+      if (raw.shortfallPenaltyPerUnit !== undefined && !isSafeInt(raw.shortfallPenaltyPerUnit)) {
+        return { ok: false, error: { code: 'INVALID_COMMAND', message: `${type}.shortfallPenaltyPerUnit must be safe integer` } };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          proposerId: raw.proposerId,
+          counterpartyId: raw.counterpartyId,
+          supplierTileIndex: normInt(raw.supplierTileIndex),
+          recipientTileIndex: normInt(raw.recipientTileIndex),
+          quantity: normInt(raw.quantity),
+          annualPrice: normInt(raw.annualPrice),
+          ...(raw.shortfallPenaltyPerUnit !== undefined
+            ? { shortfallPenaltyPerUnit: normInt(raw.shortfallPenaltyPerUnit) }
+            : {}),
+          endYear: normInt(raw.endYear),
         },
       };
     }
@@ -1760,6 +2338,14 @@ function executeCommandRaw(
       return handleYear0DraftLand(state, command.playerId, command.tileIndex, config);
     case 'year0_draft_land_timeout':
       return handleYear0DraftLandTimeout(state, command.playerId, config);
+    case 'year0_select_role':
+      return handleYear0SelectRole(state, command.playerId, command.role, config);
+    case 'year0_select_role_timeout':
+      return handleYear0SelectRoleTimeout(state, command.playerId, config);
+    case 'year0_select_objective':
+      return handleYear0SelectObjective(state, command.playerId, command.objective, config);
+    case 'year0_select_objective_timeout':
+      return handleYear0SelectObjectiveTimeout(state, command.playerId, config);
     case 'set_auto_fund_limit':
       return handleSetAutoFundLimit(state, command.playerId, command.limit);
     case 'approve_co_investment':
@@ -1814,6 +2400,62 @@ function executeCommandRaw(
       return rejectConditionalConstruction(state, command);
     case 'cancel_conditional_construction':
       return cancelConditionalConstruction(state, command);
+    case 'propose_p2p_loan':
+      return proposeP2PLoan(state, command, config);
+    case 'accept_p2p_loan':
+      return acceptP2PLoan(state, command, config);
+    case 'reject_p2p_loan':
+      return rejectP2PLoan(state, command);
+    case 'cancel_p2p_loan':
+      return cancelP2PLoan(state, command);
+    case 'repay_p2p_loan':
+      return repayP2PLoan(state, command);
+    case 'propose_ceo_delegation':
+      return proposeCeoDelegation(state, command, config);
+    case 'accept_ceo_delegation':
+      return acceptCeoDelegation(state, command);
+    case 'reject_ceo_delegation':
+      return rejectCeoDelegation(state, command);
+    case 'cancel_ceo_delegation':
+      return cancelCeoDelegation(state, command);
+    case 'terminate_ceo_delegation':
+      return terminateCeoDelegation(state, command);
+    case 'propose_revenue_sharing':
+      return proposeRevenueSharing(state, command, config);
+    case 'accept_revenue_sharing':
+      return acceptRevenueSharing(state, command);
+    case 'reject_revenue_sharing':
+      return rejectRevenueSharing(state, command);
+    case 'cancel_revenue_sharing':
+      return cancelRevenueSharing(state, command);
+    case 'propose_wager':
+      return proposeWager(state, command, config);
+    case 'accept_wager':
+      return acceptWager(state, command);
+    case 'reject_wager':
+      return rejectWager(state, command);
+    case 'cancel_wager':
+      return cancelWager(state, command);
+    case 'propose_political_pledge':
+      return proposePoliticalPledge(state, command, config);
+    case 'accept_political_pledge':
+      return acceptPoliticalPledge(state, command, config);
+    case 'reject_political_pledge':
+      return rejectPoliticalPledge(state, command);
+    case 'cancel_political_pledge':
+      return cancelPoliticalPledge(state, command);
+    case 'propose_supply_contract':
+      return proposeSupplyContract(state, command, config);
+    case 'accept_supply_contract':
+      return acceptSupplyContract(state, command, config);
+    case 'reject_supply_contract':
+      return rejectSupplyContract(state, command);
+    case 'cancel_supply_contract':
+      return cancelSupplyContract(state, command);
+    case 'disconnect_player':
+      return disconnectPlayer(state, command.playerId);
+    case 'reconnect_player':
+      return reconnectPlayer(state, command.playerId);
     case 'resolve_auction':
       return resolveSealedAuction(state);
     case 'resolve_construction':
@@ -1929,6 +2571,38 @@ export function applyCommand(
   }
 
   const sanitized = validated.command;
+
+  // GDD Section 1 / 07F: Absent disconnected players (prior to Adaptive takeover) skip remaining
+  // actions, bids, and votes while preserving existing orders. Only reconnect and Year 0 timeout
+  // fallbacks may execute for a disconnected player.
+  if (
+    sanitized.type !== 'reconnect_player' &&
+    sanitized.type !== 'disconnect_player' &&
+    sanitized.type !== 'year0_draft_land_timeout' &&
+    sanitized.type !== 'year0_select_role_timeout' &&
+    sanitized.type !== 'year0_select_objective_timeout'
+  ) {
+    const actorId =
+      'playerId' in sanitized
+        ? sanitized.playerId
+        : 'proposerId' in sanitized
+          ? sanitized.proposerId
+          : null;
+    if (actorId !== null) {
+      const actor = getOwnValue(state.players, actorId);
+      if (actor && actor.connectionStatus === 'disconnected') {
+        return {
+          ok: false,
+          error: {
+            code: 'PLAYER_DISCONNECTED',
+            message: `Player "${actorId}" is disconnected; remaining actions, bids, and votes are skipped until reconnection or Adaptive takeover`,
+          },
+          state,
+        };
+      }
+    }
+  }
+
   const result = executeCommandRaw(state, sanitized, boundConfig.config);
   if (!result.ok) {
     return { ok: false, error: result.error, state };

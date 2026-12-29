@@ -13,10 +13,12 @@ import {
   deserializeReplayBundle,
   getBankLiquidationLots,
   getCurrentDraftPlayer,
+  getCurrentRoleDraftPlayer,
   getOwnValue,
   replayFromBundle,
   serializeGameState,
   serializeReplayBundle,
+  usesWave07Year0Setup,
   validateConfig,
   type GameCommand,
   type GameConfig,
@@ -111,11 +113,27 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
     return false;
   };
 
+  // Helper selecting the active bot policy for a seat while honoring Wave 07F disconnect/takeover:
+  // - 'disconnected': absent human skips all commands (returns null)
+  // - 'adaptive_takeover': Adaptive bot runs strictly on viewer-isolated PublicState + PlayerPrivateState
+  // - 'connected': configured seat strategy
+  const getActiveStrategyForSeat = (pid: PlayerId): BotStrategyId | null => {
+    const p = getOwnValue(state.players, pid);
+    if (!p) return null;
+    if (p.connectionStatus === 'disconnected') return null;
+    if (p.connectionStatus === 'adaptive_takeover') return 'adaptive';
+    return getOwnValue(strategyByPlayer, pid) ?? 'adaptive';
+  };
+
   // Year 0 land draft.
   while (state.phase === 'year0_land_draft') {
     const activePid = getCurrentDraftPlayer(state);
     if (activePid === null) break;
-    const strategy = getOwnValue(strategyByPlayer, activePid)!;
+    const strategy = getActiveStrategyForSeat(activePid);
+    if (strategy === null) {
+      dispatch({ type: 'year0_draft_land_timeout', playerId: activePid });
+      continue;
+    }
     const policy = getBotPolicy(strategy);
     const out = policy.chooseYear0Draft({
       strategy,
@@ -133,6 +151,68 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
     }
     if (!drafted && state.phase === 'year0_land_draft') {
       dispatch({ type: 'year0_draft_land_timeout', playerId: activePid });
+    }
+  }
+
+  // Year 0 reverse-order role draft (Wave 07A, schema 1.2.0 + rolesEnabled).
+  while (state.phase === 'year0_role_draft') {
+    const activePid = getCurrentRoleDraftPlayer(state);
+    if (activePid === null) break;
+    const strategy = getActiveStrategyForSeat(activePid);
+    if (strategy === null) {
+      dispatch({ type: 'year0_select_role_timeout', playerId: activePid });
+      continue;
+    }
+    const policy = getBotPolicy(strategy);
+    const out = policy.chooseYear0Role({
+      strategy,
+      publicState: buildPublicState(state),
+      privateState: buildPlayerPrivateState(state, activePid),
+      rng: rngByPlayer.get(activePid)!,
+    });
+    rngByPlayer.set(activePid, out.rng);
+    let selected = false;
+    for (const cmd of out.commands) {
+      if (dispatch(cmd)) {
+        selected = true;
+        break;
+      }
+    }
+    if (!selected && state.phase === 'year0_role_draft') {
+      dispatch({ type: 'year0_select_role_timeout', playerId: activePid });
+    }
+  }
+
+  // Year 0 private secret objective selection (Wave 07A, schema 1.2.0 + objectivesEnabled).
+  if (state.phase === 'year0_objective_draft') {
+    const objPub = buildPublicState(state);
+    for (const pid of state.playerOrder) {
+      if (state.phase !== 'year0_objective_draft') break;
+      const p = getOwnValue(state.players, pid)!;
+      if (p.secretObjective !== null) continue;
+      const strategy = getActiveStrategyForSeat(pid);
+      if (strategy === null) {
+        dispatch({ type: 'year0_select_objective_timeout', playerId: pid });
+        continue;
+      }
+      const policy = getBotPolicy(strategy);
+      const out = policy.chooseYear0Objective({
+        strategy,
+        publicState: objPub,
+        privateState: buildPlayerPrivateState(state, pid),
+        rng: rngByPlayer.get(pid)!,
+      });
+      rngByPlayer.set(pid, out.rng);
+      let picked = false;
+      for (const cmd of out.commands) {
+        if (dispatch(cmd)) {
+          picked = true;
+          break;
+        }
+      }
+      if (!picked && state.phase === 'year0_objective_draft') {
+        dispatch({ type: 'year0_select_objective_timeout', playerId: pid });
+      }
     }
   }
   if (verifyInvariants) {
@@ -159,16 +239,27 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
   const debtSamples: Debt400PlayerYearSample[] = [];
 
   // Years 1..totalYears loop.
+  const disconnectSchedule = options.disconnectSchedule ?? [];
   while (state.phase !== 'game_over') {
     if (state.heat > peakHeat) peakHeat = state.heat;
     if (state.heat > peakClosingHeat) peakClosingHeat = state.heat;
+
+    // Apply any deterministic scheduled disconnect/reconnect events for this year.
+    for (const ev of disconnectSchedule) {
+      if (ev.year !== state.year) continue;
+      dispatch({
+        type: ev.action === 'disconnect' ? 'disconnect_player' : 'reconnect_player',
+        playerId: ev.playerId,
+      });
+    }
 
     // Stage 1a: Secret election ballots (if election is open) -> resolve_election.
     if (state.electionPending && !state.electionResolved) {
       const electionPub = buildPublicState(state);
       const stagedBallots: GameCommand[] = [];
       for (const pid of state.playerOrder) {
-        const strategy = getOwnValue(strategyByPlayer, pid)!;
+        const strategy = getActiveStrategyForSeat(pid);
+        if (strategy === null) continue;
         const policy = getBotPolicy(strategy);
         const out = policy.chooseElectionBallot({
           strategy,
@@ -188,17 +279,19 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
     // Stage 1b: Mayor decrees (if sitting mayor exists).
     if (config.modules.politicsEnabled && state.activeTerm !== null) {
       const mayorId = state.activeTerm.mayorId;
-      const strategy = getOwnValue(strategyByPlayer, mayorId)!;
-      const policy = getBotPolicy(strategy);
-      const out = policy.chooseMayorDecrees({
-        strategy,
-        publicState: buildPublicState(state),
-        privateState: buildPlayerPrivateState(state, mayorId),
-        rng: rngByPlayer.get(mayorId)!,
-      });
-      rngByPlayer.set(mayorId, out.rng);
-      for (const cmd of out.commands) {
-        dispatch(cmd);
+      const strategy = getActiveStrategyForSeat(mayorId);
+      if (strategy !== null) {
+        const policy = getBotPolicy(strategy);
+        const out = policy.chooseMayorDecrees({
+          strategy,
+          publicState: buildPublicState(state),
+          privateState: buildPlayerPrivateState(state, mayorId),
+          rng: rngByPlayer.get(mayorId)!,
+        });
+        rngByPlayer.set(mayorId, out.rng);
+        for (const cmd of out.commands) {
+          dispatch(cmd);
+        }
       }
     }
 
@@ -211,7 +304,8 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
       const stagedVetoes: GameCommand[] = [];
       for (const pid of state.playerOrder) {
         if (pid === state.activeTerm?.mayorId) continue;
-        const strategy = getOwnValue(strategyByPlayer, pid)!;
+        const strategy = getActiveStrategyForSeat(pid);
+        if (strategy === null) continue;
         const policy = getBotPolicy(strategy);
         const out = policy.chooseVetoVotes({
           strategy,
@@ -238,7 +332,8 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
       const liqPub = buildPublicState(state);
       const stagedLiqBids: GameCommand[] = [];
       for (const pid of state.tieOrder) {
-        const strategy = getOwnValue(strategyByPlayer, pid)!;
+        const strategy = getActiveStrategyForSeat(pid);
+        if (strategy === null) continue;
         const policy = getBotPolicy(strategy);
         const out = policy.chooseLiquidationBids({
           strategy,
@@ -260,7 +355,8 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
     // alter PublicState; only public filings (antitrust, no_confidence) refresh PublicState mid-stage.
     let negPub = buildPublicState(state);
     for (const pid of state.tieOrder) {
-      const strategy = getOwnValue(strategyByPlayer, pid)!;
+      const strategy = getActiveStrategyForSeat(pid);
+      if (strategy === null) continue;
       const policy = getBotPolicy(strategy);
       const out = policy.chooseNegotiationActions({
         strategy,
@@ -285,6 +381,28 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
       }
     }
 
+    // Stage 2c-ii (Wave 07 schema 1.2.0 only): Two-pass bilateral P2P / Priority Supply negotiation.
+    if (usesWave07Year0Setup(config)) {
+      for (let pass = 0; pass < 2; pass++) {
+        const w7Pub = buildPublicState(state);
+        for (const pid of state.tieOrder) {
+          const strategy = getActiveStrategyForSeat(pid);
+          if (strategy === null) continue;
+          const policy = getBotPolicy(strategy);
+          const out = policy.chooseWave07BilateralActions({
+            strategy,
+            publicState: w7Pub,
+            privateState: buildPlayerPrivateState(state, pid),
+            rng: rngByPlayer.get(pid)!,
+          });
+          rngByPlayer.set(pid, out.rng);
+          for (const cmd of out.commands) {
+            dispatch(cmd);
+          }
+        }
+      }
+    }
+
     // Stage 2d: Public voting on open no-confidence / antitrust motions.
     const hasOpenMotions =
       config.modules.politicsEnabled &&
@@ -298,7 +416,8 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
       const motionPub = buildPublicState(state);
       const stagedVotes: GameCommand[] = [];
       for (const pid of state.playerOrder) {
-        const strategy = getOwnValue(strategyByPlayer, pid)!;
+        const strategy = getActiveStrategyForSeat(pid);
+        if (strategy === null) continue;
         const policy = getBotPolicy(strategy);
         const out = policy.chooseMotionVotes({
           strategy,

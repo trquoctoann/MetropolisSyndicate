@@ -29,8 +29,22 @@ export type ObjectiveId =
   | 'guardian_of_justice'
   | 'professional_manager';
 
+export type EventId =
+  | 'tourism_festival'
+  | 'supply_chain_crisis'
+  | 'immigration_wave'
+  | 'tropical_storm'
+  | 'climate_summit'
+  | 'materials_price_spike'
+  | 'green_construction_subsidy'
+  | 'bank_inspection';
+
+export type PlayerConnectionStatus = 'connected' | 'disconnected' | 'adaptive_takeover';
+
 export type GamePhase =
   | 'year0_land_draft'
+  | 'year0_role_draft'
+  | 'year0_objective_draft'
   | 'phase2_negotiation'
   | 'phase3_after_auction'
   | 'phase3_after_construction'
@@ -223,6 +237,12 @@ export interface PlayerState {
   readonly role: RoleId | null;
   readonly secretObjective: ObjectiveId | null;
   readonly objectiveCandidates: readonly ObjectiveId[];
+  readonly bankerP2PBonusThisYear: number;
+  readonly qualifyingP2PInterestCollected: number;
+  readonly qualifyingP2PBorrowers: readonly PlayerId[];
+  readonly qualifyingManagementFeesEarned: number;
+  readonly connectionStatus: PlayerConnectionStatus;
+  readonly consecutiveAbsentYears: number;
 }
 
 export interface BuildingState {
@@ -233,12 +253,18 @@ export interface BuildingState {
 }
 
 export interface CeoDelegation {
+  readonly contractId?: string;
+  readonly ownerId?: PlayerId;
   readonly hiredCeo: PlayerId;
   readonly spendLimit: number | null;
+  readonly startYear?: number;
   readonly expiresYear: number;
   readonly fixedSalary?: number;
   readonly profitShareNumerator?: number;
   readonly profitShareDenominator?: number;
+  readonly bonusThresholdP?: number | null;
+  readonly bonusAmount?: number;
+  readonly salaryPaidOnLoss?: boolean;
 }
 
 export interface TileState {
@@ -284,7 +310,8 @@ export interface EscrowHold {
     | 'construction_order'
     | 'construction_coinvest'
     | 'covert_action'
-    | 'election_campaign';
+    | 'election_campaign'
+    | 'wager_stake';
   readonly orderId: string;
   readonly year: number;
 }
@@ -394,6 +421,232 @@ export interface ConditionalConstructionOffer {
   readonly contractAuthId: string | null;
 }
 
+export interface PledgedShareLot {
+  readonly tileIndex: number;
+  readonly shareAmount: number;
+}
+
+export interface P2PLoanOffer {
+  readonly id: string;
+  readonly year: number;
+  readonly proposerId: PlayerId;
+  readonly counterpartyId: PlayerId;
+  readonly lenderId: PlayerId;
+  readonly borrowerId: PlayerId;
+  readonly principal: number;
+  readonly annualInterestRatePct: number;
+  readonly maturityYear: number;
+  readonly pledgedCollateral: readonly PledgedShareLot[];
+  readonly status: BilateralOfferStatus;
+}
+
+export interface P2PLoan {
+  readonly id: string;
+  readonly offerId: string;
+  readonly lenderId: PlayerId;
+  readonly borrowerId: PlayerId;
+  readonly principal: number;
+  readonly remainingPrincipal: number;
+  readonly annualInterestRatePct: number;
+  readonly originYear: number;
+  readonly maturityYear: number;
+  readonly pledgedCollateral: readonly PledgedShareLot[];
+  readonly status:
+    | 'active'
+    | 'repaid'
+    | 'defaulted_collateral_seized'
+    | 'defaulted_written_off';
+  readonly interestPaidTotal: number;
+  readonly collateralSeized: boolean;
+  readonly residualUnpaidDebt: number;
+}
+
+export interface CeoDelegationOffer {
+  readonly id: string;
+  readonly year: number;
+  readonly proposerId: PlayerId;
+  readonly counterpartyId: PlayerId;
+  readonly ownerId: PlayerId;
+  readonly hiredCeo: PlayerId;
+  readonly tileIndex: number;
+  readonly startYear: number;
+  readonly expiresYear: number;
+  readonly fixedSalary: number;
+  readonly profitShareNumerator: number;
+  readonly profitShareDenominator: number;
+  readonly bonusThresholdP: number | null;
+  readonly bonusAmount: number;
+  readonly spendLimit: number | null;
+  readonly salaryPaidOnLoss: boolean;
+  readonly status: BilateralOfferStatus;
+}
+
+export interface RevenueSharingOffer {
+  readonly id: string;
+  readonly year: number;
+  readonly proposerId: PlayerId;
+  readonly counterpartyId: PlayerId;
+  readonly payerId: PlayerId;
+  readonly recipientId: PlayerId;
+  readonly tileIndex: number;
+  readonly sharePct: number;
+  readonly upfrontPayment: number;
+  readonly startYear: number;
+  readonly endYear: number;
+  readonly status: BilateralOfferStatus;
+}
+
+export interface RevenueSharingContract {
+  readonly id: string;
+  readonly offerId: string;
+  readonly payerId: PlayerId;
+  readonly recipientId: PlayerId;
+  readonly tileIndex: number;
+  readonly sharePct: number;
+  readonly upfrontPayment: number;
+  readonly startYear: number;
+  readonly endYear: number;
+  readonly totalPaid: number;
+  readonly status: 'active' | 'expired';
+}
+
+export type WagerCondition =
+  | { readonly kind: 'macro_state'; readonly targetMacro: MacroState }
+  | { readonly kind: 'city_revenue_gte'; readonly threshold: number }
+  | { readonly kind: 'tile_profit_gte'; readonly tileIndex: number; readonly threshold: number }
+  | { readonly kind: 'mayor_is'; readonly playerId: PlayerId }
+  | { readonly kind: 'event_is'; readonly eventId: EventId }
+  | { readonly kind: 'recession_occurs' };
+
+export interface WagerOffer {
+  readonly id: string;
+  readonly year: number;
+  readonly proposerId: PlayerId;
+  readonly counterpartyId: PlayerId;
+  readonly stake: number;
+  readonly targetYear: number;
+  readonly condition: WagerCondition;
+  readonly proposerWinsIfTrue: boolean;
+  readonly status: BilateralOfferStatus;
+}
+
+export interface WagerContract {
+  readonly id: string;
+  readonly offerId: string;
+  readonly proposerId: PlayerId;
+  readonly counterpartyId: PlayerId;
+  readonly stake: number;
+  readonly targetYear: number;
+  readonly condition: WagerCondition;
+  readonly proposerWinsIfTrue: boolean;
+  readonly proposerHoldId?: string | null;
+  readonly counterpartyHoldId?: string | null;
+  readonly status: 'active' | 'settled';
+  readonly winnerId: PlayerId | null;
+  readonly conditionResult: boolean | null;
+}
+
+export type PoliticalPledgeCommitment =
+  | { readonly kind: 'vote_election_for'; readonly candidateId: PlayerId }
+  | {
+      readonly kind: 'issue_decree';
+      readonly decreeKind: 'subsidy' | 'inspection' | 'stimulus' | 'rate_adjustment';
+      readonly targetType?: 'district' | 'building';
+      readonly target?: DistrictId | BuildingType;
+    }
+  | { readonly kind: 'vote_veto'; readonly approve: boolean }
+  | { readonly kind: 'vote_no_confidence'; readonly approve: boolean }
+  | { readonly kind: 'vote_antitrust'; readonly defendantId: PlayerId; readonly approve: boolean }
+  | { readonly kind: 'not_file_covert_against'; readonly targetPlayerId: PlayerId };
+
+export interface PoliticalPledgeOffer {
+  readonly id: string;
+  readonly year: number;
+  readonly proposerId: PlayerId;
+  readonly counterpartyId: PlayerId;
+  readonly promisorId: PlayerId;
+  readonly beneficiaryId: PlayerId;
+  readonly consideration: number;
+  readonly breachPenaltyCash: number;
+  readonly targetYear: number;
+  readonly commitment: PoliticalPledgeCommitment;
+  readonly status: BilateralOfferStatus;
+}
+
+export interface PoliticalPledge {
+  readonly id: string;
+  readonly offerId: string;
+  readonly promisorId: PlayerId;
+  readonly beneficiaryId: PlayerId;
+  readonly consideration: number;
+  readonly breachPenaltyCash: number;
+  readonly targetYear: number;
+  readonly commitment: PoliticalPledgeCommitment;
+  readonly status: 'active' | 'fulfilled' | 'broken';
+}
+
+export interface DisclosedBreachedPledge {
+  readonly pledgeId: string;
+  readonly year: number;
+  readonly promisorId: PlayerId;
+  readonly beneficiaryId: PlayerId;
+  readonly commitment: PoliticalPledgeCommitment;
+  readonly creditPenalty: number;
+  readonly cashPenalty: number;
+}
+
+export interface SupplyContractOffer {
+  readonly id: string;
+  readonly year: number;
+  readonly proposerId: PlayerId;
+  readonly counterpartyId: PlayerId;
+  readonly supplierPartyId: PlayerId;
+  readonly recipientPartyId: PlayerId;
+  readonly supplierTileIndex: number;
+  readonly recipientTileIndex: number;
+  readonly quantity: number;
+  readonly annualPrice: number;
+  readonly shortfallPenaltyPerUnit: number;
+  readonly startYear: number;
+  readonly endYear: number;
+  readonly status: BilateralOfferStatus;
+}
+
+export interface SupplyContract {
+  readonly id: string;
+  readonly offerId: string;
+  readonly supplierPartyId: PlayerId;
+  readonly recipientPartyId: PlayerId;
+  readonly supplierTileIndex: number;
+  readonly recipientTileIndex: number;
+  readonly quantity: number;
+  readonly annualPrice: number;
+  readonly shortfallPenaltyPerUnit: number;
+  readonly startYear: number;
+  readonly endYear: number;
+  readonly signedOrder: number;
+  readonly status: 'active' | 'expired' | 'terminated';
+}
+
+export interface SupplyContractDeliveryReport {
+  readonly contractId: string;
+  readonly supplierTileIndex: number;
+  readonly recipientTileIndex: number;
+  readonly contractedQty: number;
+  readonly deliveredQty: Rational;
+  readonly shortfallQty: Rational;
+  readonly grossPayment: number;
+  readonly shortfallPenalty: number;
+  readonly netTransfer: number;
+  readonly crossDistrict: boolean;
+  readonly hubsConnected: boolean;
+}
+
+export interface AnnualEventRecord {
+  readonly year: number;
+  readonly event: EventId | null;
+}
+
 export type ConstructionActionKind = 'build' | 'upgrade' | 'demolish';
 
 export interface ConstructionOrder {
@@ -405,6 +658,7 @@ export interface ConstructionOrder {
   readonly action: ConstructionActionKind;
   readonly buildingType: BuildingType | null;
   readonly totalCost: number;
+  readonly listCostDelta?: number;
   readonly orderingPlayerLocked: number;
   readonly orderingPlayerHoldId: string | null;
   readonly coInvestors: readonly CoInvestorCommitment[];
@@ -530,6 +784,7 @@ export interface CovertOrder {
   readonly year: number;
   readonly playerId: PlayerId;
   readonly action: CovertActionInput;
+  readonly targetPlayerId?: PlayerId | null;
   readonly feePaid: number;
   readonly holdId: string | null;
   readonly votes: Readonly<Record<PlayerId, boolean>>;
@@ -660,7 +915,59 @@ export type LedgerEntryKind =
   | 'conditional_construction_proposed'
   | 'conditional_construction_rejected'
   | 'conditional_construction_cancelled'
-  | 'conditional_construction_signed';
+  | 'conditional_construction_signed'
+  | 'role_selected'
+  | 'role_timeout_selection'
+  | 'objective_dealt'
+  | 'objective_selected'
+  | 'objective_timeout_selection'
+  | 'annual_event_triggered'
+  | 'p2p_loan_proposed'
+  | 'p2p_loan_rejected'
+  | 'p2p_loan_cancelled'
+  | 'p2p_loan_disbursed'
+  | 'p2p_loan_received'
+  | 'p2p_loan_repaid_voluntary'
+  | 'p2p_loan_repayment_received'
+  | 'p2p_loan_step8_paid'
+  | 'p2p_loan_step8_received'
+  | 'banker_p2p_bonus_paid'
+  | 'p2p_loan_defaulted'
+  | 'p2p_collateral_seized'
+  | 'ceo_delegation_proposed'
+  | 'ceo_delegation_rejected'
+  | 'ceo_delegation_cancelled'
+  | 'ceo_delegation_signed'
+  | 'ceo_delegation_terminated'
+  | 'ceo_salary_on_loss_charged'
+  | 'revenue_sharing_proposed'
+  | 'revenue_sharing_rejected'
+  | 'revenue_sharing_cancelled'
+  | 'revenue_sharing_signed'
+  | 'revenue_sharing_paid'
+  | 'revenue_sharing_received'
+  | 'wager_proposed'
+  | 'wager_rejected'
+  | 'wager_cancelled'
+  | 'wager_signed'
+  | 'wager_settled_paid'
+  | 'wager_settled_received'
+  | 'political_pledge_proposed'
+  | 'political_pledge_rejected'
+  | 'political_pledge_cancelled'
+  | 'political_pledge_signed'
+  | 'political_pledge_fulfilled'
+  | 'political_pledge_broken'
+  | 'political_pledge_penalty_paid'
+  | 'political_pledge_penalty_received'
+  | 'supply_contract_proposed'
+  | 'supply_contract_rejected'
+  | 'supply_contract_cancelled'
+  | 'supply_contract_signed'
+  | 'supply_contract_settled'
+  | 'player_disconnected'
+  | 'player_reconnected'
+  | 'adaptive_takeover_activated';
 
 export interface MarketModifiers {
   readonly climateSummitActive?: boolean;
@@ -730,12 +1037,18 @@ export interface TileMarketReport {
   readonly hubBaseFee: number;
   readonly hubTransportFee: number;
   readonly postFeeRevenue: number;
+  readonly supplyContractNetCash?: number;
+  readonly storeGoodsFactor?: Rational;
+  readonly storeSpotFraction?: Rational;
+  readonly factorySellThrough?: Rational;
   readonly maintenance: number;
   readonly adminRatePct: number;
   readonly adminFee: number;
   readonly profitP: number;
   readonly ceoFee: number;
   readonly ceoFeeRecipient: PlayerId | null;
+  readonly ceoSalaryOnLossPayer?: PlayerId | null;
+  readonly ceoSalaryOnLossAmount?: number;
   readonly shareholderCashDeltas: Readonly<Record<PlayerId, number>>;
   readonly bankRetainedProfit: number;
   readonly parkPrestigeAwarded: Readonly<Record<PlayerId, number>>;
@@ -771,10 +1084,12 @@ export interface MarketFeeReconciliation {
 export interface MarketSettlementReport {
   readonly year: number;
   readonly macroState: MacroState;
+  readonly activeEvent?: EventId | null;
   readonly cityEconomicRevenue: number;
   readonly cityDesignCapacity: Rational;
   readonly districts: Readonly<Record<DistrictId, DistrictMarketReport>>;
   readonly tiles: Readonly<Record<number, TileMarketReport>>;
+  readonly supplyContractDeliveries?: readonly SupplyContractDeliveryReport[];
   readonly adminManagedCounts: Readonly<Record<PlayerId, number>>;
   readonly adminRatesPct: Readonly<Record<PlayerId, number>>;
   readonly playerCashDeltas: Readonly<Record<PlayerId, number>>;
@@ -901,7 +1216,13 @@ export interface GameState {
   readonly playerOrder: readonly PlayerId[];
   readonly draftOrder: readonly PlayerId[];
   readonly draftCursor: number;
+  readonly roleDraftOrder: readonly PlayerId[];
+  readonly roleDraftCursor: number;
+  readonly availableRoles: readonly RoleId[];
   readonly tieOrder: readonly PlayerId[];
+  readonly activeEvent: EventId | null;
+  readonly previousYearEvent: EventId | null;
+  readonly eventHistory: readonly AnnualEventRecord[];
   readonly yearStartSnapshot: YearStartSnapshot | null;
   readonly players: Readonly<Record<PlayerId, PlayerState>>;
   readonly tiles: readonly TileState[];
@@ -910,6 +1231,18 @@ export interface GameState {
   readonly buildContractAuthorizations: readonly BuildContractAuthorization[];
   readonly directTradeOffers: readonly DirectTradeOffer[];
   readonly conditionalConstructionOffers: readonly ConditionalConstructionOffer[];
+  readonly p2pLoanOffers: readonly P2PLoanOffer[];
+  readonly p2pLoans: readonly P2PLoan[];
+  readonly ceoDelegationOffers: readonly CeoDelegationOffer[];
+  readonly revenueSharingOffers: readonly RevenueSharingOffer[];
+  readonly revenueSharingContracts: readonly RevenueSharingContract[];
+  readonly wagerOffers: readonly WagerOffer[];
+  readonly wagers: readonly WagerContract[];
+  readonly politicalPledgeOffers: readonly PoliticalPledgeOffer[];
+  readonly politicalPledges: readonly PoliticalPledge[];
+  readonly disclosedBreachedPledges: readonly DisclosedBreachedPledge[];
+  readonly supplyContractOffers: readonly SupplyContractOffer[];
+  readonly supplyContracts: readonly SupplyContract[];
   readonly insurancePolicies: readonly InsurancePolicy[];
   readonly phase2LockedBankDebt: Readonly<Record<PlayerId, number>> | null;
   readonly liquidationAuctionsClosed: boolean;
@@ -955,6 +1288,24 @@ export type GameCommand =
     }
   | {
       readonly type: 'year0_draft_land_timeout';
+      readonly playerId: PlayerId;
+    }
+  | {
+      readonly type: 'year0_select_role';
+      readonly playerId: PlayerId;
+      readonly role: RoleId;
+    }
+  | {
+      readonly type: 'year0_select_role_timeout';
+      readonly playerId: PlayerId;
+    }
+  | {
+      readonly type: 'year0_select_objective';
+      readonly playerId: PlayerId;
+      readonly objective: ObjectiveId;
+    }
+  | {
+      readonly type: 'year0_select_objective_timeout';
       readonly playerId: PlayerId;
     }
   | {
@@ -1111,6 +1462,183 @@ export type GameCommand =
       readonly type: 'cancel_conditional_construction';
       readonly playerId: PlayerId;
       readonly offerId: string;
+    }
+  | {
+      readonly type: 'propose_p2p_loan';
+      readonly proposerId: PlayerId;
+      readonly counterpartyId: PlayerId;
+      readonly lenderId: PlayerId;
+      readonly borrowerId: PlayerId;
+      readonly principal: number;
+      readonly annualInterestRatePct: number;
+      readonly maturityYear: number;
+      readonly pledgedCollateral?: readonly PledgedShareLot[];
+    }
+  | {
+      readonly type: 'accept_p2p_loan';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'reject_p2p_loan';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'cancel_p2p_loan';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'repay_p2p_loan';
+      readonly playerId: PlayerId;
+      readonly loanId: string;
+      readonly amount: number;
+    }
+  | {
+      readonly type: 'propose_ceo_delegation';
+      readonly proposerId: PlayerId;
+      readonly counterpartyId: PlayerId;
+      readonly ownerId: PlayerId;
+      readonly hiredCeo: PlayerId;
+      readonly tileIndex: number;
+      readonly expiresYear: number;
+      readonly fixedSalary: number;
+      readonly profitSharePct: number;
+      readonly bonusThresholdP?: number | null;
+      readonly bonusAmount?: number;
+      readonly spendLimit?: number | null;
+      readonly salaryPaidOnLoss?: boolean;
+    }
+  | {
+      readonly type: 'accept_ceo_delegation';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'reject_ceo_delegation';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'cancel_ceo_delegation';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'terminate_ceo_delegation';
+      readonly playerId: PlayerId;
+      readonly tileIndex: number;
+    }
+  | {
+      readonly type: 'propose_revenue_sharing';
+      readonly proposerId: PlayerId;
+      readonly counterpartyId: PlayerId;
+      readonly payerId: PlayerId;
+      readonly recipientId: PlayerId;
+      readonly tileIndex: number;
+      readonly sharePct: number;
+      readonly upfrontPayment?: number;
+      readonly endYear: number;
+    }
+  | {
+      readonly type: 'accept_revenue_sharing';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'reject_revenue_sharing';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'cancel_revenue_sharing';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'propose_wager';
+      readonly proposerId: PlayerId;
+      readonly counterpartyId: PlayerId;
+      readonly stake: number;
+      readonly targetYear: number;
+      readonly condition: WagerCondition;
+      readonly proposerWinsIfTrue: boolean;
+    }
+  | {
+      readonly type: 'accept_wager';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'reject_wager';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'cancel_wager';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'propose_political_pledge';
+      readonly proposerId: PlayerId;
+      readonly counterpartyId: PlayerId;
+      readonly promisorId: PlayerId;
+      readonly beneficiaryId: PlayerId;
+      readonly consideration?: number;
+      readonly breachPenaltyCash?: number;
+      readonly targetYear: number;
+      readonly commitment: PoliticalPledgeCommitment;
+    }
+  | {
+      readonly type: 'accept_political_pledge';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'reject_political_pledge';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'cancel_political_pledge';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'propose_supply_contract';
+      readonly proposerId: PlayerId;
+      readonly counterpartyId: PlayerId;
+      readonly supplierTileIndex: number;
+      readonly recipientTileIndex: number;
+      readonly quantity: number;
+      readonly annualPrice: number;
+      readonly shortfallPenaltyPerUnit?: number;
+      readonly endYear: number;
+    }
+  | {
+      readonly type: 'accept_supply_contract';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'reject_supply_contract';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'cancel_supply_contract';
+      readonly playerId: PlayerId;
+      readonly offerId: string;
+    }
+  | {
+      readonly type: 'disconnect_player';
+      readonly playerId: PlayerId;
+    }
+  | {
+      readonly type: 'reconnect_player';
+      readonly playerId: PlayerId;
     }
   | {
       readonly type: 'resolve_auction';

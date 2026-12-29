@@ -1,4 +1,4 @@
-// Metropolis Syndicate · Wave 06 Browser Prototype Client
+// Metropolis Syndicate · Wave 07 Browser Prototype Client
 // Pure browser ES module communicating with the authoritative Node HTTP server.
 
 const BOT_STRATEGIES = [
@@ -16,6 +16,105 @@ const BUILDING_LABELS = {
   C: 'Commercial (C)',
   P: 'Park (P)',
 };
+
+const ROLE_META = {
+  banker: { name: 'Banker', summary: '-2pp Bank rate; +10% P2P interest bonus (principal >= $200, max $200/yr)' },
+  politician: { name: 'Politician', summary: '+1 election vote; -30% covert & motion filing fees' },
+  builder: { name: 'Construction Tycoon', summary: '-20% build/upgrade cost (list Book); -10% maintenance' },
+  shark: { name: 'Speculation Shark', summary: 'Wins auction ties; 10% Bank refund on liquidation auction wins' },
+  media_mogul: { name: 'Media Mogul', summary: '1.5x Park Prestige; 1 free embezzlement log inspection per term' },
+  infrastructure_king: { name: 'Infrastructure King', summary: '6 free admin tiles (vs 4); 8% Hub base fee (vs 6%)' },
+};
+
+const OBJECTIVE_META = {
+  industrial_king: { name: 'Industrial King', points: 1000, desc: 'Owner CEO of >= 4 Industrial tiles at Level 2+ at Year 12' },
+  green_architect: { name: 'Green Architect', points: 1000, desc: 'Prestige >= 350 and never hold >= 50% shares in any Industrial tile at Year 12' },
+  wall_street_phantom: { name: 'Ghost of Wall Street', points: 900, desc: 'Hold 10%–40% shares in >= 7 tiles at Year 12' },
+  supreme_leader: { name: 'Supreme Leader', points: 1100, desc: 'Complete a clean Mayoral term with city revenue growth >= +15%' },
+  cash_fortress: { name: 'Cash Fortress', points: 900, desc: 'End Year 12 with Cash >= $3,000, Total Debt = $0, and Owner CEO of >= 4 built tiles' },
+  supply_chain_network: { name: 'Supply Chain Network', points: 1000, desc: 'Hold >= 50% shares in at least one R, I, C, P, and Hub at Year 12' },
+  transit_tycoon: { name: 'Transit Tycoon', points: 1000, desc: 'Owner CEO of >= 2 Hubs and >= $800 cumulative Hub revenue' },
+  city_creditor: { name: 'City Creditor', points: 950, desc: 'Collect >= $250 qualifying P2P interest from >= 2 borrowers (loans >= $300)' },
+  district_overlord: { name: 'District Baron', points: 1000, desc: 'Hold > 50% shares in >= 4 buildable plots in one district' },
+  recession_hunter: { name: 'Recession Hunter', points: 900, desc: 'Win >= 2 liquidation lots OR collect >= 1 insurance payout' },
+  guardian_of_justice: { name: 'Guardian of Justice', points: 950, desc: '1+ successful Mayor audit OR Credit 850 with >= $200 Bank interest paid' },
+  professional_manager: { name: 'Professional Manager', points: 1000, desc: 'Earn >= $600 qualifying CEO delegation management fees' },
+};
+
+const EVENT_META = {
+  tourism_festival: { name: 'Tourism Festival', summary: 'Q3 & Q4 purchasing power demand x1.20' },
+  supply_chain_crisis: { name: 'Supply Chain Crisis', summary: 'NPC goods supply drops to 1/district' },
+  immigration_wave: { name: 'Immigration Wave', summary: 'NPC labor increases to 7/district' },
+  tropical_storm: { name: 'Tropical Storm', summary: 'Q2 Industrial capacity x0.70' },
+  climate_summit: { name: 'Climate Summit', summary: 'Industrial pollution penalty rises to 6%/level' },
+  materials_price_spike: { name: 'Materials Price Spike', summary: 'Construction & upgrade costs x1.20' },
+  green_construction_subsidy: { name: 'Green Construction Subsidy', summary: 'P & R construction costs -30%' },
+  bank_inspection: { name: 'Bank Inspection', summary: 'Bank base interest rate +2pp' },
+};
+
+function defaultP2PForm() {
+  return {
+    counterpartyId: '',
+    role: 'lender',
+    principal: '300',
+    ratePct: '10',
+    maturityYear: '',
+    collateralTileIndex: '',
+    collateralShares: '2500',
+    collateralSharesTouched: false,
+  };
+}
+
+function defaultSupplyForm() {
+  return {
+    counterpartyId: '',
+    supplierTileIndex: '',
+    recipientTileIndex: '',
+    quantity: '2',
+    annualPrice: '80',
+    shortfallPenalty: '25',
+    endYear: '',
+  };
+}
+
+function defaultDelegationForm() {
+  return {
+    counterpartyId: '',
+    tileIndex: '',
+    expiresYear: '',
+    fixedSalary: '60',
+    profitSharePct: '15',
+    bonusThreshold: '',
+    bonusAmount: '0',
+    spendLimit: '400',
+    salaryPaidOnLoss: false,
+  };
+}
+
+function defaultMiscContractForm() {
+  return {
+    kind: 'revenue_sharing',
+    revCounterpartyId: '',
+    revTileIndex: '',
+    sharePct: '20',
+    upfront: '100',
+    revEndYear: '',
+    wagerCounterpartyId: '',
+    stake: '150',
+    conditionKind: 'recession_occurs',
+    threshold: '1000',
+    wagerYear: '',
+    wagerDirection: 'true',
+    wagerTarget: '',
+    pledgeCounterpartyId: '',
+    consideration: '50',
+    breachPenalty: '100',
+    pledgeKind: 'not_file_covert_against',
+    pledgeYear: '',
+    pledgeDirection: 'true',
+    pledgeTarget: '',
+  };
+}
 
 function defaultTradeForm() {
   return {
@@ -73,6 +172,10 @@ const appState = {
   clockSyncInFlight: false,
   tradeForm: defaultTradeForm(),
   contractForm: defaultContractForm(),
+  p2pForm: defaultP2PForm(),
+  supplyForm: defaultSupplyForm(),
+  delegationForm: defaultDelegationForm(),
+  miscContractForm: defaultMiscContractForm(),
 };
 
 /**
@@ -82,6 +185,10 @@ const appState = {
 function resetDraftForms() {
   appState.tradeForm = defaultTradeForm();
   appState.contractForm = defaultContractForm();
+  appState.p2pForm = defaultP2PForm();
+  appState.supplyForm = defaultSupplyForm();
+  appState.delegationForm = defaultDelegationForm();
+  appState.miscContractForm = defaultMiscContractForm();
   appState.preview = null;
   appState.previewLabel = '';
   appState.selectedTileIndex = 1;
@@ -134,8 +241,15 @@ function clearPrivateDeskDom() {
   if (replayTa && replayTa.readOnly) replayTa.value = '';
   const clearIds = [
     'viewer-private-strip',
+    'selected-tile-card',
+    'tile-actions-card',
+    'liquidation-card',
+    'autofund-card',
     'direct-trade-panel',
     'conditional-contract-panel',
+    'p2p-loan-panel',
+    'advanced-contracts-panel',
+    'role-objective-panel',
     'chat-panel',
     'banking-panel',
     'insurance-panel',
@@ -259,6 +373,214 @@ function escapeHtml(text) {
     .replaceAll("'", '&#39;');
 }
 
+/**
+ * Strictly parses a complete integer string without prefix truncation (unlike parseInt),
+ * rejecting trailing garbage ("5x"), decimals ("150.99"), exponent notation ("2e2"), and
+ * unsafe/out-of-range integers (W7-R8b).
+ */
+function parseStrictInteger(raw, options = {}) {
+  const {
+    allowEmpty = false,
+    emptyDefault = null,
+    allowNegative = false,
+    min = null,
+    max = null,
+  } = options;
+  const trimmed = String(raw ?? '').trim();
+  if (trimmed === '') {
+    return allowEmpty ? { ok: true, value: emptyDefault } : { ok: false };
+  }
+  const pattern = allowNegative ? /^[+-]?\d+$/ : /^\+?\d+$/;
+  if (!pattern.test(trimmed)) {
+    return { ok: false };
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value)) {
+    return { ok: false };
+  }
+  if (!allowNegative && value < 0) {
+    return { ok: false };
+  }
+  if (min !== null && value < min) {
+    return { ok: false };
+  }
+  if (max !== null && value > max) {
+    return { ok: false };
+  }
+  return { ok: true, value: value === 0 ? 0 : value };
+}
+
+function defaultTargetYearForPub(pub) {
+  const maxY = pub?.config?.years?.totalYears ?? 12;
+  const curY = Math.max(1, pub?.year ?? 1);
+  return String(Math.min(maxY, Math.max(curY, 4)));
+}
+
+function wagerConditionTargetDomain(condKind) {
+  if (condKind === 'tile_profit_gte') return 'tile';
+  if (condKind === 'macro_state') return 'macro';
+  if (condKind === 'mayor_is') return 'player';
+  if (condKind === 'event_is') return 'event';
+  return 'none';
+}
+
+function pledgeTargetDomain(pledgeKind) {
+  if (
+    pledgeKind === 'not_file_covert_against' ||
+    pledgeKind === 'vote_election_for' ||
+    pledgeKind === 'vote_antitrust'
+  ) {
+    return 'player';
+  }
+  if (pledgeKind === 'issue_decree') return 'decree';
+  return 'none';
+}
+
+/**
+ * Persists edited draft values from any currently mounted contract inputs into appState
+ * so dependent selector changes never wipe unrelated or previously typed terms (W7-R8a).
+ */
+function syncContractFieldToState(id, value, checked = false) {
+  if (id === 'trade-counterparty') {
+    appState.tradeForm.counterpartyId = value;
+  } else if (id === 'trade-role') {
+    appState.tradeForm.role = value;
+  } else if (id === 'trade-tile') {
+    const parsed = parseStrictInteger(value);
+    appState.tradeForm.tileIndex = parsed.ok ? parsed.value : null;
+  } else if (id === 'trade-shares') {
+    const parsed = parseStrictInteger(value, { min: 1 });
+    appState.tradeForm.shareAmount = parsed.ok ? parsed.value : value;
+  } else if (id === 'trade-price') {
+    const parsed = parseStrictInteger(value, { min: 0 });
+    appState.tradeForm.cashPrice = parsed.ok ? parsed.value : value;
+  } else if (id === 'contract-counterparty') {
+    appState.contractForm.counterpartyId = value;
+  } else if (id === 'contract-role') {
+    appState.contractForm.role = value;
+  } else if (id === 'contract-tile') {
+    const parsed = parseStrictInteger(value);
+    appState.contractForm.tileIndex = parsed.ok ? parsed.value : null;
+  } else if (id === 'contract-building-type') {
+    appState.contractForm.buildingType = value;
+  } else if (id === 'contract-funder-amount') {
+    const parsed = parseStrictInteger(value, { min: 1 });
+    appState.contractForm.funderContribution = parsed.ok ? parsed.value : value;
+  } else if (id === 'p2p-counterparty') {
+    appState.p2pForm.counterpartyId = value;
+  } else if (id === 'p2p-role') {
+    appState.p2pForm.role = value;
+  } else if (id === 'p2p-principal') {
+    appState.p2pForm.principal = value;
+  } else if (id === 'p2p-rate') {
+    appState.p2pForm.ratePct = value;
+  } else if (id === 'p2p-maturity') {
+    appState.p2pForm.maturityYear = value;
+  } else if (id === 'p2p-collat-tile') {
+    appState.p2pForm.collateralTileIndex = value;
+  } else if (id === 'p2p-collat-shares') {
+    appState.p2pForm.collateralShares = value;
+    appState.p2pForm.collateralSharesTouched = true;
+  } else if (id === 'supply-counterparty') {
+    appState.supplyForm.counterpartyId = value;
+  } else if (id === 'supply-factory-tile') {
+    appState.supplyForm.supplierTileIndex = value;
+  } else if (id === 'supply-store-tile') {
+    appState.supplyForm.recipientTileIndex = value;
+  } else if (id === 'supply-qty') {
+    appState.supplyForm.quantity = value;
+  } else if (id === 'supply-price') {
+    appState.supplyForm.annualPrice = value;
+  } else if (id === 'supply-penalty') {
+    appState.supplyForm.shortfallPenalty = value;
+  } else if (id === 'supply-end-year') {
+    appState.supplyForm.endYear = value;
+  } else if (id === 'del-hired-ceo') {
+    appState.delegationForm.counterpartyId = value;
+  } else if (id === 'del-tile') {
+    appState.delegationForm.tileIndex = value;
+  } else if (id === 'del-expires') {
+    appState.delegationForm.expiresYear = value;
+  } else if (id === 'del-salary') {
+    appState.delegationForm.fixedSalary = value;
+  } else if (id === 'del-profit-pct') {
+    appState.delegationForm.profitSharePct = value;
+  } else if (id === 'del-spend-limit') {
+    appState.delegationForm.spendLimit = value;
+  } else if (id === 'del-bonus-thresh') {
+    appState.delegationForm.bonusThreshold = value;
+  } else if (id === 'del-bonus-amt') {
+    appState.delegationForm.bonusAmount = value;
+  } else if (id === 'del-salary-loss') {
+    appState.delegationForm.salaryPaidOnLoss = Boolean(checked);
+  } else if (id === 'misc-kind') {
+    appState.miscContractForm.kind = value;
+  } else if (id === 'misc-counterparty') {
+    // Store counterparty independently per agreement kind so switching drafts never redirects another offer (W7-R8c).
+    if (appState.miscContractForm.kind === 'revenue_sharing') {
+      appState.miscContractForm.revCounterpartyId = value;
+    } else if (appState.miscContractForm.kind === 'wager') {
+      appState.miscContractForm.wagerCounterpartyId = value;
+    } else {
+      appState.miscContractForm.pledgeCounterpartyId = value;
+    }
+  } else if (id === 'misc-year') {
+    if (appState.miscContractForm.kind === 'revenue_sharing') {
+      appState.miscContractForm.revEndYear = value;
+    } else if (appState.miscContractForm.kind === 'wager') {
+      appState.miscContractForm.wagerYear = value;
+    } else {
+      appState.miscContractForm.pledgeYear = value;
+    }
+  } else if (id === 'misc-param-a') {
+    if (appState.miscContractForm.kind === 'revenue_sharing') {
+      appState.miscContractForm.revTileIndex = value;
+    } else if (appState.miscContractForm.kind === 'wager') {
+      appState.miscContractForm.stake = value;
+    } else {
+      appState.miscContractForm.consideration = value;
+    }
+  } else if (id === 'misc-param-b') {
+    if (appState.miscContractForm.kind === 'revenue_sharing') {
+      appState.miscContractForm.sharePct = value;
+    } else if (appState.miscContractForm.kind === 'wager') {
+      appState.miscContractForm.threshold = value;
+    } else {
+      appState.miscContractForm.breachPenalty = value;
+    }
+  } else if (id === 'misc-param-c') {
+    if (appState.miscContractForm.kind === 'wager') {
+      const prevDomain = wagerConditionTargetDomain(appState.miscContractForm.conditionKind);
+      const nextDomain = wagerConditionTargetDomain(value);
+      appState.miscContractForm.conditionKind = value;
+      if (prevDomain !== nextDomain) {
+        appState.miscContractForm.wagerTarget = '';
+      }
+    } else if (appState.miscContractForm.kind === 'political_pledge') {
+      const prevDomain = pledgeTargetDomain(appState.miscContractForm.pledgeKind);
+      const nextDomain = pledgeTargetDomain(value);
+      appState.miscContractForm.pledgeKind = value;
+      if (prevDomain !== nextDomain) {
+        appState.miscContractForm.pledgeTarget = '';
+      }
+    } else {
+      appState.miscContractForm.upfront = value;
+    }
+  } else if (id === 'misc-direction') {
+    if (appState.miscContractForm.kind === 'wager') {
+      appState.miscContractForm.wagerDirection = value;
+    } else if (appState.miscContractForm.kind === 'political_pledge') {
+      appState.miscContractForm.pledgeDirection = value;
+    }
+  } else if (id === 'misc-target') {
+    if (appState.miscContractForm.kind === 'wager') {
+      appState.miscContractForm.wagerTarget = value;
+    } else if (appState.miscContractForm.kind === 'political_pledge') {
+      appState.miscContractForm.pledgeTarget = value;
+    }
+  }
+}
+
 function computeTileBook(tile, config) {
   if (!tile || tile.kind === 'corner') return 0;
   const listCost =
@@ -268,7 +590,39 @@ function computeTileBook(tile, config) {
   return (tile.basePrice * (20 + tile.attraction) + 14 * listCost) / 20;
 }
 
-function getUnrestrictedShares(pub, tileIndex, playerId) {
+/**
+ * Mirrors engine/events.ts applyConstructionCostModifiers using exact BigInt rational
+ * ceiling so desk build/upgrade quotes and conditional contract shortfalls always match
+ * server enforcement across Builder (-20%), Materials Price Spike (+20%), and Green
+ * Construction Subsidy (-30% on P and R) while Book remains strictly at list price (W7-R7a).
+ */
+function computeEffectiveBuildCost(pub, listCostDelta, buildingType, actorId) {
+  if (!Number.isFinite(listCostDelta) || listCostDelta <= 0 || !buildingType) {
+    return Math.max(0, Math.trunc(listCostDelta || 0));
+  }
+  let num = BigInt(Math.trunc(listCostDelta));
+  let den = 1n;
+  const actorPub = actorId ? pub?.publicPlayers?.[actorId] : null;
+  if (pub?.config?.modules?.rolesEnabled && actorPub?.role === 'builder') {
+    num *= 80n;
+    den *= 100n;
+  }
+  if (pub?.config?.modules?.eventsEnabled) {
+    if (pub.activeEvent === 'materials_price_spike') {
+      num *= 120n;
+      den *= 100n;
+    } else if (
+      pub.activeEvent === 'green_construction_subsidy' &&
+      (buildingType === 'P' || buildingType === 'R')
+    ) {
+      num *= 70n;
+      den *= 100n;
+    }
+  }
+  return Number((num + den - 1n) / den);
+}
+
+function getUnrestrictedShares(pub, tileIndex, playerId, priv = null) {
   const tile = pub.tiles[tileIndex];
   if (!tile || tile.kind === 'corner') return 0;
   const owned = Object.hasOwn(tile.shares, playerId) ? tile.shares[playerId] : 0;
@@ -282,7 +636,93 @@ function getUnrestrictedShares(pub, tileIndex, playerId) {
       locked += lot.sharesLocked;
     }
   }
+  // Deduct the viewer's own active P2P collateral pledges without ever disclosing rival pledges (W7-R7b).
+  if (priv && priv.viewerId === playerId && Array.isArray(priv.ownP2PLoans)) {
+    for (const loan of priv.ownP2PLoans) {
+      if (
+        loan.status === 'active' &&
+        loan.borrowerId === playerId &&
+        !loan.collateralSeized &&
+        Array.isArray(loan.pledgedCollateral)
+      ) {
+        for (const col of loan.pledgedCollateral) {
+          if (col.tileIndex === tileIndex) {
+            locked += col.shareAmount;
+          }
+        }
+      }
+    }
+  }
   return Math.max(0, owned - locked);
+}
+
+function formatWagerCondition(pub, cond) {
+  if (!cond || typeof cond !== 'object') return 'Unknown condition';
+  switch (cond.kind) {
+    case 'recession_occurs':
+      return 'Recession occurs (evaluated Step 10a)';
+    case 'macro_state':
+      return `Macro state == ${cond.targetMacro} (evaluated Step 8)`;
+    case 'city_revenue_gte':
+      return `City economic revenue >= ${formatMoney(cond.threshold)} (evaluated Step 8)`;
+    case 'tile_profit_gte':
+      return `Tile #${cond.tileIndex} profit P >= ${formatMoney(cond.threshold)} (evaluated Step 8)`;
+    case 'mayor_is':
+      return `Active Mayor == ${getPlayerName(pub, cond.playerId)} (${cond.playerId}) (evaluated Step 8)`;
+    case 'event_is':
+      return `Annual event == ${EVENT_META[cond.eventId]?.name ?? cond.eventId} (evaluated Step 8)`;
+    default:
+      return String(cond.kind);
+  }
+}
+
+function formatWagerOfferText(pub, o) {
+  const proposer = getPlayerName(pub, o.proposerId);
+  const counterparty = getPlayerName(pub, o.counterpartyId);
+  const directionText = o.proposerWinsIfTrue
+    ? `${proposer} wins if TRUE; ${counterparty} wins if FALSE`
+    : `${proposer} wins if FALSE; ${counterparty} wins if TRUE`;
+  return `Wager ${formatMoney(o.stake)} each (escrowed) for Y${o.targetYear} · Condition: ${formatWagerCondition(pub, o.condition)} · ${directionText}`;
+}
+
+function formatCeoDelegationTerms(o) {
+  const startY = o.startYear ?? o.year ?? '?';
+  const fixed = formatMoney(o.fixedSalary ?? 0);
+  const shareNum = o.profitShareNumerator ?? 0;
+  const shareDen = o.profitShareDenominator ?? 100;
+  const bonusText =
+    o.bonusThresholdP != null && (o.bonusAmount ?? 0) > 0
+      ? `${formatMoney(o.bonusAmount)} if P >= ${formatMoney(o.bonusThresholdP)}`
+      : 'None';
+  const lossGuarantee = o.salaryPaidOnLoss
+    ? 'Guaranteed on loss/zero profit (owner pays)'
+    : 'Profit-only (no guarantee on loss)';
+  const limitText = o.spendLimit != null ? formatMoney(o.spendLimit) : 'Unlimited';
+  return `Y${startY}–Y${o.expiresYear} · Fixed ${fixed} · Profit Share ${shareNum}/${shareDen} · Bonus: ${bonusText} · Salary on Loss: ${lossGuarantee} · Spend Limit: ${limitText}`;
+}
+
+function formatPoliticalCommitment(pub, c) {
+  if (!c || typeof c !== 'object') return 'Unknown commitment';
+  switch (c.kind) {
+    case 'vote_election_for':
+      return `Vote in election for ${getPlayerName(pub, c.candidateId)} (${c.candidateId})`;
+    case 'issue_decree':
+      return `Issue ${c.decreeKind} decree${c.targetType ? ` targeting ${c.targetType} ${c.target ?? ''}` : ''}`;
+    case 'vote_veto':
+      return `Vote ${c.approve ? 'YES (veto)' : 'NO (allow)'} on mayor decree veto`;
+    case 'vote_no_confidence':
+      return `Vote ${c.approve ? 'YES (remove)' : 'NO (keep)'} on no-confidence motion`;
+    case 'vote_antitrust':
+      return `Vote ${c.approve ? 'YES (break up)' : 'NO (acquit)'} on antitrust vs ${getPlayerName(pub, c.defendantId)} (${c.defendantId})`;
+    case 'not_file_covert_against':
+      return `Not file covert action against ${getPlayerName(pub, c.targetPlayerId)} (${c.targetPlayerId})`;
+    default:
+      return String(c.kind);
+  }
+}
+
+function formatPoliticalPledgeOfferText(pub, o) {
+  return `Political Pledge Y${o.targetYear}: ${getPlayerName(pub, o.promisorId)} → ${getPlayerName(pub, o.beneficiaryId)} · Commitment: ${formatPoliticalCommitment(pub, o.commitment)} · Consideration ${formatMoney(o.consideration)} · Breach ${formatMoney(o.breachPenaltyCash)} + -50 credit`;
 }
 
 function getPlayerName(pub, pid) {
@@ -300,7 +740,11 @@ function tileGridPosition(index) {
 function stageDisplayLabel(stage) {
   switch (stage) {
     case 'year0_draft':
-      return 'Year 0 Draft';
+      return 'Year 0 · Land Draft';
+    case 'year0_role_draft':
+      return 'Year 0 · Role Draft (15s)';
+    case 'year0_objective_draft':
+      return 'Year 0 · Secret Objective (20s)';
     case 'phase1_election':
       return 'Phase 1 · Election';
     case 'phase1_decrees':
@@ -332,6 +776,10 @@ function advanceButtonLabel(stage) {
   switch (stage) {
     case 'year0_draft':
       return 'Timeout Draft';
+    case 'year0_role_draft':
+      return 'Timeout Role';
+    case 'year0_objective_draft':
+      return 'Timeout Objectives';
     case 'phase1_election':
       return 'Resolve Election';
     case 'phase1_decrees':
@@ -554,6 +1002,9 @@ async function createNewGameFromSetup() {
     modules: {
       insuranceEnabled: document.getElementById('setup-insurance-enabled').checked,
       politicsEnabled: document.getElementById('setup-politics-enabled').checked,
+      rolesEnabled: Boolean(document.getElementById('setup-roles-enabled')?.checked),
+      objectivesEnabled: Boolean(document.getElementById('setup-objectives-enabled')?.checked),
+      eventsEnabled: Boolean(document.getElementById('setup-events-enabled')?.checked),
     },
   };
   const createEpoch = bumpNavigationEpoch();
@@ -593,6 +1044,19 @@ function renderGameView() {
   macroEl.textContent = pub.macroState;
   macroEl.className = `macro-pill macro-${pub.macroState}`;
 
+  const eventEl = document.getElementById('hud-event-badge');
+  if (eventEl) {
+    if (pub.config.modules.eventsEnabled && pub.activeEvent && EVENT_META[pub.activeEvent]) {
+      const ev = EVENT_META[pub.activeEvent];
+      eventEl.textContent = `Event: ${ev.name}`;
+      eventEl.title = ev.summary;
+      eventEl.classList.remove('hidden');
+    } else {
+      eventEl.textContent = '';
+      eventEl.classList.add('hidden');
+    }
+  }
+
   document.getElementById('hud-heat-val').textContent = String(pub.heat);
   document.getElementById('hud-heat-fill').style.width = `${Math.min(100, Math.max(0, pub.heat))}%`;
 
@@ -610,19 +1074,28 @@ function renderGameView() {
   document.getElementById('btn-toggle-pause').textContent = view.clock.paused ? 'Resume' : 'Pause';
 
   const currentSeat = view.seats.find((s) => s.id === view.viewerId);
+  const viewerPubPlayer = pub.publicPlayers[view.viewerId];
   const readyBtn = document.getElementById('btn-toggle-ready');
-  const humanSeats = view.seats.filter((s) => s.kind === 'human');
+  const humanSeats = view.seats.filter(
+    (s) => s.kind === 'human' && (pub.publicPlayers[s.id]?.connectionStatus ?? 'connected') === 'connected',
+  );
   const readyHumans = humanSeats.filter((s) => s.ready).length;
   readyBtn.textContent = currentSeat?.ready
     ? `Ready ✓ (${readyHumans}/${humanSeats.length})`
     : `Ready (${readyHumans}/${humanSeats.length})`;
-  readyBtn.disabled = !currentSeat || currentSeat.kind !== 'human' || pub.phase === 'game_over';
+  readyBtn.disabled =
+    !currentSeat ||
+    currentSeat.kind !== 'human' ||
+    (viewerPubPlayer?.connectionStatus ?? 'connected') !== 'connected' ||
+    pub.phase === 'game_over';
 
   const advBtn = document.getElementById('btn-advance-stage');
   advBtn.textContent = advanceButtonLabel(view.clock.stage);
   advBtn.disabled = pub.phase === 'game_over';
 
-  const hasBots = view.seats.some((s) => s.kind === 'bot');
+  const hasBots =
+    view.seats.some((s) => s.kind === 'bot') ||
+    pub.playerOrder.some((pid) => pub.publicPlayers[pid]?.connectionStatus === 'adaptive_takeover');
   const stepBotsBtn = document.getElementById('btn-step-bots');
   stepBotsBtn.disabled = !hasBots || pub.phase === 'game_over';
 
@@ -643,7 +1116,20 @@ function renderGameView() {
       const isActive = s.id === view.viewerId;
       const isMayor = pub.activeMayorId === s.id;
       const draftActive =
-        pub.phase === 'year0_land_draft' && pub.draftOrder[pub.draftCursor] === s.id;
+        (pub.phase === 'year0_land_draft' && pub.draftOrder[pub.draftCursor] === s.id) ||
+        (pub.phase === 'year0_role_draft' && pub.roleDraftOrder?.[pub.roleDraftCursor] === s.id);
+      const seatPub = pub.publicPlayers[s.id];
+      const connStatus = seatPub?.connectionStatus ?? 'connected';
+      const connTag =
+        connStatus === 'disconnected'
+          ? '<span class="conn-badge conn-disconnected">DC</span>'
+          : connStatus === 'adaptive_takeover'
+            ? '<span class="conn-badge conn-adaptive_takeover">AI</span>'
+            : '';
+      const roleShort =
+        pub.config.modules.rolesEnabled && seatPub?.role && ROLE_META[seatPub.role]
+          ? `<span class="muted small">· ${escapeHtml(ROLE_META[seatPub.role].name.split(' ')[0])}</span>`
+          : '';
       const botLocked = hasHumans && pub.phase !== 'game_over' && s.kind === 'bot';
       if (botLocked) {
         return `
@@ -654,6 +1140,7 @@ function renderGameView() {
           >
             <span>${escapeHtml(s.name)}</span>
             <span class="muted small">(Bot)</span>
+            ${roleShort}
             ${isMayor ? '<span title="Sitting Mayor">★</span>' : ''}
             ${draftActive ? '<span class="v-warn" title="Draft turn">●</span>' : ''}
           </span>
@@ -668,6 +1155,8 @@ function renderGameView() {
           ${s.ready ? '<span class="ready-dot"></span>' : ''}
           <span>${escapeHtml(s.name)}</span>
           <span class="muted small">(${s.kind === 'bot' ? 'Bot' : s.id})</span>
+          ${roleShort}
+          ${connTag}
           ${isMayor ? '<span title="Sitting Mayor">★</span>' : ''}
           ${draftActive ? '<span class="v-warn" title="Draft turn">●</span>' : ''}
         </button>
@@ -679,6 +1168,16 @@ function renderGameView() {
   const privStrip = document.getElementById('viewer-private-strip');
   const nwVal = rationalToNumber(priv.netWorth);
   const debtClass = priv.bankDebt >= 400 ? 'v-warn' : '';
+  const p2pRecv = priv.activeP2PReceivables ?? 0;
+  const p2pDebt = priv.activeP2PDebt ?? 0;
+  const roleChip =
+    pub.config.modules.rolesEnabled && viewerPubPlayer?.role && ROLE_META[viewerPubPlayer.role]
+      ? `<span class="metric-chip"><span class="k">Role</span><span class="v">${escapeHtml(ROLE_META[viewerPubPlayer.role].name)}</span></span>`
+      : '';
+  const p2pChip =
+    p2pRecv > 0 || p2pDebt > 0
+      ? `<span class="metric-chip"><span class="k">P2P +/−</span><span class="v">${formatMoney(p2pRecv)} / ${formatMoney(p2pDebt)}</span></span>`
+      : '';
   privStrip.innerHTML = `
     <span class="metric-chip"><span class="k">Cash</span><span class="v v-pos">${formatMoney(priv.cash)}</span></span>
     <span class="metric-chip"><span class="k">Locked</span><span class="v">${formatMoney(priv.lockedCash)}</span></span>
@@ -687,15 +1186,24 @@ function renderGameView() {
     <span class="metric-chip"><span class="k">AP</span><span class="v">${priv.apRemaining}</span></span>
     <span class="metric-chip"><span class="k">NetWorth</span><span class="v">${formatMoney(nwVal)}</span></span>
     <span class="metric-chip"><span class="k">AutoFund</span><span class="v">${formatMoney(priv.autoFundLimit)}</span></span>
+    ${p2pChip}
+    ${roleChip}
   `;
 
-  // Open bilateral offer notification badge
+  // Open bilateral offer notification badge (Direct Trades + Conditional Build + Wave 07 P2P/Contracts)
+  const countOpenIn = (arr) =>
+    Array.isArray(arr)
+      ? arr.filter((o) => o.status === 'open' && o.counterpartyId === view.viewerId).length
+      : 0;
   const openIncoming =
-    priv.ownDirectTradeOffers.filter((o) => o.status === 'open' && o.counterpartyId === view.viewerId)
-      .length +
-    priv.ownConditionalConstructionOffers.filter(
-      (o) => o.status === 'open' && o.counterpartyId === view.viewerId,
-    ).length;
+    countOpenIn(priv.ownDirectTradeOffers) +
+    countOpenIn(priv.ownConditionalConstructionOffers) +
+    countOpenIn(priv.ownP2PLoanOffers) +
+    countOpenIn(priv.ownCeoDelegationOffers) +
+    countOpenIn(priv.ownRevenueSharingOffers) +
+    countOpenIn(priv.ownWagerOffers) +
+    countOpenIn(priv.ownPoliticalPledgeOffers) +
+    countOpenIn(priv.ownSupplyContractOffers);
   const badgeEl = document.getElementById('badge-open-offers');
   if (openIncoming > 0) {
     badgeEl.textContent = String(openIncoming);
@@ -748,6 +1256,8 @@ function updateClockDisplay() {
     const stageExpired =
       remaining <= 0 &&
       (clock.stage === 'year0_draft' ||
+        clock.stage === 'year0_role_draft' ||
+        clock.stage === 'year0_objective_draft' ||
         clock.stage === 'phase1_election' ||
         clock.stage === 'phase1_decrees' ||
         clock.stage === 'phase2_negotiation');
@@ -874,6 +1384,12 @@ function renderBoardCenter() {
   if (stage === 'year0_draft') {
     const activePid = pub.draftOrder[pub.draftCursor];
     bannerText = `<strong>Year 0 Draft:</strong> ${escapeHtml(getPlayerName(pub, activePid))} (${escapeHtml(activePid)}) must pick an unowned Q1/Q2 buildable plot (tiles 1–3, 5–7, 9–11, 13–15).`;
+  } else if (stage === 'year0_role_draft') {
+    const activePid = pub.roleDraftOrder?.[pub.roleDraftCursor];
+    bannerText = `<strong>Year 0 Role Draft (Reverse Order · 15s):</strong> ${escapeHtml(getPlayerName(pub, activePid))} (${escapeHtml(activePid)}) chooses an asymmetric role in the Tile &amp; Build panel.`;
+  } else if (stage === 'year0_objective_draft') {
+    const done = pub.objectiveSelectedPlayers?.length ?? 0;
+    bannerText = `<strong>Year 0 Secret Objective Selection (20s):</strong> Each player privately chooses 1 of 2 dealt objective cards (${done}/${pub.playerOrder.length} locked).`;
   } else if (stage === 'game_over') {
     const winner = pub.finalScoring?.rankings?.[0];
     bannerText = winner
@@ -895,6 +1411,9 @@ function renderBoardCenter() {
   bannerEl.innerHTML = bannerText;
 
   const chips = [];
+  if (pub.config.modules.eventsEnabled && pub.activeEvent && EVENT_META[pub.activeEvent]) {
+    chips.push(`Event: ${EVENT_META[pub.activeEvent].name} (${EVENT_META[pub.activeEvent].summary})`);
+  }
   if (pub.activePolicyEffects.subsidyTarget) {
     chips.push(`Subsidy 1.15× (${pub.activePolicyEffects.subsidyTarget.target})`);
   }
@@ -927,7 +1446,12 @@ function renderBoardCenter() {
       const p = pub.publicPlayers[pid];
       const ownedCount = pub.tiles.filter((t) => t.ownerCEO === pid).length;
       const badges = [];
+      if (pub.config.modules.rolesEnabled && p.role && ROLE_META[p.role]) {
+        badges.push(ROLE_META[p.role].name);
+      }
       if (pub.activeMayorId === pid) badges.push('Mayor');
+      if (p.connectionStatus === 'disconnected') badges.push(`DC (${p.consecutiveAbsentYears}y)`);
+      if (p.connectionStatus === 'adaptive_takeover') badges.push('AI Takeover');
       if (p.antitrustMonitored) badges.push('Monitored');
       if (p.loanBanYears > 0) badges.push(`Ban:${p.loanBanYears}y`);
       if (p.bankruptcyCount > 0) badges.push(`Ch11×${p.bankruptcyCount}`);
@@ -1043,8 +1567,9 @@ function renderTileTab() {
   // Selected Tile Card
   const shareRows = Object.entries(tile.shares)
     .map(([pid, amt]) => {
-      const unres = getUnrestrictedShares(pub, tile.index, pid);
-      const lockedNote = unres < amt ? ` (${amt - unres} antitrust locked)` : '';
+      const unres = getUnrestrictedShares(pub, tile.index, pid, priv);
+      const lockLabel = pid === priv.viewerId ? 'locked/pledged' : 'antitrust locked';
+      const lockedNote = unres < amt ? ` (${(amt - unres).toLocaleString()} ${lockLabel})` : '';
       return `<div class="share-row"><span>${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</span><span class="mono">${amt.toLocaleString()} (${formatPct(amt, tile.totalShares)})${lockedNote}</span></div>`;
     })
     .join('');
@@ -1099,6 +1624,55 @@ function renderTileTab() {
         </button>
       </div>
     `;
+  } else if (pub.phase === 'year0_role_draft') {
+    const activePid = pub.roleDraftOrder?.[pub.roleDraftCursor];
+    const isMyTurn = activePid === view.viewerId && (priv.connectionStatus ?? 'connected') === 'connected';
+    const availableSet = new Set(pub.availableRoles ?? []);
+    actionsCard.innerHTML = `
+      <h3>Year 0 Reverse-Order Role Selection (15s)</h3>
+      <p class="muted small">
+        Current turn: <strong>${escapeHtml(getPlayerName(pub, activePid))}</strong>.
+        Pick one unique asymmetric role:
+      </p>
+      <div class="role-choice-grid">
+        ${Object.entries(ROLE_META)
+          .map(([rid, meta]) => {
+            const avail = availableSet.has(rid);
+            return `
+              <button type="button" class="choice-card" data-action="select-role" data-role="${escapeHtml(rid)}" ${isMyTurn && avail ? '' : 'disabled'}>
+                <strong>${escapeHtml(meta.name)} ${avail ? '' : '(Taken)'}</strong>
+                <span class="muted small">${escapeHtml(meta.summary)}</span>
+              </button>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  } else if (pub.phase === 'year0_objective_draft') {
+    const picked = priv.secretObjective;
+    const candidates = priv.objectiveCandidates ?? [];
+    const canPick = picked === null && (priv.connectionStatus ?? 'connected') === 'connected';
+    actionsCard.innerHTML = `
+      <h3>Year 0 Private Secret Objective (20s)</h3>
+      ${
+        picked
+          ? `<p class="v-pos small"><strong>Locked Objective:</strong> ${escapeHtml(OBJECTIVE_META[picked]?.name ?? picked)} (+${OBJECTIVE_META[picked]?.points ?? 0} pts). Waiting for other players.</p>`
+          : `<p class="muted small">Choose 1 of your 2 privately dealt objective cards (hidden from all rivals until Year 12):</p>
+             <div class="role-choice-grid">
+               ${candidates
+                 .map((oid) => {
+                   const m = OBJECTIVE_META[oid] ?? { name: oid, points: 0, desc: '' };
+                   return `
+                     <button type="button" class="choice-card" data-action="select-objective" data-objective="${escapeHtml(oid)}" ${canPick ? '' : 'disabled'}>
+                       <strong>${escapeHtml(m.name)} (+${m.points})</strong>
+                       <span class="muted small">${escapeHtml(m.desc)}</span>
+                     </button>
+                   `;
+                 })
+                 .join('')}
+             </div>`
+      }
+    `;
   } else if (isPhase2Open(view)) {
     let html = '<h3>Tile Actions (Phase 2)</h3>';
 
@@ -1143,8 +1717,11 @@ function renderTileTab() {
       const hasBuilding = tile.building !== null;
       const bCfg = hasBuilding ? pub.config.buildings[tile.building.type] : null;
       const canUpgrade = hasBuilding && tile.building.level < bCfg.maxLevel;
-      const upgradeCost = canUpgrade
+      const rawUpgradeCost = canUpgrade
         ? bCfg.listPrices[tile.building.level] - bCfg.listPrices[tile.building.level - 1]
+        : 0;
+      const upgradeCost = canUpgrade
+        ? computeEffectiveBuildCost(pub, rawUpgradeCost, tile.building.type, view.viewerId)
         : 0;
       const approvals = priv.ownCoInvestorApprovals.filter(
         (a) =>
@@ -1160,7 +1737,7 @@ function renderTileTab() {
             <span>Action</span>
             <select id="input-build-action">
               ${!hasBuilding ? '<option value="build">Build Level 1</option>' : ''}
-              ${canUpgrade ? `<option value="upgrade">Upgrade to ${tile.building.type}${tile.building.level + 1} (${formatMoney(upgradeCost)})</option>` : ''}
+              ${canUpgrade ? `<option value="upgrade">Upgrade to ${tile.building.type}${tile.building.level + 1} (${formatMoney(upgradeCost)}${upgradeCost !== rawUpgradeCost ? `, list ${formatMoney(rawUpgradeCost)}` : ''})</option>` : ''}
               ${hasBuilding ? '<option value="demolish">Demolish (needs >50% vote)</option>' : ''}
             </select>
           </label>
@@ -1169,9 +1746,14 @@ function renderTileTab() {
             <select id="input-build-type" ${hasBuilding ? 'disabled' : ''}>
               ${Object.entries(BUILDING_LABELS)
                 .map(([k, lbl]) => {
-                  const cost = pub.config.buildings[k].listPrices[0];
+                  const listCost = pub.config.buildings[k].listPrices[0];
+                  const effCost = computeEffectiveBuildCost(pub, listCost, k, view.viewerId);
+                  const costLabel =
+                    effCost !== listCost
+                      ? `${formatMoney(effCost)} (list ${formatMoney(listCost)})`
+                      : formatMoney(effCost);
                   const sel = hasBuilding && tile.building.type === k ? 'selected' : '';
-                  return `<option value="${k}" ${sel}>${lbl} · ${formatMoney(cost)}</option>`;
+                  return `<option value="${k}" ${sel}>${lbl} · ${costLabel}</option>`;
                 })
                 .join('')}
             </select>
@@ -1362,7 +1944,7 @@ function renderContractsTab() {
   const tradeSellerId =
     appState.tradeForm.role === 'sell' ? view.viewerId : appState.tradeForm.counterpartyId;
   const tradeEligibleTiles = pub.tiles.filter(
-    (t) => t.kind !== 'corner' && getUnrestrictedShares(pub, t.index, tradeSellerId) > 0,
+    (t) => t.kind !== 'corner' && getUnrestrictedShares(pub, t.index, tradeSellerId, priv) > 0,
   );
   if (
     !tradeEligibleTiles.some((t) => t.index === appState.tradeForm.tileIndex)
@@ -1372,7 +1954,7 @@ function renderContractsTab() {
   const selectedTradeTile =
     appState.tradeForm.tileIndex !== null ? pub.tiles[appState.tradeForm.tileIndex] : null;
   const maxTradeShares = selectedTradeTile
-    ? getUnrestrictedShares(pub, selectedTradeTile.index, tradeSellerId)
+    ? getUnrestrictedShares(pub, selectedTradeTile.index, tradeSellerId, priv)
     : 0;
 
   const tradeOffersHtml =
@@ -1440,7 +2022,7 @@ function renderContractsTab() {
               ? '<option value="">No unrestricted shares</option>'
               : tradeEligibleTiles
                   .map((t) => {
-                    const avail = getUnrestrictedShares(pub, t.index, tradeSellerId);
+                    const avail = getUnrestrictedShares(pub, t.index, tradeSellerId, priv);
                     return `<option value="${t.index}" ${appState.tradeForm.tileIndex === t.index ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)} (${avail.toLocaleString()} sh)</option>`;
                   })
                   .join('')
@@ -1449,11 +2031,11 @@ function renderContractsTab() {
       </label>
       <label class="field">
         <span>Shares</span>
-        <input id="trade-shares" type="number" min="1" max="${Math.max(1, maxTradeShares)}" step="500" value="${Math.min(Math.max(1, appState.tradeForm.shareAmount), Math.max(1, maxTradeShares))}" />
+        <input id="trade-shares" type="number" min="1" max="${Math.max(1, maxTradeShares)}" step="500" value="${escapeHtml(typeof appState.tradeForm.shareAmount === 'number' ? String(Math.min(Math.max(1, appState.tradeForm.shareAmount), Math.max(1, maxTradeShares))) : String(appState.tradeForm.shareAmount))}" />
       </label>
       <label class="field">
         <span>Cash Price ($)</span>
-        <input id="trade-price" type="number" min="0" step="25" value="${appState.tradeForm.cashPrice}" />
+        <input id="trade-price" type="number" min="0" step="25" value="${escapeHtml(String(appState.tradeForm.cashPrice))}" />
       </label>
     </div>
     <div class="btn-row">
@@ -1487,20 +2069,34 @@ function renderContractsTab() {
       appState.contractForm.buildingType = cTile.building.type;
     }
   }
+  let contractListCost = 0;
   let contractTotalCost = 0;
   if (cTile) {
     const bCfg = pub.config.buildings[appState.contractForm.buildingType];
     if (cTile.building === null) {
-      contractTotalCost = bCfg.listPrices[0];
+      contractListCost = bCfg.listPrices[0];
     } else if (cTile.building.level < bCfg.maxLevel) {
-      contractTotalCost =
+      contractListCost =
         bCfg.listPrices[cTile.building.level] - bCfg.listPrices[cTile.building.level - 1];
     }
+    if (contractListCost > 0) {
+      contractTotalCost = computeEffectiveBuildCost(
+        pub,
+        contractListCost,
+        appState.contractForm.buildingType,
+        builderId,
+      );
+    }
   }
+  const funderParsed = parseStrictInteger(appState.contractForm.funderContribution, { min: 1 });
   const clampedFunder =
     contractTotalCost > 0
-      ? Math.min(Math.max(1, appState.contractForm.funderContribution), contractTotalCost)
+      ? Math.min(Math.max(1, funderParsed.ok ? funderParsed.value : 1), contractTotalCost)
       : 1;
+  const displayedFunderValue =
+    typeof appState.contractForm.funderContribution === 'number'
+      ? String(clampedFunder)
+      : String(appState.contractForm.funderContribution);
   const builderShortfall = Math.max(0, contractTotalCost - clampedFunder);
 
   const contractOffersHtml =
@@ -1590,7 +2186,7 @@ function renderContractsTab() {
       </label>
       <label class="field">
         <span>Funder Escrow ($)</span>
-        <input id="contract-funder-amount" type="number" min="1" max="${Math.max(1, contractTotalCost)}" step="10" value="${clampedFunder}" />
+        <input id="contract-funder-amount" type="number" min="1" max="${Math.max(1, contractTotalCost)}" step="10" value="${escapeHtml(displayedFunderValue)}" />
       </label>
     </div>
     <div class="small muted" style="margin-bottom:6px">
@@ -1606,6 +2202,478 @@ function renderContractsTab() {
     </div>
     <div class="offer-list">${contractOffersHtml}</div>
   `;
+
+  // ---- Wave 07C: Bilateral P2P Loans Panel ----
+  const p2pPanel = document.getElementById('p2p-loan-panel');
+  if (p2pPanel) {
+    if (!others.includes(appState.p2pForm.counterpartyId)) {
+      appState.p2pForm.counterpartyId = others[0] ?? '';
+    }
+    const borrowerId =
+      appState.p2pForm.role === 'lender' ? appState.p2pForm.counterpartyId : view.viewerId;
+    const collatTiles = pub.tiles.filter(
+      (t) => t.kind !== 'corner' && getUnrestrictedShares(pub, t.index, borrowerId, priv) > 0,
+    );
+    // Deliberately clear an incompatible collateral selection if role/counterparty switched borrowers (W7-R8a).
+    if (
+      String(appState.p2pForm.collateralTileIndex).trim() !== '' &&
+      !collatTiles.some((t) => String(t.index) === String(appState.p2pForm.collateralTileIndex))
+    ) {
+      appState.p2pForm.collateralTileIndex = '';
+    }
+    const parsedCollatTile = parseStrictInteger(appState.p2pForm.collateralTileIndex);
+    const maxCollatShares = parsedCollatTile.ok
+      ? getUnrestrictedShares(pub, parsedCollatTile.value, borrowerId, priv)
+      : 0;
+    const displayedP2PMaturity =
+      String(appState.p2pForm.maturityYear).trim() !== ''
+        ? String(appState.p2pForm.maturityYear)
+        : defaultTargetYearForPub(pub);
+    let displayedCollatShares = String(appState.p2pForm.collateralShares);
+    if (!appState.p2pForm.collateralSharesTouched && maxCollatShares > 0) {
+      const defShares = parseStrictInteger(displayedCollatShares, { min: 1 });
+      if (defShares.ok && defShares.value > maxCollatShares) {
+        displayedCollatShares = String(maxCollatShares);
+      }
+    }
+    const p2pOffers = priv.ownP2PLoanOffers ?? [];
+    const p2pLoans = priv.ownP2PLoans ?? [];
+    const p2pOffersHtml =
+      p2pOffers.length === 0
+        ? '<p class="muted small">No P2P loan offers this year.</p>'
+        : p2pOffers
+            .slice()
+            .reverse()
+            .map((o) => {
+              const isIncoming = o.counterpartyId === view.viewerId;
+              const colText =
+                o.pledgedCollateral.length > 0
+                  ? o.pledgedCollateral.map((c) => `#${c.tileIndex}:${c.shareAmount}sh`).join(', ')
+                  : 'Unsecured';
+              let btns = '';
+              if (o.status === 'open' && canNegotiate) {
+                btns = isIncoming
+                  ? `<button type="button" class="btn btn-success btn-sm" data-action="accept-p2p" data-offer-id="${escapeHtml(o.id)}">Accept Loan</button>
+                     <button type="button" class="btn btn-danger btn-sm" data-action="reject-p2p" data-offer-id="${escapeHtml(o.id)}">Reject</button>`
+                  : `<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-p2p" data-offer-id="${escapeHtml(o.id)}">Cancel</button>`;
+              }
+              return `
+                <div class="offer-card status-${o.status}">
+                  <div class="offer-head">
+                    <span class="small mono">${isIncoming ? 'INCOMING' : 'OUTGOING'} · ${escapeHtml(o.id)}</span>
+                    <span class="status-tag ${o.status}">${o.status}</span>
+                  </div>
+                  <div class="small">Lender ${escapeHtml(getPlayerName(pub, o.lenderId))} → Borrower ${escapeHtml(getPlayerName(pub, o.borrowerId))}: ${formatMoney(o.principal)} @ ${o.annualInterestRatePct}% (matures Y${o.maturityYear}) · Collateral: ${escapeHtml(colText)}</div>
+                  ${btns ? `<div class="offer-actions">${btns}</div>` : ''}
+                </div>
+              `;
+            })
+            .join('');
+
+    const activeLoansHtml =
+      p2pLoans.length === 0
+        ? ''
+        : `<div class="divider"></div>
+           <div class="small"><strong>My P2P Loans (${p2pLoans.length}):</strong></div>
+           <div class="offer-list">
+             ${p2pLoans
+               .map((l) => {
+                 const isBorrower = l.borrowerId === view.viewerId;
+                 const repayCtrl =
+                   l.status === 'active' && isBorrower && canNegotiate
+                     ? `<div class="form-row-2" style="margin-top:6px;margin-bottom:0">
+                          <input type="number" class="p2p-repay-input" data-loan-id="${escapeHtml(l.id)}" min="1" max="${l.remainingPrincipal}" value="${l.remainingPrincipal}" />
+                          <button type="button" class="btn btn-secondary btn-sm" data-action="repay-p2p" data-loan-id="${escapeHtml(l.id)}">Repay Principal</button>
+                        </div>`
+                     : '';
+                 return `
+                   <div class="offer-card status-${l.status === 'active' ? 'signed' : 'cancelled'}">
+                     <div class="offer-head">
+                       <span class="small mono">${escapeHtml(l.id)}</span>
+                       <span class="status-tag ${l.status === 'active' ? 'signed' : 'cancelled'}">${escapeHtml(l.status)}</span>
+                     </div>
+                     <div class="small">${escapeHtml(getPlayerName(pub, l.lenderId))} → ${escapeHtml(getPlayerName(pub, l.borrowerId))} · Rem: ${formatMoney(l.remainingPrincipal)} / ${formatMoney(l.principal)} @ ${l.annualInterestRatePct}% · Due Y${l.maturityYear}</div>
+                     ${repayCtrl}
+                   </div>
+                 `;
+               })
+               .join('')}
+           </div>`;
+
+    p2pPanel.innerHTML = `
+      <div class="card-head">
+        <h3>Bilateral P2P Loans &amp; Collateral</h3>
+        <span class="mono-tag">0 AP · Private</span>
+      </div>
+      <div class="form-row-3">
+        <label class="field">
+          <span>Counterparty</span>
+          <select id="p2p-counterparty">
+            ${others.map((pid) => `<option value="${escapeHtml(pid)}" ${appState.p2pForm.counterpartyId === pid ? 'selected' : ''}>${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
+          </select>
+        </label>
+        <label class="field">
+          <span>My Role</span>
+          <select id="p2p-role">
+            <option value="lender" ${appState.p2pForm.role === 'lender' ? 'selected' : ''}>I Lend</option>
+            <option value="borrower" ${appState.p2pForm.role === 'borrower' ? 'selected' : ''}>I Borrow</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Principal ($)</span>
+          <input id="p2p-principal" type="number" min="1" step="50" value="${escapeHtml(String(appState.p2pForm.principal))}" />
+        </label>
+      </div>
+      <div class="form-row-3">
+        <label class="field">
+          <span>Rate (% / yr)</span>
+          <input id="p2p-rate" type="number" min="0" max="100" step="1" value="${escapeHtml(String(appState.p2pForm.ratePct))}" />
+        </label>
+        <label class="field">
+          <span>Maturity Year</span>
+          <input id="p2p-maturity" type="number" min="${Math.max(1, pub.year)}" max="${pub.config.years.totalYears}" value="${escapeHtml(displayedP2PMaturity)}" />
+        </label>
+        <label class="field">
+          <span>Pledged Tile (Opt)</span>
+          <select id="p2p-collat-tile">
+            <option value="">None (Unsecured)</option>
+            ${collatTiles.map((t) => `<option value="${t.index}" ${String(appState.p2pForm.collateralTileIndex) === String(t.index) ? 'selected' : ''}>#${t.index} (${getUnrestrictedShares(pub, t.index, borrowerId, priv).toLocaleString()} sh)</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <div class="form-row-2">
+        <label class="field">
+          <span>Pledged Shares${maxCollatShares > 0 ? ` (max ${maxCollatShares.toLocaleString()})` : ''}</span>
+          <input id="p2p-collat-shares" type="number" min="1" ${maxCollatShares > 0 ? `max="${maxCollatShares}"` : ''} step="500" value="${escapeHtml(displayedCollatShares)}" />
+        </label>
+        <div class="btn-row" style="align-items:flex-end">
+          <button type="button" class="btn btn-primary btn-sm" data-action="propose-p2p" ${canNegotiate ? '' : 'disabled'}>Send P2P Loan Offer</button>
+        </div>
+      </div>
+      <div class="offer-list">${p2pOffersHtml}</div>
+      ${activeLoansHtml}
+    `;
+  }
+
+  // ---- Wave 07D/E: Priority Supply, CEO Delegation, Revenue Sharing, Wagers & Political Pledges ----
+  const advPanel = document.getElementById('advanced-contracts-panel');
+  if (advPanel) {
+    const myFactories = pub.tiles.filter((t) => t.kind === 'buildable' && t.building?.type === 'I');
+    const myStores = pub.tiles.filter((t) => t.kind === 'buildable' && t.building?.type === 'C');
+    const ownManageableTiles = pub.tiles.filter((t) => t.kind !== 'corner' && t.ownerCEO === view.viewerId);
+    const activeOwnDelegations = priv.ownActiveCeoDelegations ?? [];
+    const supplyDeliveries = pub.lastMarketReport?.supplyContractDeliveries ?? [];
+
+    const renderBilateralList = (list, kindPrefix, formatter) =>
+      list
+        .slice()
+        .reverse()
+        .map((o) => {
+          const isIncoming = o.counterpartyId === view.viewerId;
+          let btns = '';
+          if (o.status === 'open' && canNegotiate) {
+            btns = isIncoming
+              ? `<button type="button" class="btn btn-success btn-sm" data-action="accept-${kindPrefix}" data-offer-id="${escapeHtml(o.id)}">Accept</button>
+                 <button type="button" class="btn btn-danger btn-sm" data-action="reject-${kindPrefix}" data-offer-id="${escapeHtml(o.id)}">Reject</button>`
+              : `<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-${kindPrefix}" data-offer-id="${escapeHtml(o.id)}">Cancel</button>`;
+          }
+          return `
+            <div class="offer-card status-${o.status}">
+              <div class="offer-head">
+                <span class="small mono">${isIncoming ? 'INCOMING' : 'OUTGOING'} · ${escapeHtml(o.id)}</span>
+                <span class="status-tag ${o.status}">${o.status}</span>
+              </div>
+              <div class="small">${formatter(o)}</div>
+              ${btns ? `<div class="offer-actions">${btns}</div>` : ''}
+            </div>
+          `;
+        })
+        .join('');
+
+    const supplyOffersHtml = renderBilateralList(
+      priv.ownSupplyContractOffers ?? [],
+      'supply',
+      (o) =>
+        `Supply #${o.supplierTileIndex} (${escapeHtml(o.supplierPartyId)}) → #${o.recipientTileIndex} (${escapeHtml(o.recipientPartyId)}): ${o.quantity}u @ ${formatMoney(o.annualPrice)}/yr (penalty ${formatMoney(o.shortfallPenaltyPerUnit)}/u, Y${o.startYear}–Y${o.endYear})`,
+    );
+    const delOffersHtml = renderBilateralList(
+      priv.ownCeoDelegationOffers ?? [],
+      'delegation',
+      (o) =>
+        `CEO Delegation #${o.tileIndex}: ${escapeHtml(getPlayerName(pub, o.ownerId))} hires ${escapeHtml(getPlayerName(pub, o.hiredCeo))} · ${escapeHtml(formatCeoDelegationTerms(o))}`,
+    );
+    const revOffersHtml = renderBilateralList(
+      priv.ownRevenueSharingOffers ?? [],
+      'revshare',
+      (o) =>
+        `Revenue Share #${o.tileIndex}: ${escapeHtml(getPlayerName(pub, o.payerId))} pays ${o.sharePct}% of net profit to ${escapeHtml(getPlayerName(pub, o.recipientId))} (upfront ${formatMoney(o.upfrontPayment)}, Y${o.startYear}–Y${o.endYear})`,
+    );
+    const wagerOffersHtml = renderBilateralList(
+      priv.ownWagerOffers ?? [],
+      'wager',
+      (o) => escapeHtml(formatWagerOfferText(pub, o)),
+    );
+    const pledgeOffersHtml = renderBilateralList(
+      priv.ownPoliticalPledgeOffers ?? [],
+      'pledge',
+      (o) => escapeHtml(formatPoliticalPledgeOfferText(pub, o)),
+    );
+
+    const activeSupplyHtml = (priv.ownSupplyContracts ?? [])
+      .map(
+        (c) =>
+          `<div class="ledger-row"><strong>Supply ${escapeHtml(c.id)}</strong> [${escapeHtml(c.status)}]: #${c.supplierTileIndex}→#${c.recipientTileIndex}, ${c.quantity}u @ ${formatMoney(c.annualPrice)}/yr (shortfall ${formatMoney(c.shortfallPenaltyPerUnit)}/u, Y${c.startYear}–Y${c.endYear})</div>`,
+      )
+      .join('');
+    const deliveriesHtml = supplyDeliveries
+      .map(
+        (d) =>
+          `<div class="ledger-row"><strong>Last Delivery ${escapeHtml(d.contractId)}:</strong> #${d.supplierTileIndex}→#${d.recipientTileIndex} · Delivered ${rationalToNumber(d.deliveredQty).toFixed(2)}/${d.contractedQty}u · Gross ${formatMoney(d.grossPayment)} · Penalty ${formatMoney(d.shortfallPenalty)} · Net Transfer ${formatSignedMoney(d.netTransfer)}</div>`,
+      )
+      .join('');
+    const activeDelHtml = activeOwnDelegations
+      .map(
+        ({ tileIndex: delTileIdx, delegation: del }) => {
+          // Align Terminate button strictly with engine termination authority (current ownerCEO or hiredCeo).
+          const canTerminate =
+            canNegotiate &&
+            (pub.tiles[delTileIdx]?.ownerCEO === view.viewerId || del.hiredCeo === view.viewerId);
+          return `<div class="ledger-row"><strong>Delegation #${delTileIdx}:</strong> Owner ${escapeHtml(getPlayerName(pub, del.ownerId ?? pub.tiles[delTileIdx]?.ownerCEO))} → Hired CEO ${escapeHtml(getPlayerName(pub, del.hiredCeo))} · ${escapeHtml(formatCeoDelegationTerms(del))} ${canTerminate ? `<button type="button" class="btn btn-ghost btn-sm" data-action="terminate-delegation" data-tile="${delTileIdx}">Terminate</button>` : ''}</div>`;
+        },
+      )
+      .join('');
+    const activeOtherHtml = [
+      ...(priv.ownRevenueSharingContracts ?? []).map(
+        (c) =>
+          `<div class="ledger-row"><strong>RevShare ${escapeHtml(c.id)}</strong> [${escapeHtml(c.status)}]: #${c.tileIndex} ${c.sharePct}% (${escapeHtml(getPlayerName(pub, c.payerId))}→${escapeHtml(getPlayerName(pub, c.recipientId))}, upfront ${formatMoney(c.upfrontPayment)}, Y${c.startYear}–Y${c.endYear})</div>`,
+      ),
+      ...(priv.ownWagers ?? []).map(
+        (w) =>
+          `<div class="ledger-row"><strong>Wager ${escapeHtml(w.id)}</strong> [${escapeHtml(w.status)}]: ${escapeHtml(formatWagerOfferText(pub, w))}${w.winnerId ? ` · Winner: ${escapeHtml(getPlayerName(pub, w.winnerId))}` : ''}</div>`,
+      ),
+      ...(priv.ownPoliticalPledges ?? []).map(
+        (pl) =>
+          `<div class="ledger-row"><strong>Pledge ${escapeHtml(pl.id)}</strong> [${escapeHtml(pl.status)}]: ${escapeHtml(formatPoliticalPledgeOfferText(pub, pl))}</div>`,
+      ),
+    ].join('');
+
+    if (!others.includes(appState.supplyForm.counterpartyId)) {
+      appState.supplyForm.counterpartyId = others[0] ?? '';
+    }
+    if (!others.includes(appState.delegationForm.counterpartyId)) {
+      appState.delegationForm.counterpartyId = others[0] ?? '';
+    }
+    if (!others.includes(appState.miscContractForm.revCounterpartyId)) {
+      appState.miscContractForm.revCounterpartyId = others[0] ?? '';
+    }
+    if (!others.includes(appState.miscContractForm.wagerCounterpartyId)) {
+      appState.miscContractForm.wagerCounterpartyId = others[0] ?? '';
+    }
+    if (!others.includes(appState.miscContractForm.pledgeCounterpartyId)) {
+      appState.miscContractForm.pledgeCounterpartyId = others[0] ?? '';
+    }
+    const displayedSupplyEndYear =
+      String(appState.supplyForm.endYear).trim() !== ''
+        ? String(appState.supplyForm.endYear)
+        : defaultTargetYearForPub(pub);
+    const displayedDelExpires =
+      String(appState.delegationForm.expiresYear).trim() !== ''
+        ? String(appState.delegationForm.expiresYear)
+        : defaultTargetYearForPub(pub);
+    const miscKind = appState.miscContractForm.kind;
+    const displayedMiscCounterparty =
+      miscKind === 'revenue_sharing'
+        ? appState.miscContractForm.revCounterpartyId
+        : miscKind === 'wager'
+          ? appState.miscContractForm.wagerCounterpartyId
+          : appState.miscContractForm.pledgeCounterpartyId;
+    const rawMiscYear =
+      miscKind === 'revenue_sharing'
+        ? appState.miscContractForm.revEndYear
+        : miscKind === 'wager'
+          ? appState.miscContractForm.wagerYear
+          : appState.miscContractForm.pledgeYear;
+    const displayedMiscYear =
+      String(rawMiscYear).trim() !== '' ? String(rawMiscYear) : defaultTargetYearForPub(pub);
+    const displayedMiscParamA =
+      miscKind === 'revenue_sharing'
+        ? String(appState.miscContractForm.revTileIndex).trim() !== ''
+          ? String(appState.miscContractForm.revTileIndex)
+          : String(appState.selectedTileIndex)
+        : miscKind === 'wager'
+          ? String(appState.miscContractForm.stake)
+          : String(appState.miscContractForm.consideration);
+    const displayedMiscParamB =
+      miscKind === 'revenue_sharing'
+        ? String(appState.miscContractForm.sharePct)
+        : miscKind === 'wager'
+          ? String(appState.miscContractForm.threshold)
+          : String(appState.miscContractForm.breachPenalty);
+    const displayedMiscDirection =
+      miscKind === 'wager'
+        ? appState.miscContractForm.wagerDirection
+        : appState.miscContractForm.pledgeDirection;
+    const displayedMiscTarget =
+      miscKind === 'wager'
+        ? appState.miscContractForm.wagerTarget
+        : appState.miscContractForm.pledgeTarget;
+
+    advPanel.innerHTML = `
+      <div class="card-head">
+        <h3>Supply Chains, CEO Delegation &amp; Agreements</h3>
+        <span class="mono-tag">Section 6 · Wave 07</span>
+      </div>
+
+      <details>
+        <summary class="small" style="cursor:pointer;font-weight:600">Priority Supply Contract (Factory I → Store C)</summary>
+        <div class="form-row-3" style="margin-top:8px">
+          <label class="field">
+            <span>Counterparty</span>
+            <select id="supply-counterparty">
+              ${others.map((pid) => `<option value="${escapeHtml(pid)}" ${appState.supplyForm.counterpartyId === pid ? 'selected' : ''}>${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
+            <span>Factory (I) Tile</span>
+            <select id="supply-factory-tile">
+              ${myFactories.length === 0 ? '<option value="">No Factory</option>' : myFactories.map((t) => `<option value="${t.index}" ${String(appState.supplyForm.supplierTileIndex) === String(t.index) ? 'selected' : ''}>#${t.index} ${t.district} (${escapeHtml(t.actingCEO ?? 'none')})</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
+            <span>Store (C) Tile</span>
+            <select id="supply-store-tile">
+              ${myStores.length === 0 ? '<option value="">No Store</option>' : myStores.map((t) => `<option value="${t.index}" ${String(appState.supplyForm.recipientTileIndex) === String(t.index) ? 'selected' : ''}>#${t.index} ${t.district} (${escapeHtml(t.actingCEO ?? 'none')})</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <div class="form-row-3">
+          <label class="field"><span>Qty (u/yr)</span><input id="supply-qty" type="number" min="1" max="20" value="${escapeHtml(String(appState.supplyForm.quantity))}" /></label>
+          <label class="field"><span>Annual Price ($)</span><input id="supply-price" type="number" min="0" step="10" value="${escapeHtml(String(appState.supplyForm.annualPrice))}" /></label>
+          <label class="field"><span>Shortfall Pen ($/u)</span><input id="supply-penalty" type="number" min="0" step="5" value="${escapeHtml(String(appState.supplyForm.shortfallPenalty))}" /></label>
+        </div>
+        <div class="form-row-2">
+          <label class="field"><span>End Year</span><input id="supply-end-year" type="number" min="${Math.max(1, pub.year)}" max="${pub.config.years.totalYears}" value="${escapeHtml(displayedSupplyEndYear)}" /></label>
+          <div class="btn-row" style="align-items:flex-end">
+            <button type="button" class="btn btn-primary btn-sm" data-action="propose-supply" ${canNegotiate && myFactories.length > 0 && myStores.length > 0 ? '' : 'disabled'}>Send Supply Offer</button>
+          </div>
+        </div>
+      </details>
+
+      <details style="margin-top:8px">
+        <summary class="small" style="cursor:pointer;font-weight:600">CEO Management Delegation</summary>
+        <div class="form-row-3" style="margin-top:8px">
+          <label class="field">
+            <span>Hired CEO</span>
+            <select id="del-hired-ceo">
+              ${others.map((pid) => `<option value="${escapeHtml(pid)}" ${appState.delegationForm.counterpartyId === pid ? 'selected' : ''}>${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
+            <span>My Tile</span>
+            <select id="del-tile">
+              ${ownManageableTiles.length === 0 ? '<option value="">No owned plots</option>' : ownManageableTiles.map((t) => `<option value="${t.index}" ${String(appState.delegationForm.tileIndex) === String(t.index) ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field"><span>Expires Year</span><input id="del-expires" type="number" min="${Math.max(1, pub.year)}" max="${pub.config.years.totalYears}" value="${escapeHtml(displayedDelExpires)}" /></label>
+        </div>
+        <div class="form-row-3">
+          <label class="field"><span>Fixed Salary ($)</span><input id="del-salary" type="number" min="0" step="10" value="${escapeHtml(String(appState.delegationForm.fixedSalary))}" /></label>
+          <label class="field"><span>Profit Share (%)</span><input id="del-profit-pct" type="number" min="0" max="100" value="${escapeHtml(String(appState.delegationForm.profitSharePct))}" /></label>
+          <label class="field"><span>Spend Limit ($)</span><input id="del-spend-limit" type="number" min="0" step="50" value="${escapeHtml(String(appState.delegationForm.spendLimit))}" /></label>
+        </div>
+        <div class="form-row-3">
+          <label class="field"><span>Bonus Threshold P</span><input id="del-bonus-thresh" type="number" min="0" placeholder="Optional" value="${escapeHtml(String(appState.delegationForm.bonusThreshold))}" /></label>
+          <label class="field"><span>Bonus Amount ($)</span><input id="del-bonus-amt" type="number" min="0" step="10" value="${escapeHtml(String(appState.delegationForm.bonusAmount))}" /></label>
+          <label class="field checkbox-field" style="align-items:flex-end"><input id="del-salary-loss" type="checkbox" ${appState.delegationForm.salaryPaidOnLoss ? 'checked' : ''} /><span>Pay salary on loss</span></label>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" data-action="propose-delegation" ${canNegotiate && ownManageableTiles.length > 0 ? '' : 'disabled'}>Send Delegation Offer</button>
+      </details>
+
+      <details style="margin-top:8px">
+        <summary class="small" style="cursor:pointer;font-weight:600">Revenue Sharing, Wagers &amp; Political Pledges</summary>
+        <div class="form-row-3" style="margin-top:8px">
+          <label class="field">
+            <span>Agreement</span>
+            <select id="misc-kind">
+              <option value="revenue_sharing" ${miscKind === 'revenue_sharing' ? 'selected' : ''}>Revenue Sharing</option>
+              <option value="wager" ${miscKind === 'wager' ? 'selected' : ''}>Wager</option>
+              <option value="political_pledge" ${miscKind === 'political_pledge' ? 'selected' : ''}>Political Pledge</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Counterparty</span>
+            <select id="misc-counterparty">
+              ${others.map((pid) => `<option value="${escapeHtml(pid)}" ${displayedMiscCounterparty === pid ? 'selected' : ''}>${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
+            </select>
+          </label>
+          <label class="field"><span>Target / End Year</span><input id="misc-year" type="number" min="${Math.max(1, pub.year)}" max="${pub.config.years.totalYears}" value="${escapeHtml(displayedMiscYear)}" /></label>
+        </div>
+        <div class="form-row-3">
+          <label class="field"><span>${miscKind === 'revenue_sharing' ? 'Tile #' : miscKind === 'wager' ? 'Stake ($)' : 'Consideration ($)'}</span><input id="misc-param-a" type="number" min="0" value="${escapeHtml(displayedMiscParamA)}" /></label>
+          <label class="field"><span>${miscKind === 'revenue_sharing' ? 'Share %' : miscKind === 'wager' ? 'Threshold ($)' : 'Breach Penalty ($)'}</span><input id="misc-param-b" type="number" min="0" value="${escapeHtml(displayedMiscParamB)}" /></label>
+          <label class="field">
+            <span>${miscKind === 'revenue_sharing' ? 'Upfront ($)' : miscKind === 'wager' ? 'Condition (Validated)' : 'Commitment (Validated)'}</span>
+            ${
+              miscKind === 'revenue_sharing'
+                ? `<input id="misc-param-c" type="number" min="0" value="${escapeHtml(String(appState.miscContractForm.upfront))}" />`
+                : miscKind === 'wager'
+                  ? `<select id="misc-param-c">
+                       <option value="recession_occurs" ${appState.miscContractForm.conditionKind === 'recession_occurs' ? 'selected' : ''}>Recession Occurs (Step 10a)</option>
+                       <option value="city_revenue_gte" ${appState.miscContractForm.conditionKind === 'city_revenue_gte' ? 'selected' : ''}>City Revenue &gt;= Threshold (Step 8)</option>
+                       <option value="tile_profit_gte" ${appState.miscContractForm.conditionKind === 'tile_profit_gte' ? 'selected' : ''}>Tile Profit P &gt;= Threshold (Step 8)</option>
+                       <option value="macro_state" ${appState.miscContractForm.conditionKind === 'macro_state' ? 'selected' : ''}>Macro State == Target (Step 8)</option>
+                       <option value="mayor_is" ${appState.miscContractForm.conditionKind === 'mayor_is' ? 'selected' : ''}>Active Mayor == Player (Step 8)</option>
+                       <option value="event_is" ${appState.miscContractForm.conditionKind === 'event_is' ? 'selected' : ''}>Annual Event == Event (Step 8)</option>
+                     </select>`
+                  : `<select id="misc-param-c">
+                       <option value="not_file_covert_against" ${appState.miscContractForm.pledgeKind === 'not_file_covert_against' ? 'selected' : ''}>Not File Covert Action Against Player</option>
+                       <option value="vote_election_for" ${appState.miscContractForm.pledgeKind === 'vote_election_for' ? 'selected' : ''}>Vote in Election For Candidate</option>
+                       <option value="vote_no_confidence" ${appState.miscContractForm.pledgeKind === 'vote_no_confidence' ? 'selected' : ''}>Vote on No-Confidence Motion</option>
+                       <option value="vote_veto" ${appState.miscContractForm.pledgeKind === 'vote_veto' ? 'selected' : ''}>Vote on Mayor Decree Veto</option>
+                       <option value="vote_antitrust" ${appState.miscContractForm.pledgeKind === 'vote_antitrust' ? 'selected' : ''}>Vote on Antitrust Case</option>
+                       <option value="issue_decree" ${appState.miscContractForm.pledgeKind === 'issue_decree' ? 'selected' : ''}>Issue Mayor Decree</option>
+                     </select>`
+            }
+          </label>
+        </div>
+        ${
+          miscKind === 'wager'
+            ? `<div class="form-row-2">
+                 <label class="field">
+                   <span>Win Direction</span>
+                   <select id="misc-direction">
+                     <option value="true" ${displayedMiscDirection !== 'false' ? 'selected' : ''}>I Win if TRUE</option>
+                     <option value="false" ${displayedMiscDirection === 'false' ? 'selected' : ''}>I Win if FALSE</option>
+                   </select>
+                 </label>
+                 <label class="field">
+                   <span>Condition Target (Tile / Macro / Player / Event)</span>
+                   <input id="misc-target" type="text" placeholder="e.g. 1, boom, p1, tropical_storm" value="${escapeHtml(String(displayedMiscTarget))}" />
+                 </label>
+               </div>`
+            : miscKind === 'political_pledge'
+              ? `<div class="form-row-2">
+                   <label class="field">
+                     <span>Vote Stance (for vote pledges)</span>
+                     <select id="misc-direction">
+                       <option value="true" ${displayedMiscDirection !== 'false' ? 'selected' : ''}>Vote YES / Approve</option>
+                       <option value="false" ${displayedMiscDirection === 'false' ? 'selected' : ''}>Vote NO / Oppose</option>
+                     </select>
+                   </label>
+                   <label class="field">
+                     <span>Target (Required Player ID or Decree Kind)</span>
+                     <input id="misc-target" type="text" placeholder="Required: ${escapeHtml(pub.playerOrder.join('/'))} or subsidy/inspection" value="${escapeHtml(String(displayedMiscTarget))}" />
+                   </label>
+                 </div>`
+              : ''
+        }
+        <button type="button" class="btn btn-primary btn-sm" data-action="propose-misc-contract" ${canNegotiate ? '' : 'disabled'}>Send Agreement Offer</button>
+      </details>
+
+      <div class="offer-list">${supplyOffersHtml}${delOffersHtml}${revOffersHtml}${wagerOffersHtml}${pledgeOffersHtml}</div>
+      ${activeSupplyHtml || deliveriesHtml || activeDelHtml || activeOtherHtml ? `<div class="divider"></div><div class="ledger-list">${activeSupplyHtml}${deliveriesHtml}${activeDelHtml}${activeOtherHtml}</div>` : ''}
+    `;
+  }
 
   // ---- Negotiation Chat Panel ----
   const chatHtml =
@@ -1653,10 +2721,13 @@ function renderFinanceTab() {
   // Banking Card
   const baseRate = pub.config.macro[pub.macroState].baseRatePct;
   const creditSpread = (850 - viewerPub.creditScore) / 50;
+  const eventRateDelta =
+    pub.config.modules.eventsEnabled && pub.activeEvent === 'bank_inspection' ? 2 : 0;
   const effectiveRate =
     baseRate +
     creditSpread +
-    pub.activePolicyEffects.rateAdjustmentPct -
+    pub.activePolicyEffects.rateAdjustmentPct +
+    eventRateDelta -
     (pub.config.modules.rolesEnabled && viewerPub.role === 'banker' ? 2 : 0);
   const remainingCap = Math.max(0, view.viewerMaxDebt - priv.bankDebt);
 
@@ -1864,6 +2935,23 @@ function renderFinanceTab() {
         </label>
       </div>
       <button type="button" class="btn btn-secondary btn-sm" data-action="submit-covert" ${canPhase2 ? '' : 'disabled'}>Submit Covert Order (1 AP)</button>
+      ${
+        pub.config.modules.rolesEnabled && viewerPub.role === 'media_mogul' && pub.activeMayorId
+          ? `<div class="divider"></div>
+             <div class="btn-row" style="margin-top:0">
+               <button type="button" class="btn btn-secondary btn-sm" data-action="inspect-embezzlement" ${canPhase2 ? '' : 'disabled'}>Media Mogul: Inspect Embezzlement Log (0 AP)</button>
+             </div>
+             ${
+               priv.authorizedEmbezzlementLog !== null
+                 ? `<div class="small" style="margin-top:6px"><strong>Authorized Log Snapshot:</strong> ${
+                     priv.authorizedEmbezzlementLog.length === 0
+                       ? 'No embezzlement recorded in current term as of inspection.'
+                       : priv.authorizedEmbezzlementLog.map((e) => `Y${e.year}: ${formatMoney(e.amount)}`).join(', ')
+                   }</div>`
+                 : ''
+             }`
+          : ''
+      }
     `;
   }
 }
@@ -1875,7 +2963,7 @@ function renderLedgerTab() {
   const pub = view.publicState;
   const priv = view.privateState;
 
-  // Final Year 12 Scoring
+  // Final Year 12 Scoring (enhanced with receivables, secret objectives & Chapter 11 penalties)
   const scorePanel = document.getElementById('final-scoring-panel');
   if (pub.finalScoring) {
     scorePanel.classList.remove('hidden');
@@ -1886,29 +2974,100 @@ function renderLedgerTab() {
       </div>
       <table class="standings-table">
         <thead>
-          <tr><th>#</th><th>Player</th><th>Legacy</th><th>Cash</th><th>Prop</th><th>Debt</th><th>Prest</th></tr>
+          <tr><th>#</th><th>Player</th><th>Legacy</th><th>Cash</th><th>Prop</th><th>Recv</th><th>Debt</th><th>Prest</th><th>Obj</th></tr>
         </thead>
         <tbody>
           ${pub.finalScoring.rankings
-            .map(
-              (r) => `
+            .map((r) => {
+              const objLabel = r.objectiveId
+                ? `${r.objectiveAchieved ? `+${r.objectiveBonus}` : '0'} (${OBJECTIVE_META[r.objectiveId]?.name ?? r.objectiveId})`
+                : '—';
+              return `
               <tr>
                 <td class="mono">#${r.rank}</td>
                 <td><strong>${escapeHtml(getPlayerName(pub, r.playerId))}</strong></td>
                 <td class="mono v-pos"><strong>${formatMoney(r.legacyScore)}</strong></td>
                 <td class="mono">${formatMoney(r.cash)}</td>
                 <td class="mono">${formatMoney(r.propertyValue)}</td>
+                <td class="mono">${formatMoney(r.validReceivables ?? 0)}</td>
                 <td class="mono">${formatMoney(r.totalDebt)}</td>
                 <td class="mono">${r.prestige}</td>
+                <td class="small">${escapeHtml(objLabel)}</td>
               </tr>
-            `,
-            )
+            `;
+            })
             .join('')}
         </tbody>
       </table>
     `;
   } else {
     scorePanel.classList.add('hidden');
+  }
+
+  // Wave 07A/E/F: Role Benefits, Private Objective Progress, Breached Pledges & Connection Controls
+  const roleObjPanel = document.getElementById('role-objective-panel');
+  if (roleObjPanel) {
+    const viewerPub = pub.publicPlayers[view.viewerId];
+    const roleInfo = viewerPub?.role ? ROLE_META[viewerPub.role] : null;
+    const objInfo = priv.secretObjective ? OBJECTIVE_META[priv.secretObjective] : null;
+    const breachedHtml =
+      (pub.disclosedBreachedPledges ?? []).length === 0
+        ? ''
+        : `<div class="divider"></div>
+           <div class="small"><strong>Publicly Disclosed Breached Political Pledges:</strong></div>
+           <div class="ledger-list">
+             ${pub.disclosedBreachedPledges
+               .map(
+                 (bp) =>
+                   `<div class="ledger-row"><strong>[Y${bp.year}] ${escapeHtml(getPlayerName(pub, bp.promisorId))}</strong> broke ${escapeHtml(bp.commitment.kind)} to ${escapeHtml(getPlayerName(pub, bp.beneficiaryId))} (−${bp.creditPenalty} credit, ${formatMoney(bp.cashPenalty)} penalty)</div>`,
+               )
+               .join('')}
+           </div>`;
+    const humanSeatsAll = view.seats.filter((s) => s.kind === 'human');
+    const connRows = humanSeatsAll
+      .map((s) => {
+        const sp = pub.publicPlayers[s.id];
+        const status = sp?.connectionStatus ?? 'connected';
+        const absentY = sp?.consecutiveAbsentYears ?? 0;
+        const btnAction = status === 'connected' ? 'disconnect' : 'reconnect';
+        const btnLabel = status === 'connected' ? 'Simulate Disconnect' : 'Reconnect Seat';
+        return `
+          <div class="share-row" style="align-items:center;margin-top:4px">
+            <span><strong>${escapeHtml(s.name)}</strong> (${escapeHtml(s.id)}) <span class="conn-badge conn-${status}">${escapeHtml(status)}</span> ${absentY > 0 ? `<span class="muted small">${absentY}y absent</span>` : ''}</span>
+            <button type="button" class="btn btn-ghost btn-sm" data-action="toggle-connection" data-target-player="${escapeHtml(s.id)}" data-conn-action="${btnAction}" ${pub.phase === 'game_over' ? 'disabled' : ''}>${btnLabel}</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    roleObjPanel.innerHTML = `
+      <div class="card-head">
+        <h3>Role, Secret Objective &amp; Connections</h3>
+        <span class="mono-tag">Wave 07</span>
+      </div>
+      <div class="small">
+        <strong>Role:</strong> ${roleInfo ? `${escapeHtml(roleInfo.name)} — ${escapeHtml(roleInfo.summary)}` : '<span class="muted">None / Disabled</span>'}
+      </div>
+      <div class="small" style="margin-top:4px">
+        <strong>Private Objective:</strong> ${objInfo ? `${escapeHtml(objInfo.name)} (+${objInfo.points} pts) — ${escapeHtml(objInfo.desc)}` : '<span class="muted">None / Not Yet Selected</span>'}
+      </div>
+      <div class="small muted" style="margin-top:4px">
+        Progress Trackers: Hub Rev ${formatMoney(priv.cumulativeHubRevenue ?? 0)} ·
+        P2P Int ${formatMoney(priv.qualifyingP2PInterestCollected ?? 0)} (${(priv.qualifyingP2PBorrowers ?? []).length} borrowers) ·
+        Mgmt Fees ${formatMoney(priv.qualifyingManagementFeesEarned ?? 0)} ·
+        Liq Lots ${priv.liquidationLotsBought ?? 0} ·
+        Ins Payouts ${priv.insurancePayoutsReceived ?? 0} ·
+        Audits ${priv.successfulAudits ?? 0}
+      </div>
+      ${
+        humanSeatsAll.length > 0
+          ? `<div class="divider"></div>
+             <div class="small"><strong>Disconnection / Adaptive Takeover Test Controls (Section 1):</strong></div>
+             ${connRows}`
+          : ''
+      }
+      ${breachedHtml}
+    `;
   }
 
   // Private Active Queue
@@ -1989,21 +3148,566 @@ async function handleDeskAction(btn) {
     return;
   }
 
+  if (action === 'select-role') {
+    const role = btn.dataset.role;
+    await dispatchCommand(
+      { type: 'year0_select_role', playerId: view.viewerId, role },
+      `Selected role: ${ROLE_META[role]?.name ?? role}`,
+    );
+    return;
+  }
+
+  if (action === 'select-objective') {
+    const objective = btn.dataset.objective;
+    await dispatchCommand(
+      { type: 'year0_select_objective', playerId: view.viewerId, objective },
+      `Locked private objective: ${OBJECTIVE_META[objective]?.name ?? objective}`,
+    );
+    return;
+  }
+
+  if (action === 'inspect-embezzlement') {
+    await dispatchCommand(
+      { type: 'inspect_embezzlement_log', playerId: view.viewerId },
+      'Media Mogul embezzlement inspection unlocked for current term',
+    );
+    return;
+  }
+
+  if (action === 'toggle-connection') {
+    const targetPlayerId = btn.dataset.targetPlayer;
+    const connAction = btn.dataset.connAction;
+    const reqEpoch = appState.navigationEpoch;
+    const reqGameId = appState.gameId;
+    const reqViewerId = view.viewerId;
+    const { data } = await apiJson(
+      `/api/games/${encodeURIComponent(reqGameId)}/connection`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          viewerId: reqViewerId,
+          playerId: targetPlayerId,
+          action: connAction,
+        }),
+      },
+    );
+    if (
+      reqEpoch !== appState.navigationEpoch ||
+      reqGameId !== appState.gameId ||
+      reqViewerId !== appState.viewerId
+    ) {
+      return;
+    }
+    if (!data.ok) {
+      showToast(data.error?.message ?? 'Connection update failed', 'error');
+      return;
+    }
+    applyViewPayload(data.view);
+    showToast(`${getPlayerName(pub, targetPlayerId)}: ${connAction}ed`, 'info');
+    return;
+  }
+
+  // ---- Wave 07C: P2P Loans ----
+  if (action === 'propose-p2p') {
+    const counterpartyId = String(document.getElementById('p2p-counterparty')?.value ?? '').trim();
+    const role = String(document.getElementById('p2p-role')?.value ?? '').trim();
+    const principalRes = parseStrictInteger(document.getElementById('p2p-principal')?.value, { min: 1 });
+    const rateRes = parseStrictInteger(document.getElementById('p2p-rate')?.value, { min: 0, max: 100 });
+    const maturityRes = parseStrictInteger(document.getElementById('p2p-maturity')?.value, {
+      min: pub.year,
+      max: pub.config.years.totalYears,
+    });
+    const collatTileRaw = String(document.getElementById('p2p-collat-tile')?.value ?? '').trim();
+    const collatSharesRaw = String(document.getElementById('p2p-collat-shares')?.value ?? '').trim();
+
+    if (!pub.playerOrder.includes(counterpartyId) || counterpartyId === view.viewerId) {
+      showToast('Select a valid counterparty for P2P loan', 'error');
+      return;
+    }
+    if (role !== 'lender' && role !== 'borrower') {
+      showToast('Select a valid P2P loan role', 'error');
+      return;
+    }
+    if (!principalRes.ok) {
+      showToast('P2P principal must be a positive whole integer', 'error');
+      return;
+    }
+    if (!rateRes.ok) {
+      showToast('Annual interest rate must be a whole integer between 0 and 100', 'error');
+      return;
+    }
+    if (!maturityRes.ok) {
+      showToast(`Maturity year must be a whole integer between ${pub.year} and ${pub.config.years.totalYears}`, 'error');
+      return;
+    }
+
+    const lenderId = role === 'lender' ? view.viewerId : counterpartyId;
+    const borrowerId = role === 'lender' ? counterpartyId : view.viewerId;
+    let pledgedCollateral = [];
+    // Only an explicitly unselected collateral tile produces an unsecured loan; selecting a tile
+    // requires a valid positive integer share quantity within known limits (W7-R8b).
+    if (collatTileRaw !== '') {
+      const tileRes = parseStrictInteger(collatTileRaw, { min: 0, max: pub.tiles.length - 1 });
+      if (!tileRes.ok || pub.tiles[tileRes.value]?.kind === 'corner') {
+        showToast('Selected collateral tile is invalid', 'error');
+        return;
+      }
+      const maxAvail = getUnrestrictedShares(pub, tileRes.value, borrowerId, priv);
+      const sharesRes = parseStrictInteger(collatSharesRaw, { min: 1 });
+      if (!sharesRes.ok) {
+        showToast('Enter a valid positive whole share count for the selected collateral tile', 'error');
+        return;
+      }
+      if (sharesRes.value > maxAvail) {
+        showToast(
+          `Pledged shares (${sharesRes.value.toLocaleString()}) exceed available shares (${maxAvail.toLocaleString()}) on tile #${tileRes.value}`,
+          'error',
+        );
+        return;
+      }
+      pledgedCollateral = [{ tileIndex: tileRes.value, shareAmount: sharesRes.value }];
+    }
+
+    await dispatchCommand(
+      {
+        type: 'propose_p2p_loan',
+        proposerId: view.viewerId,
+        counterpartyId,
+        lenderId,
+        borrowerId,
+        principal: principalRes.value,
+        annualInterestRatePct: rateRes.value,
+        maturityYear: maturityRes.value,
+        pledgedCollateral,
+      },
+      `Sent P2P loan offer (${formatMoney(principalRes.value)})`,
+    );
+    return;
+  }
+  if (action === 'accept-p2p' || action === 'reject-p2p' || action === 'cancel-p2p') {
+    const cmdType =
+      action === 'accept-p2p'
+        ? 'accept_p2p_loan'
+        : action === 'reject-p2p'
+          ? 'reject_p2p_loan'
+          : 'cancel_p2p_loan';
+    await dispatchCommand({ type: cmdType, playerId: view.viewerId, offerId: btn.dataset.offerId }, 'Updated P2P loan offer');
+    return;
+  }
+  if (action === 'repay-p2p') {
+    const loanId = btn.dataset.loanId;
+    const input = document.querySelector(`.p2p-repay-input[data-loan-id="${CSS.escape(loanId)}"]`);
+    const amountRes = parseStrictInteger(input?.value, { min: 1 });
+    if (!amountRes.ok) {
+      showToast('Repayment amount must be a positive whole integer', 'error');
+      return;
+    }
+    await dispatchCommand(
+      { type: 'repay_p2p_loan', playerId: view.viewerId, loanId, amount: amountRes.value },
+      `Repaid ${formatMoney(amountRes.value)} on P2P loan ${loanId}`,
+    );
+    return;
+  }
+
+  // ---- Wave 07D: Priority Supply Contracts ----
+  if (action === 'propose-supply') {
+    const counterpartyId = String(document.getElementById('supply-counterparty')?.value ?? '').trim();
+    const supTileRes = parseStrictInteger(document.getElementById('supply-factory-tile')?.value, {
+      min: 0,
+      max: pub.tiles.length - 1,
+    });
+    const recTileRes = parseStrictInteger(document.getElementById('supply-store-tile')?.value, {
+      min: 0,
+      max: pub.tiles.length - 1,
+    });
+    const qtyRes = parseStrictInteger(document.getElementById('supply-qty')?.value, { min: 1 });
+    const priceRes = parseStrictInteger(document.getElementById('supply-price')?.value, { min: 0 });
+    const penRes = parseStrictInteger(document.getElementById('supply-penalty')?.value, { min: 0 });
+    const endYearRes = parseStrictInteger(document.getElementById('supply-end-year')?.value, {
+      min: pub.year,
+      max: pub.config.years.totalYears,
+    });
+    if (!pub.playerOrder.includes(counterpartyId) || counterpartyId === view.viewerId) {
+      showToast('Select a valid counterparty for supply contract', 'error');
+      return;
+    }
+    if (!supTileRes.ok || !recTileRes.ok) {
+      showToast('Select valid Factory and Store tiles for supply contract', 'error');
+      return;
+    }
+    if (!qtyRes.ok || !priceRes.ok || !penRes.ok) {
+      showToast('Supply quantity, annual price, and penalty must be whole integers', 'error');
+      return;
+    }
+    if (!endYearRes.ok) {
+      showToast(`End year must be a whole integer between ${pub.year} and ${pub.config.years.totalYears}`, 'error');
+      return;
+    }
+    await dispatchCommand(
+      {
+        type: 'propose_supply_contract',
+        proposerId: view.viewerId,
+        counterpartyId,
+        supplierTileIndex: supTileRes.value,
+        recipientTileIndex: recTileRes.value,
+        quantity: qtyRes.value,
+        annualPrice: priceRes.value,
+        shortfallPenaltyPerUnit: penRes.value,
+        endYear: endYearRes.value,
+      },
+      'Sent priority supply contract offer',
+    );
+    return;
+  }
+  if (action === 'accept-supply' || action === 'reject-supply' || action === 'cancel-supply') {
+    const cmdType =
+      action === 'accept-supply'
+        ? 'accept_supply_contract'
+        : action === 'reject-supply'
+          ? 'reject_supply_contract'
+          : 'cancel_supply_contract';
+    await dispatchCommand({ type: cmdType, playerId: view.viewerId, offerId: btn.dataset.offerId }, 'Updated supply contract offer');
+    return;
+  }
+
+  // ---- Wave 07D: CEO Delegation ----
+  if (action === 'propose-delegation') {
+    const hiredCeo = String(document.getElementById('del-hired-ceo')?.value ?? '').trim();
+    const tileRes = parseStrictInteger(document.getElementById('del-tile')?.value, {
+      min: 0,
+      max: pub.tiles.length - 1,
+    });
+    const expRes = parseStrictInteger(document.getElementById('del-expires')?.value, {
+      min: pub.year,
+      max: pub.config.years.totalYears,
+    });
+    const salRes = parseStrictInteger(document.getElementById('del-salary')?.value, { min: 0 });
+    const pctRes = parseStrictInteger(document.getElementById('del-profit-pct')?.value, { min: 0, max: 100 });
+    const spendRes = parseStrictInteger(document.getElementById('del-spend-limit')?.value, {
+      allowEmpty: true,
+      emptyDefault: null,
+      min: 0,
+    });
+    const bonusThreshRes = parseStrictInteger(document.getElementById('del-bonus-thresh')?.value, {
+      allowEmpty: true,
+      emptyDefault: null,
+      min: 0,
+    });
+    const bonusAmtRes = parseStrictInteger(document.getElementById('del-bonus-amt')?.value, {
+      allowEmpty: true,
+      emptyDefault: 0,
+      min: 0,
+    });
+    const salaryPaidOnLoss = Boolean(document.getElementById('del-salary-loss')?.checked);
+    if (!pub.playerOrder.includes(hiredCeo) || hiredCeo === view.viewerId) {
+      showToast('Select a valid hired CEO player', 'error');
+      return;
+    }
+    if (!tileRes.ok || !expRes.ok || !salRes.ok || !pctRes.ok || !spendRes.ok || !bonusThreshRes.ok || !bonusAmtRes.ok) {
+      showToast('All CEO delegation amounts, years, and percentages must be valid whole integers', 'error');
+      return;
+    }
+    if (bonusAmtRes.value > 0 && bonusThreshRes.value === null) {
+      showToast('Bonus amount > 0 requires a valid bonus threshold P', 'error');
+      return;
+    }
+    await dispatchCommand(
+      {
+        type: 'propose_ceo_delegation',
+        proposerId: view.viewerId,
+        counterpartyId: hiredCeo,
+        ownerId: view.viewerId,
+        hiredCeo,
+        tileIndex: tileRes.value,
+        expiresYear: expRes.value,
+        fixedSalary: salRes.value,
+        profitSharePct: pctRes.value,
+        bonusThresholdP: bonusThreshRes.value,
+        bonusAmount: bonusAmtRes.value,
+        spendLimit: spendRes.value,
+        salaryPaidOnLoss,
+      },
+      `Sent CEO delegation offer for #${tileRes.value}`,
+    );
+    return;
+  }
+  if (action === 'accept-delegation' || action === 'reject-delegation' || action === 'cancel-delegation') {
+    const cmdType =
+      action === 'accept-delegation'
+        ? 'accept_ceo_delegation'
+        : action === 'reject-delegation'
+          ? 'reject_ceo_delegation'
+          : 'cancel_ceo_delegation';
+    await dispatchCommand({ type: cmdType, playerId: view.viewerId, offerId: btn.dataset.offerId }, 'Updated CEO delegation offer');
+    return;
+  }
+  if (action === 'terminate-delegation') {
+    const tileRes = parseStrictInteger(btn.dataset.tile, { min: 0, max: pub.tiles.length - 1 });
+    if (!tileRes.ok) return;
+    await dispatchCommand(
+      { type: 'terminate_ceo_delegation', playerId: view.viewerId, tileIndex: tileRes.value },
+      `Terminated CEO delegation on #${tileRes.value}`,
+    );
+    return;
+  }
+
+  // ---- Wave 07D/E: Revenue Sharing, Wagers & Political Pledges ----
+  if (action === 'propose-misc-contract') {
+    const kind = String(document.getElementById('misc-kind')?.value ?? '').trim();
+    const counterpartyId = String(document.getElementById('misc-counterparty')?.value ?? '').trim();
+    const yearRes = parseStrictInteger(document.getElementById('misc-year')?.value, {
+      min: pub.year,
+      max: pub.config.years.totalYears,
+    });
+    const paramARaw = String(document.getElementById('misc-param-a')?.value ?? '').trim();
+    const paramBRaw = String(document.getElementById('misc-param-b')?.value ?? '').trim();
+    const paramC = String(document.getElementById('misc-param-c')?.value ?? '').trim();
+    const directionRaw = String(document.getElementById('misc-direction')?.value ?? 'true').trim();
+    const targetRaw = String(document.getElementById('misc-target')?.value ?? '').trim();
+
+    if (!pub.playerOrder.includes(counterpartyId) || counterpartyId === view.viewerId) {
+      showToast('Select a valid counterparty player', 'error');
+      return;
+    }
+    if (!yearRes.ok) {
+      showToast(`Target year must be a whole integer between ${pub.year} and ${pub.config.years.totalYears}`, 'error');
+      return;
+    }
+    const targetYear = yearRes.value;
+
+    if (kind === 'revenue_sharing') {
+      const tileRes = parseStrictInteger(paramARaw, { min: 0, max: pub.tiles.length - 1 });
+      const pctRes = parseStrictInteger(paramBRaw, { min: 1, max: 100 });
+      const upfrontRes = parseStrictInteger(paramC, { allowEmpty: true, emptyDefault: 0, min: 0 });
+      if (!tileRes.ok) {
+        showToast('Enter a valid whole integer tile index for revenue sharing', 'error');
+        return;
+      }
+      if (!pctRes.ok) {
+        showToast('Revenue share % must be a whole integer between 1 and 100', 'error');
+        return;
+      }
+      if (!upfrontRes.ok) {
+        showToast('Upfront payment must be a non-negative whole integer', 'error');
+        return;
+      }
+      await dispatchCommand(
+        {
+          type: 'propose_revenue_sharing',
+          proposerId: view.viewerId,
+          counterpartyId,
+          payerId: view.viewerId,
+          recipientId: counterpartyId,
+          tileIndex: tileRes.value,
+          sharePct: pctRes.value,
+          upfrontPayment: upfrontRes.value,
+          endYear: targetYear,
+        },
+        'Sent revenue sharing offer',
+      );
+      return;
+    }
+
+    if (kind === 'wager') {
+      const stakeRes = parseStrictInteger(paramARaw, { min: 1 });
+      if (!stakeRes.ok) {
+        showToast('Wager stake must be a positive whole integer', 'error');
+        return;
+      }
+      if (directionRaw !== 'true' && directionRaw !== 'false') {
+        showToast('Select a valid wager win direction', 'error');
+        return;
+      }
+      const proposerWinsIfTrue = directionRaw !== 'false';
+      let condition = null;
+      if (paramC === 'recession_occurs') {
+        condition = { kind: 'recession_occurs' };
+      } else if (paramC === 'city_revenue_gte') {
+        const threshRes = parseStrictInteger(paramBRaw, { min: 0 });
+        if (!threshRes.ok) {
+          showToast('City revenue threshold must be a non-negative whole integer', 'error');
+          return;
+        }
+        condition = { kind: 'city_revenue_gte', threshold: threshRes.value };
+      } else if (paramC === 'tile_profit_gte') {
+        const tileRes = parseStrictInteger(targetRaw, { min: 0, max: pub.tiles.length - 1 });
+        if (!tileRes.ok) {
+          showToast('Specify a valid whole integer tile index in Condition Target for tile_profit_gte', 'error');
+          return;
+        }
+        const threshRes = parseStrictInteger(paramBRaw, { allowNegative: true });
+        if (!threshRes.ok) {
+          showToast('Specify a valid whole integer profit threshold for tile_profit_gte', 'error');
+          return;
+        }
+        condition = { kind: 'tile_profit_gte', tileIndex: tileRes.value, threshold: threshRes.value };
+      } else if (paramC === 'macro_state') {
+        if (!['recovery', 'boom', 'overheat', 'recession'].includes(targetRaw)) {
+          showToast('Condition Target must be recovery, boom, overheat, or recession', 'error');
+          return;
+        }
+        condition = { kind: 'macro_state', targetMacro: targetRaw };
+      } else if (paramC === 'mayor_is') {
+        if (!pub.playerOrder.includes(targetRaw)) {
+          showToast('Specify a valid player ID in Condition Target for mayor_is', 'error');
+          return;
+        }
+        condition = { kind: 'mayor_is', playerId: targetRaw };
+      } else if (paramC === 'event_is') {
+        if (!Object.hasOwn(EVENT_META, targetRaw)) {
+          showToast('Specify a valid event ID in Condition Target for event_is', 'error');
+          return;
+        }
+        condition = { kind: 'event_is', eventId: targetRaw };
+      } else {
+        // Strictly reject unsupported wager condition subtypes without sending a fallback (W7-R8).
+        showToast(`Unsupported wager condition subtype "${paramC}"`, 'error');
+        return;
+      }
+      await dispatchCommand(
+        {
+          type: 'propose_wager',
+          proposerId: view.viewerId,
+          counterpartyId,
+          stake: stakeRes.value,
+          targetYear,
+          condition,
+          proposerWinsIfTrue,
+        },
+        'Sent wager offer',
+      );
+      return;
+    }
+
+    if (kind === 'political_pledge') {
+      const consRes = parseStrictInteger(paramARaw, { allowEmpty: true, emptyDefault: 0, min: 0 });
+      const penRes = parseStrictInteger(paramBRaw, { allowEmpty: true, emptyDefault: 0, min: 0 });
+      if (!consRes.ok) {
+        showToast('Consideration must be a non-negative whole integer', 'error');
+        return;
+      }
+      if (!penRes.ok) {
+        showToast('Breach penalty must be a non-negative whole integer', 'error');
+        return;
+      }
+      if (directionRaw !== 'true' && directionRaw !== 'false') {
+        showToast('Select a valid vote stance', 'error');
+        return;
+      }
+      const approve = directionRaw !== 'false';
+      let commitment = null;
+      if (paramC === 'not_file_covert_against') {
+        // Require a visible, valid player ID target; never silently substitute the sender (W7-R8d).
+        if (!pub.playerOrder.includes(targetRaw)) {
+          showToast('Specify a valid player ID in Target for not_file_covert_against', 'error');
+          return;
+        }
+        commitment = { kind: 'not_file_covert_against', targetPlayerId: targetRaw };
+      } else if (paramC === 'vote_election_for') {
+        // Require a visible, valid candidate player ID; never silently substitute the sender (W7-R8d).
+        if (!pub.playerOrder.includes(targetRaw)) {
+          showToast('Specify a valid candidate player ID in Target for vote_election_for', 'error');
+          return;
+        }
+        commitment = { kind: 'vote_election_for', candidateId: targetRaw };
+      } else if (paramC === 'vote_no_confidence') {
+        commitment = { kind: 'vote_no_confidence', approve };
+      } else if (paramC === 'vote_veto') {
+        commitment = { kind: 'vote_veto', approve };
+      } else if (paramC === 'vote_antitrust') {
+        if (!pub.playerOrder.includes(targetRaw)) {
+          showToast('Specify a valid defendant player ID in Target for vote_antitrust', 'error');
+          return;
+        }
+        commitment = { kind: 'vote_antitrust', defendantId: targetRaw, approve };
+      } else if (paramC === 'issue_decree') {
+        if (!['subsidy', 'inspection', 'stimulus', 'rate_adjustment'].includes(targetRaw)) {
+          showToast('Specify subsidy, inspection, stimulus, or rate_adjustment in Target for issue_decree', 'error');
+          return;
+        }
+        commitment = { kind: 'issue_decree', decreeKind: targetRaw };
+      } else {
+        // Strictly reject unsupported pledge subtypes without falling back to a different commitment (W7-R8).
+        showToast(`Unsupported political pledge subtype "${paramC}"`, 'error');
+        return;
+      }
+      await dispatchCommand(
+        {
+          type: 'propose_political_pledge',
+          proposerId: view.viewerId,
+          counterpartyId,
+          promisorId: counterpartyId,
+          beneficiaryId: view.viewerId,
+          consideration: consRes.value,
+          breachPenaltyCash: penRes.value,
+          targetYear,
+          commitment,
+        },
+        'Sent political pledge offer',
+      );
+      return;
+    }
+
+    showToast(`Unsupported agreement kind "${kind}"`, 'error');
+    return;
+  }
+  if (action === 'accept-revshare' || action === 'reject-revshare' || action === 'cancel-revshare') {
+    const cmdType =
+      action === 'accept-revshare'
+        ? 'accept_revenue_sharing'
+        : action === 'reject-revshare'
+          ? 'reject_revenue_sharing'
+          : 'cancel_revenue_sharing';
+    await dispatchCommand({ type: cmdType, playerId: view.viewerId, offerId: btn.dataset.offerId }, 'Updated revenue sharing offer');
+    return;
+  }
+  if (action === 'accept-wager' || action === 'reject-wager' || action === 'cancel-wager') {
+    const cmdType =
+      action === 'accept-wager'
+        ? 'accept_wager'
+        : action === 'reject-wager'
+          ? 'reject_wager'
+          : 'cancel_wager';
+    await dispatchCommand({ type: cmdType, playerId: view.viewerId, offerId: btn.dataset.offerId }, 'Updated wager offer');
+    return;
+  }
+  if (action === 'accept-pledge' || action === 'reject-pledge' || action === 'cancel-pledge') {
+    const cmdType =
+      action === 'accept-pledge'
+        ? 'accept_political_pledge'
+        : action === 'reject-pledge'
+          ? 'reject_political_pledge'
+          : 'cancel_political_pledge';
+    await dispatchCommand({ type: cmdType, playerId: view.viewerId, offerId: btn.dataset.offerId }, 'Updated political pledge offer');
+    return;
+  }
+
   if (action === 'preview-sealed-bid' || action === 'submit-sealed-bid') {
-    const primaryBid = Number.parseInt(document.getElementById('input-primary-bid').value, 10);
-    const backupTileRaw = document.getElementById('input-backup-tile').value;
-    const backupBid = Number.parseInt(document.getElementById('input-backup-bid').value, 10);
+    const primaryRes = parseStrictInteger(document.getElementById('input-primary-bid')?.value, { min: 1 });
+    if (!primaryRes.ok) {
+      showToast('Primary bid must be a positive whole integer', 'error');
+      return;
+    }
+    const backupTileRaw = String(document.getElementById('input-backup-tile')?.value ?? '').trim();
+    let backupFields = {};
+    if (backupTileRaw !== '') {
+      const bTileRes = parseStrictInteger(backupTileRaw, { min: 0, max: pub.tiles.length - 1 });
+      const bBidRes = parseStrictInteger(document.getElementById('input-backup-bid')?.value, { min: 1 });
+      if (!bTileRes.ok || !bBidRes.ok) {
+        showToast('Backup tile and backup bid must be valid positive whole integers', 'error');
+        return;
+      }
+      backupFields = { backupTile: bTileRes.value, backupBid: bBidRes.value };
+    }
     const cmd = {
       type: 'submit_sealed_bid',
       playerId: view.viewerId,
       primaryTile: appState.selectedTileIndex,
-      primaryBid,
-      ...(backupTileRaw !== ''
-        ? { backupTile: Number.parseInt(backupTileRaw, 10), backupBid }
-        : {}),
+      primaryBid: primaryRes.value,
+      ...backupFields,
     };
     if (action === 'preview-sealed-bid') {
-      await runPreview(cmd, `Sealed Bid on #${appState.selectedTileIndex} (${formatMoney(primaryBid)})`);
+      await runPreview(cmd, `Sealed Bid on #${appState.selectedTileIndex} (${formatMoney(primaryRes.value)})`);
     } else {
       await dispatchCommand(cmd, `Submitted sealed bid on #${appState.selectedTileIndex}`);
     }
@@ -2043,53 +3747,88 @@ async function handleDeskAction(btn) {
 
   if (action === 'submit-liq-bid') {
     const lotId = btn.dataset.lotId;
-    const tileIndex = Number.parseInt(btn.dataset.tile, 10);
+    const tileRes = parseStrictInteger(btn.dataset.tile, { min: 0, max: pub.tiles.length - 1 });
     const input = document.querySelector(`.liq-bid-amount[data-lot-id="${CSS.escape(lotId)}"]`);
-    const bidAmount = Number.parseInt(input.value, 10);
+    const bidRes = parseStrictInteger(input?.value, { min: 1 });
+    if (!tileRes.ok || !bidRes.ok) {
+      showToast('Liquidation bid must be a positive whole integer', 'error');
+      return;
+    }
     await dispatchCommand(
-      { type: 'submit_liquidation_bid', playerId: view.viewerId, tileIndex, lotId, bidAmount },
-      `Submitted liquidation bid ${formatMoney(bidAmount)} on #${tileIndex}`,
+      {
+        type: 'submit_liquidation_bid',
+        playerId: view.viewerId,
+        tileIndex: tileRes.value,
+        lotId,
+        bidAmount: bidRes.value,
+      },
+      `Submitted liquidation bid ${formatMoney(bidRes.value)} on #${tileRes.value}`,
     );
     return;
   }
 
   if (action === 'set-autofund') {
-    const limit = Number.parseInt(document.getElementById('input-autofund-limit').value, 10);
+    const limitRes = parseStrictInteger(document.getElementById('input-autofund-limit')?.value, { min: 0 });
+    if (!limitRes.ok) {
+      showToast('Auto-Fund limit must be a non-negative whole integer', 'error');
+      return;
+    }
     await dispatchCommand(
-      { type: 'set_auto_fund_limit', playerId: view.viewerId, limit },
-      `Updated Auto-Fund Limit to ${formatMoney(limit)}`,
+      { type: 'set_auto_fund_limit', playerId: view.viewerId, limit: limitRes.value },
+      `Updated Auto-Fund Limit to ${formatMoney(limitRes.value)}`,
     );
     return;
   }
 
   if (action === 'submit-coapprove') {
     const orderingPlayerId = document.getElementById('input-coapprove-ceo').value;
-    const tileIndex = Number.parseInt(document.getElementById('input-coapprove-tile').value, 10);
+    const tileRes = parseStrictInteger(document.getElementById('input-coapprove-tile')?.value, {
+      min: 0,
+      max: pub.tiles.length - 1,
+    });
     const act = document.getElementById('input-coapprove-action').value;
     const buildingType = document.getElementById('input-coapprove-type').value;
-    const maxContribution = Number.parseInt(document.getElementById('input-coapprove-max').value, 10);
+    const maxRes = parseStrictInteger(document.getElementById('input-coapprove-max')?.value, { min: 1 });
+    if (!tileRes.ok || !maxRes.ok) {
+      showToast('Co-investment tile and max contribution must be valid whole integers', 'error');
+      return;
+    }
     await dispatchCommand(
       {
         type: 'approve_co_investment',
         playerId: view.viewerId,
         orderingPlayerId,
-        tileIndex,
+        tileIndex: tileRes.value,
         action: act,
         ...(act === 'build' ? { buildingType } : {}),
-        maxContribution,
+        maxContribution: maxRes.value,
       },
-      `Approved up to ${formatMoney(maxContribution)} co-investment for ${orderingPlayerId}`,
+      `Approved up to ${formatMoney(maxRes.value)} co-investment for ${orderingPlayerId}`,
     );
     return;
   }
 
   // ---- Direct Share Trades ----
   if (action === 'preview-propose-trade' || action === 'propose-trade') {
-    const counterpartyId = document.getElementById('trade-counterparty').value;
-    const role = document.getElementById('trade-role').value;
-    const tileIndex = Number.parseInt(document.getElementById('trade-tile').value, 10);
-    const shareAmount = Number.parseInt(document.getElementById('trade-shares').value, 10);
-    const cashPrice = Number.parseInt(document.getElementById('trade-price').value, 10);
+    const counterpartyId = String(document.getElementById('trade-counterparty')?.value ?? '').trim();
+    const role = String(document.getElementById('trade-role')?.value ?? '').trim();
+    const tileRes = parseStrictInteger(document.getElementById('trade-tile')?.value, {
+      min: 0,
+      max: pub.tiles.length - 1,
+    });
+    const shareRes = parseStrictInteger(document.getElementById('trade-shares')?.value, { min: 1 });
+    const priceRes = parseStrictInteger(document.getElementById('trade-price')?.value, { min: 0 });
+    if (!pub.playerOrder.includes(counterpartyId) || counterpartyId === view.viewerId) {
+      showToast('Select a valid counterparty for direct share trade', 'error');
+      return;
+    }
+    if (!tileRes.ok || !shareRes.ok || !priceRes.ok) {
+      showToast('Trade tile, share count, and cash price must be valid whole integers', 'error');
+      return;
+    }
+    const tileIndex = tileRes.value;
+    const shareAmount = shareRes.value;
+    const cashPrice = priceRes.value;
     const sellerId = role === 'sell' ? view.viewerId : counterpartyId;
     const buyerId = role === 'sell' ? counterpartyId : view.viewerId;
     const proposeCmd = {
@@ -2156,18 +3895,30 @@ async function handleDeskAction(btn) {
 
   // ---- Conditional Construction Contracts ----
   if (action === 'preview-propose-contract' || action === 'propose-contract') {
-    const counterpartyId = document.getElementById('contract-counterparty').value;
-    const role = document.getElementById('contract-role').value;
-    const tileIndex = Number.parseInt(document.getElementById('contract-tile').value, 10);
+    const counterpartyId = String(document.getElementById('contract-counterparty')?.value ?? '').trim();
+    const role = String(document.getElementById('contract-role')?.value ?? '').trim();
+    const tileRes = parseStrictInteger(document.getElementById('contract-tile')?.value, {
+      min: 0,
+      max: pub.tiles.length - 1,
+    });
+    const funderRes = parseStrictInteger(document.getElementById('contract-funder-amount')?.value, {
+      min: 1,
+    });
+    if (!pub.playerOrder.includes(counterpartyId) || counterpartyId === view.viewerId) {
+      showToast('Select a valid counterparty for conditional construction', 'error');
+      return;
+    }
+    if (!tileRes.ok || !funderRes.ok) {
+      showToast('Contract tile and funder contribution must be valid whole integers', 'error');
+      return;
+    }
+    const tileIndex = tileRes.value;
     const tile = pub.tiles[tileIndex];
     const buildAct = tile?.building ? 'upgrade' : 'build';
     const buildingType = tile?.building
       ? tile.building.type
       : document.getElementById('contract-building-type').value;
-    const funderContribution = Number.parseInt(
-      document.getElementById('contract-funder-amount').value,
-      10,
-    );
+    const funderContribution = funderRes.value;
     const builderPlayerId = role === 'builder' ? view.viewerId : counterpartyId;
     const funderPlayerId = role === 'builder' ? counterpartyId : view.viewerId;
     const proposeCmd = {
@@ -2274,10 +4025,14 @@ async function handleDeskAction(btn) {
 
   // ---- Banking & Insurance ----
   if (action === 'bank-borrow' || action === 'bank-repay') {
-    const amount = Number.parseInt(document.getElementById('bank-amount').value, 10);
+    const amountRes = parseStrictInteger(document.getElementById('bank-amount')?.value, { min: 1 });
+    if (!amountRes.ok) {
+      showToast('Bank transaction amount must be a positive whole integer', 'error');
+      return;
+    }
     await dispatchCommand(
-      { type: action === 'bank-borrow' ? 'bank_borrow' : 'bank_repay', playerId: view.viewerId, amount },
-      `${action === 'bank-borrow' ? 'Borrowed' : 'Repaid'} ${formatMoney(amount)}`,
+      { type: action === 'bank-borrow' ? 'bank_borrow' : 'bank_repay', playerId: view.viewerId, amount: amountRes.value },
+      `${action === 'bank-borrow' ? 'Borrowed' : 'Repaid'} ${formatMoney(amountRes.value)}`,
     );
     return;
   }
@@ -2292,9 +4047,17 @@ async function handleDeskAction(btn) {
   // ---- Politics & Covert ----
   if (action === 'submit-election-ballot') {
     const candidateId = document.getElementById('election-candidate').value;
-    const campaignSpend = Number.parseInt(document.getElementById('election-spend').value, 10);
+    const spendRes = parseStrictInteger(document.getElementById('election-spend')?.value, {
+      allowEmpty: true,
+      emptyDefault: 0,
+      min: 0,
+    });
+    if (!spendRes.ok) {
+      showToast('Campaign spend must be a non-negative whole integer', 'error');
+      return;
+    }
     await dispatchCommand(
-      { type: 'submit_election_bid', playerId: view.viewerId, candidateId, campaignSpend },
+      { type: 'submit_election_bid', playerId: view.viewerId, candidateId, campaignSpend: spendRes.value },
       'Submitted secret election ballot',
     );
     return;
@@ -2303,17 +4066,22 @@ async function handleDeskAction(btn) {
   if (action === 'issue-decree') {
     const kind = document.getElementById('decree-kind').value;
     const targetVal = document.getElementById('decree-target').value;
-    const amount = Number.parseInt(document.getElementById('decree-amount').value, 10);
     let decree;
     if (kind === 'subsidy' || kind === 'inspection') {
       const targetType = ['Q1', 'Q2', 'Q3', 'Q4'].includes(targetVal) ? 'district' : 'building';
       decree = { kind, targetType, target: targetVal };
-    } else if (kind === 'stimulus') {
-      decree = { kind: 'stimulus', amount };
+    } else if (kind === 'stimulus' || kind === 'embezzlement') {
+      const amtRes = parseStrictInteger(document.getElementById('decree-amount')?.value, { min: 1 });
+      if (!amtRes.ok) {
+        showToast('Decree amount must be a positive whole integer', 'error');
+        return;
+      }
+      decree = { kind, amount: amtRes.value };
     } else if (kind === 'rate_adjustment') {
       decree = { kind: 'rate_adjustment', deltaPct: targetVal === '-2' ? -2 : 2 };
     } else {
-      decree = { kind: 'embezzlement', amount };
+      showToast(`Unsupported decree kind "${kind}"`, 'error');
+      return;
     }
     await dispatchCommand(
       { type: 'issue_mayor_decree', playerId: view.viewerId, decree },
@@ -2643,45 +4411,35 @@ function wireEvents() {
   });
 
   document.querySelector('.desk-column').addEventListener('input', (e) => {
-    const id = e.target.id;
-    if (id === 'trade-shares') {
-      appState.tradeForm.shareAmount = Number.parseInt(e.target.value, 10) || 1;
-    } else if (id === 'trade-price') {
-      appState.tradeForm.cashPrice = Number.parseInt(e.target.value, 10) || 0;
-    } else if (id === 'contract-funder-amount') {
-      appState.contractForm.funderContribution = Number.parseInt(e.target.value, 10) || 1;
-    }
+    const id = e.target?.id;
+    if (!id) return;
+    syncContractFieldToState(id, e.target.value, e.target.checked);
   });
 
   document.querySelector('.desk-column').addEventListener('change', (e) => {
-    const id = e.target.id;
-    if (id === 'trade-counterparty') {
-      appState.tradeForm.counterpartyId = e.target.value;
-      renderContractsTab();
-    } else if (id === 'trade-role') {
-      appState.tradeForm.role = e.target.value;
-      renderContractsTab();
-    } else if (id === 'trade-tile') {
-      appState.tradeForm.tileIndex = e.target.value === '' ? null : Number.parseInt(e.target.value, 10);
-      renderContractsTab();
-    } else if (id === 'trade-shares') {
-      appState.tradeForm.shareAmount = Number.parseInt(e.target.value, 10) || 1;
-    } else if (id === 'trade-price') {
-      appState.tradeForm.cashPrice = Number.parseInt(e.target.value, 10) || 0;
-    } else if (id === 'contract-counterparty') {
-      appState.contractForm.counterpartyId = e.target.value;
-      renderContractsTab();
-    } else if (id === 'contract-role') {
-      appState.contractForm.role = e.target.value;
-      renderContractsTab();
-    } else if (id === 'contract-tile') {
-      appState.contractForm.tileIndex = e.target.value === '' ? null : Number.parseInt(e.target.value, 10);
-      renderContractsTab();
-    } else if (id === 'contract-building-type') {
-      appState.contractForm.buildingType = e.target.value;
-      renderContractsTab();
-    } else if (id === 'contract-funder-amount') {
-      appState.contractForm.funderContribution = Number.parseInt(e.target.value, 10) || 1;
+    const id = e.target?.id;
+    if (!id) return;
+    syncContractFieldToState(id, e.target.value, e.target.checked);
+    const rerenderIds = new Set([
+      'trade-counterparty',
+      'trade-role',
+      'trade-tile',
+      'contract-counterparty',
+      'contract-role',
+      'contract-tile',
+      'contract-building-type',
+      'contract-funder-amount',
+      'p2p-counterparty',
+      'p2p-role',
+      'p2p-collat-tile',
+      'misc-kind',
+    ]);
+    if (
+      rerenderIds.has(id) ||
+      (id === 'misc-param-c' &&
+        (appState.miscContractForm.kind === 'wager' ||
+          appState.miscContractForm.kind === 'political_pledge'))
+    ) {
       renderContractsTab();
     }
   });

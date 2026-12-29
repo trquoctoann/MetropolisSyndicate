@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Metropolis Syndicate · Wave 06 Playtest Prototype</title>
+    <title>Metropolis Syndicate · Wave 07 Complete Gameplay Prototype</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -12,11 +12,12 @@
       <section id="setup-view" class="setup-shell">
         <header class="setup-header">
           <div>
-            <span class="eyebrow">GDD v2.2.1 · Wave 06 Prototype</span>
+            <span class="eyebrow">GDD v2.2.1 · Wave 07 Complete Prototype</span>
             <h1>Metropolis Syndicate</h1>
             <p class="subtitle">
-              4–6 player strategic city-building &amp; bilateral negotiation table with direct share trades,
-              conditional construction contracts, conditional portfolio forecasts, and deterministic replays.
+              4–6 player strategic city-building &amp; bilateral negotiation table with asymmetric roles,
+              secret objectives, annual economic events, P2P loans, priority supply chains, CEO delegation,
+              political pledges, Adaptive takeover, conditional portfolio forecasts, and deterministic replays.
             </p>
           </div>
           <div class="setup-header-actions">
@@ -77,6 +78,18 @@
                   <input id="setup-politics-enabled" type="checkbox" checked />
                   <span>Politics, Decrees &amp; Covert Module</span>
                 </label>
+                <label class="field checkbox-field">
+                  <input id="setup-roles-enabled" type="checkbox" checked />
+                  <span>Asymmetric Roles (Year 0 Reverse-Order Draft)</span>
+                </label>
+                <label class="field checkbox-field">
+                  <input id="setup-objectives-enabled" type="checkbox" checked />
+                  <span>Secret Objectives (2-of-12 Private Draft)</span>
+                </label>
+                <label class="field checkbox-field">
+                  <input id="setup-events-enabled" type="checkbox" checked />
+                  <span>Annual Economic Events (35% Chance, 8 Events)</span>
+                </label>
               </div>
             </details>
 
@@ -118,6 +131,7 @@
               <span id="hud-game-id" class="mono-tag">game-0001</span>
               <span id="hud-year-phase" class="phase-pill">Year 0 · Land Draft</span>
               <span id="hud-macro-badge" class="macro-pill macro-recovery">Recovery</span>
+              <span id="hud-event-badge" class="event-pill hidden"></span>
             </div>
             <div class="heat-meter" title="City Heat H (recession at H >= 90)">
               <span class="heat-label">Heat <strong id="hud-heat-val">40</strong></span>
@@ -223,10 +237,12 @@
               <div id="autofund-card" class="card"></div>
             </div>
 
-            <!-- TAB 2: TRADES & CONTRACTS (WAVE 06 FOCUS) -->
+            <!-- TAB 2: TRADES & CONTRACTS (WAVE 06 + WAVE 07) -->
             <div id="tab-contracts" class="tab-pane">
               <div id="direct-trade-panel" class="card"></div>
               <div id="conditional-contract-panel" class="card"></div>
+              <div id="p2p-loan-panel" class="card"></div>
+              <div id="advanced-contracts-panel" class="card"></div>
               <div id="chat-panel" class="card"></div>
             </div>
 
@@ -241,6 +257,7 @@
             <!-- TAB 4: LEDGER & SCORES -->
             <div id="tab-ledger" class="tab-pane">
               <div id="final-scoring-panel" class="card hidden"></div>
+              <div id="role-objective-panel" class="card"></div>
               <div id="private-queue-panel" class="card"></div>
               <div id="public-ledger-panel" class="card"></div>
             </div>
