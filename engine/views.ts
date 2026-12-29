@@ -239,6 +239,21 @@ export interface PublicState {
   readonly publicLedger: readonly PublicLedgerEntry[];
 }
 
+export interface DelegationTerminationNotification {
+  readonly ledgerId: number;
+  readonly year: number;
+  readonly step: string;
+  readonly tileIndex: number;
+  readonly reason: 'owner_ceo_changed' | 'voluntary';
+  readonly cause: string;
+  readonly previousOwnerCEO: PlayerId | null;
+  readonly nextOwnerCEO: PlayerId | null;
+  readonly previousHiredCeo: PlayerId;
+  readonly restoredActingCeo: PlayerId | null;
+  readonly buildContractLockPreserved: boolean;
+  readonly viewerRoles: readonly ('owner' | 'former_owner' | 'new_owner' | 'former_hired_ceo')[];
+}
+
 /**
  * GDD Section 11 PlayerPrivateState: viewer's exact financial state, own queued orders,
  * own objective, own tile security, and authorized privileged information only.
@@ -287,6 +302,7 @@ export interface PlayerPrivateState {
     readonly tileIndex: number;
     readonly delegation: CeoDelegation;
   }[];
+  readonly ownDelegationNotifications: readonly DelegationTerminationNotification[];
   readonly ownRevenueSharingOffers: readonly RevenueSharingOffer[];
   readonly ownRevenueSharingContracts: readonly RevenueSharingContract[];
   readonly ownWagerOffers: readonly WagerOffer[];
@@ -538,9 +554,9 @@ export function buildPublicState(serverState: ServerState): PublicState {
       ) {
         continue;
       }
-      // Strip private bilateral CEO compensation and spend limits from public ledger (W7-R5a).
+      // Strip private bilateral CEO compensation and spend limits from public ledger (W7-R5a / Wave 08 Option A).
       if (
-        kind === 'ceo_delegation_signed' &&
+        (kind === 'ceo_delegation_signed' || kind === 'ceo_delegation_terminated') &&
         (k === 'offerId' ||
           k === 'fixedSalary' ||
           k === 'profitSharePct' ||
@@ -778,6 +794,64 @@ export function buildPlayerPrivateState(
   );
   const ownOrderIds = new Set(viewerVisibleConstructionOrders.map((o) => o.id));
 
+  const ownDelegationNotifications: DelegationTerminationNotification[] = [];
+  for (const entry of serverState.ledger) {
+    if (entry.kind !== 'ceo_delegation_terminated' || entry.tileIndex === null) continue;
+    const isOwnerChanged = entry.detail.reason === 'owner_ceo_changed';
+    const prevOwner =
+      typeof entry.detail.previousOwnerCEO === 'string'
+        ? entry.detail.previousOwnerCEO
+        : typeof entry.detail.restoredOwnerCeo === 'string'
+          ? entry.detail.restoredOwnerCeo
+          : null;
+    const nextOwner =
+      typeof entry.detail.nextOwnerCEO === 'string'
+        ? entry.detail.nextOwnerCEO
+        : typeof entry.detail.restoredOwnerCeo === 'string'
+          ? entry.detail.restoredOwnerCeo
+          : null;
+    const prevHired =
+      typeof entry.detail.previousHiredCeo === 'string' ? entry.detail.previousHiredCeo : '';
+    const restoredActing =
+      typeof entry.detail.restoredActingCeo === 'string'
+        ? entry.detail.restoredActingCeo
+        : nextOwner;
+    const lockPreserved = entry.detail.buildContractLockPreserved === true;
+    const cause =
+      typeof entry.detail.cause === 'string'
+        ? entry.detail.cause
+        : isOwnerChanged
+          ? 'owner_ceo_changed'
+          : 'voluntary';
+
+    const viewerRoles: Array<'owner' | 'former_owner' | 'new_owner' | 'former_hired_ceo'> = [];
+    if (isOwnerChanged) {
+      if (prevOwner === viewerId) viewerRoles.push('former_owner');
+      if (nextOwner === viewerId) viewerRoles.push('new_owner');
+      if (prevHired === viewerId) viewerRoles.push('former_hired_ceo');
+    } else {
+      if (nextOwner === viewerId) viewerRoles.push('owner');
+      if (prevHired === viewerId) viewerRoles.push('former_hired_ceo');
+    }
+
+    if (viewerRoles.length > 0) {
+      ownDelegationNotifications.push({
+        ledgerId: entry.id,
+        year: entry.year,
+        step: entry.step,
+        tileIndex: entry.tileIndex,
+        reason: isOwnerChanged ? 'owner_ceo_changed' : 'voluntary',
+        cause,
+        previousOwnerCEO: prevOwner,
+        nextOwnerCEO: nextOwner,
+        previousHiredCeo: prevHired,
+        restoredActingCeo: restoredActing,
+        buildContractLockPreserved: lockPreserved,
+        viewerRoles,
+      });
+    }
+  }
+
   return deepCloneAndFreeze({
     viewerId,
     year: serverState.year,
@@ -864,6 +938,7 @@ export function buildPlayerPrivateState(
         tileIndex: t.index,
         delegation: { ...t.ceoDelegation! },
       })),
+    ownDelegationNotifications,
     ownRevenueSharingOffers: serverState.revenueSharingOffers
       .filter((o) => o.proposerId === viewerId || o.counterpartyId === viewerId)
       .map((o) => ({ ...o })),

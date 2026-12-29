@@ -1,6 +1,6 @@
-# Metropolis Syndicate · Core engine, simulator & complete gameplay prototype (Waves 01–07)
+# Metropolis Syndicate · Complete Engine, Simulator & Multiplayer Web Server (Waves 01–08)
 
-A TypeScript prototype of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md), [Wave 03 review](reviews/03-r3.md), [Wave 04 review](reviews/04-r3.md), [Wave 05 review](reviews/05-r3.md) and [Wave 06 review](reviews/06-r5.md) for scope and verification status.
+A TypeScript implementation of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md), [Wave 03 review](reviews/03-r3.md), [Wave 04 review](reviews/04-r3.md), [Wave 05 review](reviews/05-r3.md), [Wave 06 review](reviews/06-r5.md) and [Wave 07 review](reviews/07-r4.md) for scope and verification status.
 
 ## Run on Windows
 
@@ -34,20 +34,27 @@ npm.cmd run example:wave04
 # Replay the Wave 07 full 12-year complete gameplay systems sample (roles, objectives, events, P2P, supply chain, delegation, pledges, disconnect/takeover/reconnect)
 npm.cmd run example:wave07
 
+# Replay the Wave 08 fixed-seed Option A CEO succession & schema 1.3.0 sample
+npm.cmd run example:wave08
+
 # Run the Wave 05 reproducible Monte Carlo balance study (4P/5P/6P baselines + 5 paired single-variable comparisons)
 npm.cmd run sim:wave05
 
-# Launch the local 4–6 player web prototype server (default http://127.0.0.1:4173)
+# Run the full local release verification gate (typecheck, web syntax check, all game tests, all 6 replay examples, standalone arithmetic checks)
+npm.cmd run check:release
+
+# Launch the local/LAN 4–6 player Hotseat & Multiplayer web server (default http://127.0.0.1:4173)
 npm.cmd run web
 ```
 
-The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`), the Wave 02 sample runs multi-district market settlement (`WAVE02_REPLAY_DETERMINISTIC_OK`), the Wave 03 sample plays a complete 12-year game (`WAVE03_12YEAR_REPLAY_OK`), the Wave 04 sample plays a complete 12-year political game with per-settlement save/reload replay checks (`WAVE04_FULLGAME_REPLAY_OK`), and the Wave 07 sample exercises all Wave 07 gameplay systems across 12 years with per-settlement save/reload replay verification (`WAVE07_FULLGAME_REPLAY_OK`). Independent review probes have their own command in each review report.
+The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`), the Wave 02 sample runs multi-district market settlement (`WAVE02_REPLAY_DETERMINISTIC_OK`), the Wave 03 sample plays a complete 12-year game (`WAVE03_12YEAR_REPLAY_OK`), the Wave 04 sample plays a complete 12-year political game with per-settlement save/reload replay checks (`WAVE04_FULLGAME_REPLAY_OK`), the Wave 07 sample exercises all Wave 07 gameplay systems across 12 years with per-settlement save/reload replay verification (`WAVE07_FULLGAME_REPLAY_OK`), and the Wave 08 sample verifies the project-owner-approved Option A CEO delegation succession rules across 12 years (`WAVE08_REPLAY_OK`). Independent review probes have their own command in each review report.
 
 ## Feature Controls & Configuration Compatibility
 
 - `config/default-v2.2.1.json` remains unchanged at `schemaVersion: "1.1.0"` with accepted prototype defaults (`creditCheckMode: "both_ends"`, `antitrustRevenueBasis: "post_fee"`, `antitrustIncludeHubs: true`) so all Wave 01–06 replay bundles, tests, and Monte Carlo cohorts remain byte-for-byte backward compatible.
-- `buildWave07Config(overrides?)` constructs a validated `schemaVersion: "1.2.0"` configuration enabling the full GDD Section 1 Year 0 setup sequence (land draft -> reverse-order 15s role selection -> private 2-of-12 secret objective selection with 20s clock) and independent Section 11 module toggles (`rolesEnabled`, `objectivesEnabled`, `eventsEnabled`, `politicsEnabled`, `insuranceEnabled`).
-- In the local web lobby (`npm.cmd run web`), players can independently toggle each module (`Roles`, `Secret Objectives`, `Annual Economic Events`, `Politics`, `Recession Insurance`) and inspect rule modes before launching a 4-, 5-, or 6-player table.
+- `buildWave07Config(overrides?)` constructs a validated `schemaVersion: "1.2.0"` configuration preserving accepted Wave 07 behavior (Year 0 role & objective setup, annual events, and legacy `'preserve'` CEO delegation succession unless explicitly overridden).
+- `buildWave08Config(overrides?)` constructs a validated `schemaVersion: "1.3.0"` configuration enabling the **project-owner-approved Option A rule clarification** (`rules.ceoDelegationOnOwnerChange: "auto_terminate"`): active CEO delegations automatically terminate whenever `ownerCEO` changes (across direct trades, Step 2 dilution, Bank liquidation auctions, antitrust forced sales, P2P foreclosure, and Step 10b.2 liquidation), preserving unchanged-control delegations, `buildContractLockedUntilStep2` locks through Step 2, already-accrued settled payments, displaced-order AP/escrow refunds, and sanitized public ledger/player notifications.
+- In the web lobby (`npm.cmd run web`), players can choose between **Local Hotseat** (shared device with privacy curtain) and **Multiplayer Room** (room code, per-seat cryptographic tokens, and real-time per-viewer sanitized Server-Sent Events), configure all Section 11 modules, and select Option A (`auto_terminate`, default) or Wave 07 compatibility (`preserve`).
 
 ## Wave 01 scope
 
@@ -110,9 +117,15 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 - **07F · Disconnection, Reconnection & Adaptive Takeover (`engine/state.ts`, `sim/runner.ts`, `node/web-session.ts`, `node/web-server.ts`):** Authoritative `disconnect_player` and `reconnect_player` commands preserving existing orders and signed contracts, skipping absent actions/bids/votes, tracking `consecutiveAbsentYears` into automatic Adaptive takeover after `> 2` consecutive absent years using strictly viewer-isolated state without duplicate actions, and restoring human control cleanly upon reconnect with full save/load and replay compatibility.
 - **07G · Web UI, Simulator & Examples (`sim/`, `node/web-session.ts`, `node/web-server.ts`, `web/`, `node/wave07-full-example.ts`):** Full local Web UI controls for Wave 07 module toggles, Year 0 role and private objective selection, annual event HUD badge, P2P loans & collateral, priority supply agreements & delivery reports, CEO delegation, revenue sharing/wagers/political pledges, breached-pledge disclosure, local disconnect/reconnect/Adaptive-takeover controls (`POST /api/games/:id/connection`), enhanced Year 12 Final Scoring breakdown, and Wave 07 bot/simulator integration while preserving all Wave 06 hotseat privacy and replay protections.
 
-## Documented Limitations & Remaining Scope (Wave 08)
+## Wave 08 scope (Polish, Multiplayer, Option A & Release Preparation)
 
-- Local web play runs on a single authoritative local HTTP server (`127.0.0.1`) with hotseat privacy curtains and deterministic local disconnect/reconnect controls (`POST /api/games/:id/connection`); networked multi-client WebSockets, room management, matchmaking, authentication, and production deployment remain assigned to **Wave 08**.
+- **Project-Owner-Approved Rule Clarification — Option A (CEO Delegation Succession on `ownerCEO` Change):** Versioned under `schemaVersion: "1.3.0"` (`buildWave08Config`, optional `rules.ceoDelegationOnOwnerChange: "auto_terminate" | "preserve"`). Automatically terminates an active CEO delegation whenever `ownerCEO` actually changes across all six ownership-transition paths (`direct_trade`, `construction_dilution`, `bank_liquidation_auction`, `antitrust_forced_sale`, `p2p_foreclosure`, `step10b_liquidation`), while preserving delegations when `ownerCEO` is unchanged, preserving escrow-backed `buildContractLockedUntilStep2` locks through Step 2, cancelling future salary guarantees without reversing already-settled payments, refunding displaced ordinary construction and covert security orders' AP and escrow, recording sanitized `ceo_delegation_terminated` ledger entries and viewer-scoped `ownDelegationNotifications` (omitting private bilateral pay terms), and maintaining 100% compatibility with accepted Wave 01–07 schemas (`1.0.0`, `1.1.0`, `1.2.0`).
+- **Authoritative Multi-Client Multiplayer Server (`node/web-session.ts`, `node/web-server.ts`, `web/*`):** Supports both Local Hotseat (`mode: "hotseat"`) and authenticated Multiplayer Rooms (`mode: "multiplayer"`) with zero external runtime dependencies. Multiplayer rooms generate unique 6-character room codes (`GET /api/rooms/:code`), allow remote players to claim open human seats (`POST /api/rooms/:code/join`) with private cryptographic `X-Seat-Token` credentials validated in constant time (`timingSafeEqual`) across all seat-scoped routes (`401 SEAT_TOKEN_REQUIRED` / `403 SEAT_TOKEN_MISMATCH`), stream per-viewer sanitized real-time updates over Server-Sent Events (`GET /api/games/:id/events`) without cross-seat private data leakage, support live heartbeats (`POST /api/games/:id/heartbeat`) with configurable disconnect grace windows (`MP_DISCONNECT_GRACE_MS`) driving authoritative Wave 07F `disconnect_player` -> `adaptive_takeover` -> token `rejoin` (`POST /api/rooms/:code/rejoin`) recovery, and shut down active SSE streams cleanly.
+- **UI Polish & Release Preparation:** Added Multiplayer Host/Join/Reconnect Lobby panels, live room code and SSE status badges, seat-locked multiplayer HUD, copyable seat reconnect token, sanitized CEO delegation termination toasts and notices, fixed `BankLiquidationLot.auctionFloor` quote formatting in `web/app.js`, added `node/wave08-option-a-example.ts` (`npm.cmd run example:wave08`) and `npm.cmd run check:release`.
+
+## Scope & Deployment Boundary
+
+- Public internet deployment, cloud hosting, TLS termination, and external publication require a separate explicit instruction from the project owner per [HANDOFF.md](HANDOFF.md). The Wave 08 server is configured for local/LAN play (`HOST=127.0.0.1` by default, configurable via `HOST`, `PORT`, and `MP_DISCONNECT_GRACE_MS` environment variables) with in-memory session storage and verified JSON replay export/import.
 
 ## Project layout
 
@@ -123,7 +136,7 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 | `types.ts` | State, command, configuration and ledger types |
 | `math.ts` | `bigint`, `Rational`, `floorRatio`, `ceilRatio`, `roundHalfUp`, `computeBookValue`, `allocateHamilton` and the lossless JSON codec |
 | `rng.ts` | Serializable SFC32 generator and unbiased Fisher–Yates shuffle |
-| `config.ts` | JSON validation, Book divisibility, `"1.1.0"` / `"1.2.0"` schema handling and `buildWave07Config` |
+| `config.ts` | JSON validation, Book divisibility, `"1.1.0"` / `"1.2.0"` / `"1.3.0"` schema handling, `buildWave07Config`, `buildWave08Config` and Option A succession mode |
 | `map.ts` | Board, immediate neighbors, attraction `A` and Book |
 | `shares.ts` | Ownership ratios, unpledged share availability, active P2P receivables/debt, CEO selection, standard/auction ties, contributions and share issuance |
 | `state.ts` | Game creation, annual snapshots, holds, releases, disconnect/reconnect lifecycle, invariants and ledger reconciliation |
@@ -146,4 +159,4 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 | `replay.ts` | Replay bundles, backward-compatible deserialization, playback and exact JSON serialization |
 | `index.ts` | Public exports |
 
-`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json), `node/wave04-fullgame-example.ts` plays [the Wave 04 full-game sample](examples/wave04-fullgame-sample.json), `node/wave07-full-example.ts` plays a complete 12-year fixed-seed Wave 07 game exercising all Wave 07 systems, `node/wave05-simulator.ts` runs the reproducible Wave 05 Monte Carlo balance study, and `node/web-server.ts` + `node/web-session.ts` serve the 4–6 player web prototype from `web/`. `tests/` exercises the real engine, simulator, web session store, HTTP server, and Node adapters.
+`node/load-config.ts` reads configuration and replay files from disk. `node/replay-example.ts` plays [the Wave 01 sample](examples/wave01-sample-replay.json), `node/wave02-market-example.ts` plays [the Wave 02 sample](examples/wave02-market-sample.json), `node/wave03-12year-example.ts` plays [the Wave 03 12-year sample](examples/wave03-12year-sample.json), `node/wave04-fullgame-example.ts` plays [the Wave 04 full-game sample](examples/wave04-fullgame-sample.json), `node/wave07-full-example.ts` plays a complete 12-year fixed-seed Wave 07 game exercising all Wave 07 systems, `node/wave08-option-a-example.ts` verifies Option A CEO delegation succession and schema `1.3.0` replay across 12 years, `node/wave05-simulator.ts` runs the reproducible Wave 05 Monte Carlo balance study, and `node/web-server.ts` + `node/web-session.ts` serve both Local Hotseat tables and authenticated Multiplayer Rooms (with SSE push sync) from `web/`. `tests/` exercises the real engine, simulator, web session store, HTTP/SSE server, and Node adapters.

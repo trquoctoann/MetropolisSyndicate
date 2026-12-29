@@ -1,3 +1,4 @@
+import { shouldAutoTerminateCeoDelegation } from './config.ts';
 import { applyConstructionCostModifiers } from './events.ts';
 import { computeTileBookValue, isTileOwned, recomputeAllAttractions } from './map.ts';
 import { allocateHamilton } from './math.ts';
@@ -31,6 +32,7 @@ import type {
   GameConfig,
   GameState,
   LedgerEntry,
+  OwnerCeoChangeCause,
   PlayerId,
   TileState,
 } from './types.ts';
@@ -1022,6 +1024,231 @@ export function recordDemolishVote(
 }
 
 /**
+ * Cancels pending ordinary construction and covert internal security orders submitted by
+ * a displaced actingCEO on `tileIndex`, refunding AP and releasing escrow immediately.
+ */
+function cancelDisplacedPendingOrders(
+  state: GameState,
+  tileIndex: number,
+  previousActingCeo: PlayerId,
+  step: string,
+  options?: { readonly excludeConstructionOrderId?: string },
+): { readonly state: GameState; readonly entries: readonly LedgerEntry[] } {
+  let next = state;
+  const entries: LedgerEntry[] = [];
+
+  const updatedOrders: ConstructionOrder[] = [];
+  for (const order of next.constructionOrders) {
+    if (
+      order.id !== options?.excludeConstructionOrderId &&
+      order.year === next.year &&
+      order.tileIndex === tileIndex &&
+      order.status === 'pending' &&
+      order.playerId === previousActingCeo &&
+      !order.isContractLocked
+    ) {
+      next = updatePlayer(next, order.playerId, (p) => ({
+        ...p,
+        apRemaining: p.apRemaining + 1,
+      }));
+      const apRefund = appendLedger(next, {
+        step,
+        kind: 'ap_refunded',
+        playerId: order.playerId,
+        tileIndex,
+        apDelta: 1,
+        detail: { orderId: order.id, reason: 'acting_ceo_changed' },
+      });
+      next = apRefund.state;
+      entries.push(apRefund.entry);
+
+      if (order.orderingPlayerHoldId !== null) {
+        const rel = releaseEscrow(next, order.orderingPlayerHoldId, step, 'acting_ceo_changed');
+        next = rel.state;
+        entries.push(rel.entry);
+      }
+      for (const ci of order.coInvestors) {
+        const rel = releaseEscrow(next, ci.holdId, step, 'acting_ceo_changed');
+        next = rel.state;
+        entries.push(rel.entry);
+      }
+
+      const cancelEntry = appendLedger(next, {
+        step,
+        kind: 'construction_order_cancelled',
+        playerId: order.playerId,
+        tileIndex,
+        detail: { orderId: order.id, reason: 'acting_ceo_changed' },
+      });
+      next = cancelEntry.state;
+      entries.push(cancelEntry.entry);
+
+      updatedOrders.push({ ...order, status: 'cancelled_ceo_change' });
+    } else {
+      updatedOrders.push(order);
+    }
+  }
+  next = { ...next, constructionOrders: updatedOrders };
+
+  // GDD Section 3.2 & W4-R9: Immediately cancel the displaced actingCEO's pending ordinary
+  // internal security order(s) for this tile and return AP and escrow.
+  const updatedCovertOrders = [];
+  for (const cOrder of next.covertOrders) {
+    if (
+      cOrder.year === next.year &&
+      cOrder.status === 'pending' &&
+      cOrder.playerId === previousActingCeo &&
+      cOrder.action.kind === 'security' &&
+      cOrder.action.tileIndex === tileIndex
+    ) {
+      if (cOrder.holdId !== null) {
+        const rel = releaseEscrow(next, cOrder.holdId, step, 'acting_ceo_changed');
+        next = rel.state;
+        entries.push(rel.entry);
+      }
+      next = updatePlayer(next, cOrder.playerId, (p) => ({
+        ...p,
+        apRemaining: p.apRemaining + 1,
+      }));
+      const apRef = appendLedger(next, {
+        step,
+        kind: 'ap_refunded',
+        playerId: cOrder.playerId,
+        tileIndex,
+        apDelta: 1,
+        detail: { orderId: cOrder.id, reason: 'acting_ceo_changed' },
+      });
+      next = apRef.state;
+      entries.push(apRef.entry);
+
+      const cancelSec = appendLedger(next, {
+        step,
+        kind: 'covert_order_cancelled',
+        playerId: cOrder.playerId,
+        tileIndex,
+        detail: { orderId: cOrder.id, kind: 'security', reason: 'acting_ceo_changed' },
+      });
+      next = cancelSec.state;
+      entries.push(cancelSec.entry);
+
+      updatedCovertOrders.push({ ...cOrder, status: 'cancelled_ceo_change' as const });
+    } else {
+      updatedCovertOrders.push(cOrder);
+    }
+  }
+  next = { ...next, covertOrders: updatedCovertOrders };
+
+  return { state: next, entries };
+}
+
+/**
+ * Project-owner-approved Wave 08 Option A rule clarification:
+ * Whenever `ownerCEO` actually changes on a tile with an active CEO delegation, and the
+ * active config uses `auto_terminate`, terminate the active delegation, record a sanitized
+ * ledger entry (omitting private bilateral pay terms), and return `nextOwnerCEO` as the
+ * restored `actingCEO` candidate (subject to `buildContractLockedUntilStep2` locks).
+ * When `ownerCEO` is unchanged, the active delegation is preserved untouched.
+ * When `nextOwnerCEO === null` (100% Bank-owned), clear any delegation even under legacy
+ * `preserve` mode so no Bank-owned tile retains an active hired CEO.
+ */
+export function resolveOwnerCeoDelegationTransition(
+  state: GameState,
+  tileIndex: number,
+  previousOwnerCEO: PlayerId | null,
+  nextOwnerCEO: PlayerId | null,
+  step: string,
+  cause: OwnerCeoChangeCause,
+  config: GameConfig,
+): {
+  readonly state: GameState;
+  readonly entries: readonly LedgerEntry[];
+  readonly targetActingCeo: PlayerId | null;
+  readonly delegationAutoTerminated: boolean;
+} {
+  const tile = state.tiles[tileIndex];
+  if (!tile) {
+    throw new RangeError(`Invalid tileIndex: ${tileIndex}`);
+  }
+  const activeDel = tile.ceoDelegation;
+  if (activeDel === null) {
+    return {
+      state,
+      entries: [],
+      targetActingCeo: nextOwnerCEO,
+      delegationAutoTerminated: false,
+    };
+  }
+
+  const ownerChanged = nextOwnerCEO !== previousOwnerCEO;
+  const optionAEnabled = shouldAutoTerminateCeoDelegation(config);
+
+  if (!ownerChanged) {
+    return {
+      state,
+      entries: [],
+      targetActingCeo: activeDel.hiredCeo,
+      delegationAutoTerminated: false,
+    };
+  }
+
+  if (!optionAEnabled) {
+    if (nextOwnerCEO === null) {
+      // Legacy 1.0.0–1.2.0 compatibility: clear delegation silently on 100% Bank takeover.
+      const cleared = updateTile(state, tileIndex, (t) => ({
+        ...t,
+        ceoDelegation: null,
+      }));
+      return {
+        state: cleared,
+        entries: [],
+        targetActingCeo: null,
+        delegationAutoTerminated: false,
+      };
+    }
+    return {
+      state,
+      entries: [],
+      targetActingCeo: activeDel.hiredCeo,
+      delegationAutoTerminated: false,
+    };
+  }
+
+  const prevHiredCeo = activeDel.hiredCeo;
+  const lockPreserved = tile.buildContractLockedUntilStep2;
+  const restoredActingCeo = lockPreserved ? tile.actingCEO : nextOwnerCEO;
+
+  let next = updateTile(state, tileIndex, (t) => ({
+    ...t,
+    ceoDelegation: null,
+  }));
+
+  const termEntry = appendLedger(next, {
+    step,
+    kind: 'ceo_delegation_terminated',
+    playerId: nextOwnerCEO,
+    tileIndex,
+    detail: {
+      reason: 'owner_ceo_changed',
+      cause,
+      previousOwnerCEO,
+      nextOwnerCEO,
+      previousHiredCeo: prevHiredCeo,
+      restoredOwnerCeo: nextOwnerCEO,
+      restoredActingCeo,
+      buildContractLockPreserved: lockPreserved,
+    },
+  });
+  next = termEntry.state;
+
+  return {
+    state: next,
+    entries: [termEntry.entry],
+    targetActingCeo: nextOwnerCEO,
+    delegationAutoTerminated: true,
+  };
+}
+
+/**
  * Per GDD Section 3.2:
  * A change of actingCEO cancels the prior manager's ordinary builds, upgrades and security orders.
  * Refund AP and escrow. An escrow-backed contract locks control through step 2 even if ownerCEO changes.
@@ -1068,106 +1295,9 @@ export function applyActingCeoChange(
   entries.push(ceoEntry.entry);
 
   if (previousActingCeo !== null) {
-    const updatedOrders: ConstructionOrder[] = [];
-    for (const order of next.constructionOrders) {
-      if (
-        order.year === next.year &&
-        order.tileIndex === tileIndex &&
-        order.status === 'pending' &&
-        order.playerId === previousActingCeo &&
-        !order.isContractLocked
-      ) {
-        // Refund AP and release all escrow holds for this cancelled normal order.
-        next = updatePlayer(next, order.playerId, (p) => ({
-          ...p,
-          apRemaining: p.apRemaining + 1,
-        }));
-        const apRefund = appendLedger(next, {
-          step,
-          kind: 'ap_refunded',
-          playerId: order.playerId,
-          tileIndex,
-          apDelta: 1,
-          detail: { orderId: order.id, reason: 'acting_ceo_changed' },
-        });
-        next = apRefund.state;
-        entries.push(apRefund.entry);
-
-        if (order.orderingPlayerHoldId !== null) {
-          const rel = releaseEscrow(next, order.orderingPlayerHoldId, step, 'acting_ceo_changed');
-          next = rel.state;
-          entries.push(rel.entry);
-        }
-        for (const ci of order.coInvestors) {
-          const rel = releaseEscrow(next, ci.holdId, step, 'acting_ceo_changed');
-          next = rel.state;
-          entries.push(rel.entry);
-        }
-
-        const cancelEntry = appendLedger(next, {
-          step,
-          kind: 'construction_order_cancelled',
-          playerId: order.playerId,
-          tileIndex,
-          detail: { orderId: order.id, reason: 'acting_ceo_changed' },
-        });
-        next = cancelEntry.state;
-        entries.push(cancelEntry.entry);
-
-        updatedOrders.push({ ...order, status: 'cancelled_ceo_change' });
-      } else {
-        updatedOrders.push(order);
-      }
-    }
-    next = { ...next, constructionOrders: updatedOrders };
-
-    // GDD Section 3.2 & W4-R9: Immediately cancel the displaced actingCEO's pending ordinary
-    // internal security order(s) for this tile and return AP and escrow during Phase 2.
-    const updatedCovertOrders = [];
-    for (const cOrder of next.covertOrders) {
-      if (
-        cOrder.year === next.year &&
-        cOrder.status === 'pending' &&
-        cOrder.playerId === previousActingCeo &&
-        cOrder.action.kind === 'security' &&
-        cOrder.action.tileIndex === tileIndex
-      ) {
-        if (cOrder.holdId !== null) {
-          const rel = releaseEscrow(next, cOrder.holdId, step, 'acting_ceo_changed');
-          next = rel.state;
-          entries.push(rel.entry);
-        }
-        next = updatePlayer(next, cOrder.playerId, (p) => ({
-          ...p,
-          apRemaining: p.apRemaining + 1,
-        }));
-        const apRef = appendLedger(next, {
-          step,
-          kind: 'ap_refunded',
-          playerId: cOrder.playerId,
-          tileIndex,
-          apDelta: 1,
-          detail: { orderId: cOrder.id, reason: 'acting_ceo_changed' },
-        });
-        next = apRef.state;
-        entries.push(apRef.entry);
-
-        const cancelSec = appendLedger(next, {
-          step,
-          kind: 'covert_order_cancelled',
-          playerId: cOrder.playerId,
-          tileIndex,
-          detail: { orderId: cOrder.id, kind: 'security', reason: 'acting_ceo_changed' },
-        });
-        next = cancelSec.state;
-        entries.push(cancelSec.entry);
-
-        updatedCovertOrders.push({ ...cOrder, status: 'cancelled_ceo_change' as const });
-      } else {
-        updatedCovertOrders.push(cOrder);
-      }
-    }
-    next = { ...next, covertOrders: updatedCovertOrders };
+    const cancelled = cancelDisplacedPendingOrders(next, tileIndex, previousActingCeo, step);
+    next = cancelled.state;
+    entries.push(...cancelled.entries);
   }
 
   return { state: next, entries };
@@ -1595,17 +1725,29 @@ export function resolveConstruction(
       next.yearStartSnapshot,
       next.tieOrder,
     );
-    const nextActingCEO =
-      updatedTileCandidate.ceoDelegation !== null
-        ? updatedTileCandidate.ceoDelegation.hiredCeo
-        : nextOwnerCEO;
-
-    const ownerChanged = nextOwnerCEO !== currentTile.ownerCEO;
-    const actingChanged = nextActingCEO !== currentTile.actingCEO;
 
     next = updateTile(next, order.tileIndex, () => ({
       ...updatedTileCandidate,
       ownerCEO: nextOwnerCEO,
+    }));
+
+    const delRes = resolveOwnerCeoDelegationTransition(
+      next,
+      order.tileIndex,
+      currentTile.ownerCEO,
+      nextOwnerCEO,
+      'step2_construction',
+      'construction_dilution',
+      config,
+    );
+    next = delRes.state;
+    const nextActingCEO = delRes.targetActingCeo;
+
+    const ownerChanged = nextOwnerCEO !== currentTile.ownerCEO;
+    const actingChanged = nextActingCEO !== currentTile.actingCEO;
+
+    next = updateTile(next, order.tileIndex, (t) => ({
+      ...t,
       actingCEO: nextActingCEO,
     }));
 
@@ -1648,6 +1790,8 @@ export function resolveConstruction(
     next = buildEntry.state;
     entries.push(buildEntry.entry);
 
+    entries.push(...delRes.entries);
+
     if (ownerChanged || actingChanged) {
       const ceoEntry = appendLedger(next, {
         step: 'step2_construction',
@@ -1663,6 +1807,21 @@ export function resolveConstruction(
       });
       next = ceoEntry.state;
       entries.push(ceoEntry.entry);
+    }
+
+    // Rule 6 (Option A): When Step 2 changes actingCEO (either via dilution auto-termination or
+    // post-Step-2 release of a Phase 2 build-contract lock), immediately cancel any pending
+    // covert security orders of the displaced manager and refund AP and escrow.
+    if (shouldAutoTerminateCeoDelegation(config) && actingChanged && currentTile.actingCEO !== null) {
+      const cancelled = cancelDisplacedPendingOrders(
+        next,
+        order.tileIndex,
+        currentTile.actingCEO,
+        'step2_construction',
+        { excludeConstructionOrderId: order.id },
+      );
+      next = cancelled.state;
+      entries.push(...cancelled.entries);
     }
 
     orderMap.set(order.id, { ...order, status: 'executed' });

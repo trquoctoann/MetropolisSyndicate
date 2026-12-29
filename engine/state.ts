@@ -1538,8 +1538,8 @@ export function assertStateInvariants(
           throw new Error(`Unowned tile ${i} has ownerCEO/actingCEO/building`);
         }
       } else if (playerShareSum === 0) {
-        if (tile.ownerCEO !== null || tile.actingCEO !== null) {
-          throw new Error(`100% Bank-owned tile ${i} cannot have CEO`);
+        if (tile.ownerCEO !== null || tile.actingCEO !== null || tile.ceoDelegation !== null) {
+          throw new Error(`100% Bank-owned tile ${i} cannot have CEO or active delegation`);
         }
       } else {
         const ceoShares = tile.ownerCEO !== null ? getPlayerShares(tile, tile.ownerCEO) : 0;

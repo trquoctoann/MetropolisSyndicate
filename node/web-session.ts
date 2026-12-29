@@ -1,6 +1,8 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   DEFAULT_CONFIG,
   WAVE07_CONFIG_SCHEMA_VERSION,
+  WAVE08_CONFIG_SCHEMA_VERSION,
   applyCommand,
   assertStateInvariants,
   buildPlayerPrivateState,
@@ -25,6 +27,7 @@ import {
   type GameCommand,
   type GameConfig,
   type GameState,
+  type PlayerConnectionStatus,
   type PlayerId,
   type PlayerPrivateState,
   type PublicState,
@@ -51,6 +54,8 @@ export class WebAccessError extends Error {
   }
 }
 
+export type WebSessionMode = 'hotseat' | 'multiplayer';
+
 export interface WebSeatConfigInput {
   readonly id?: PlayerId;
   readonly name: string;
@@ -64,14 +69,32 @@ export interface WebSeatMeta {
   readonly kind: 'human' | 'bot';
   readonly botStrategy: BotStrategyId | null;
   readonly ready: boolean;
+  readonly claimed: boolean;
+  readonly connectionStatus: PlayerConnectionStatus;
 }
 
 export interface CreateWebGameInput {
   readonly seed?: string;
   readonly seats: readonly WebSeatConfigInput[];
+  readonly mode?: WebSessionMode;
+  readonly hostSeatId?: PlayerId;
   readonly hotseatPrivacy?: boolean;
+  readonly schemaVersion?: string;
   readonly rules?: Partial<GameConfig['rules']>;
   readonly modules?: Partial<GameConfig['modules']>;
+}
+
+export interface WebRoomLobbyInfo {
+  readonly gameId: string;
+  readonly roomCode: string | null;
+  readonly mode: WebSessionMode;
+  readonly year: number;
+  readonly phase: GameState['phase'];
+  readonly playerCount: number;
+  readonly hotseatPrivacy: boolean;
+  readonly claimedHumans: number;
+  readonly totalHumans: number;
+  readonly seats: readonly WebSeatMeta[];
 }
 
 export interface WebChatMessage {
@@ -106,6 +129,9 @@ export interface WebPhaseClock {
 
 export interface WebViewerPayload {
   readonly gameId: string;
+  readonly roomCode: string | null;
+  readonly mode: WebSessionMode;
+  readonly revision: number;
   readonly viewerId: PlayerId;
   readonly hotseatPrivacy: boolean;
   readonly replayAvailable: boolean;
@@ -119,10 +145,15 @@ export interface WebViewerPayload {
 
 interface InternalWebSession {
   readonly gameId: string;
+  readonly mode: WebSessionMode;
+  readonly roomCode: string | null;
   readonly createdAtMs: number;
   readonly hotseatPrivacy: boolean;
   state: GameState;
   readonly seats: Map<PlayerId, WebSeatMeta>;
+  readonly seatTokens: Map<PlayerId, string>;
+  readonly seatLastSeenMs: Map<PlayerId, number>;
+  readonly seatStreamCounts: Map<PlayerId, number>;
   readonly botRngs: Map<PlayerId, RngState>;
   readonly botActedKeys: Set<string>;
   // Public-only marker for the last year whose Phase 1 decree stage has closed (W6-R7).
@@ -134,6 +165,29 @@ interface InternalWebSession {
   pauseBeganAtMs: number | null;
   chatLog: WebChatMessage[];
   nextChatId: number;
+  revision: number;
+}
+
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateSeatToken(): string {
+  return randomBytes(24).toString('hex');
+}
+
+function generateRoomCode(): string {
+  const bytes = randomBytes(6);
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += ROOM_CODE_ALPHABET[bytes[i]! % ROOM_CODE_ALPHABET.length]!;
+  }
+  return out;
+}
+
+function tokensEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
 }
 
 const DRAFT_TURN_MS = 15_000;
@@ -283,44 +337,131 @@ function getCommandActorId(command: GameCommand): PlayerId | null {
   }
 }
 
+export interface WebSessionStoreOptions {
+  readonly nowFn?: () => number;
+  readonly multiplayerDisconnectGraceMs?: number | null;
+  readonly tokenGenerator?: () => string;
+  readonly roomCodeGenerator?: () => string;
+}
+
 export class WebSessionStore {
   private readonly sessions = new Map<string, InternalWebSession>();
+  private readonly roomCodeToGameId = new Map<string, string>();
+  private readonly changeListeners = new Set<(gameId: string, revision: number) => void>();
   private nextGameSeq = 1;
   private readonly nowFn: () => number;
+  private readonly multiplayerDisconnectGraceMs: number | null;
+  private readonly tokenGenerator: () => string;
+  private readonly roomCodeGenerator: () => string;
 
-  constructor(options?: { readonly nowFn?: () => number }) {
+  constructor(options?: WebSessionStoreOptions) {
     this.nowFn = options?.nowFn ?? (() => Date.now());
+    this.multiplayerDisconnectGraceMs =
+      options?.multiplayerDisconnectGraceMs !== undefined &&
+      options.multiplayerDisconnectGraceMs !== null &&
+      options.multiplayerDisconnectGraceMs > 0
+        ? options.multiplayerDisconnectGraceMs
+        : null;
+    this.tokenGenerator = options?.tokenGenerator ?? generateSeatToken;
+    this.roomCodeGenerator = options?.roomCodeGenerator ?? generateRoomCode;
   }
 
-  listGames(): readonly {
-    readonly gameId: string;
-    readonly year: number;
-    readonly phase: GameState['phase'];
-    readonly playerCount: number;
-    readonly hotseatPrivacy: boolean;
-    readonly seats: readonly WebSeatMeta[];
-  }[] {
-    return [...this.sessions.values()].map((s) => {
-      this.syncTimeline(s);
+  onSessionChange(listener: (gameId: string, revision: number) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  private markChanged(session: InternalWebSession): void {
+    session.revision += 1;
+    for (const listener of this.changeListeners) {
+      try {
+        listener(session.gameId, session.revision);
+      } catch {
+        // Isolate subscriber transport errors from authoritative session mutations.
+      }
+    }
+  }
+
+  private buildPublicSeatList(session: InternalWebSession): readonly WebSeatMeta[] {
+    return session.state.playerOrder.map((pid) => {
+      const meta = session.seats.get(pid)!;
+      const p = getOwnValue(session.state.players, pid);
       return {
-        gameId: s.gameId,
-        year: s.state.year,
-        phase: s.state.phase,
-        playerCount: s.state.playerOrder.length,
-        hotseatPrivacy: s.hotseatPrivacy,
-        seats: s.state.playerOrder.map((pid) => s.seats.get(pid)!),
+        ...meta,
+        connectionStatus: p?.connectionStatus ?? 'connected',
       };
     });
   }
 
+  private buildRoomLobbyInfo(session: InternalWebSession): WebRoomLobbyInfo {
+    const seats = this.buildPublicSeatList(session);
+    const humanSeats = seats.filter((s) => s.kind === 'human');
+    return {
+      gameId: session.gameId,
+      roomCode: session.roomCode,
+      mode: session.mode,
+      year: session.state.year,
+      phase: session.state.phase,
+      playerCount: session.state.playerOrder.length,
+      hotseatPrivacy: session.hotseatPrivacy,
+      claimedHumans: humanSeats.filter((s) => s.claimed).length,
+      totalHumans: humanSeats.length,
+      seats,
+    };
+  }
+
+  listGames(): readonly WebRoomLobbyInfo[] {
+    return [...this.sessions.values()].map((s) => {
+      this.syncTimeline(s);
+      return this.buildRoomLobbyInfo(s);
+    });
+  }
+
+  getRoomByCode(roomCodeOrGameId: string): WebRoomLobbyInfo {
+    const session = this.resolveRoomSession(roomCodeOrGameId);
+    this.syncTimeline(session);
+    return this.buildRoomLobbyInfo(session);
+  }
+
+  private resolveRoomSession(roomCodeOrGameId: string): InternalWebSession {
+    const trimmed = roomCodeOrGameId.trim();
+    const byId = this.sessions.get(trimmed) ?? this.sessions.get(trimmed.toLowerCase());
+    if (byId) return byId;
+    const upper = trimmed.toUpperCase();
+    const mappedId = this.roomCodeToGameId.get(upper);
+    if (mappedId) {
+      const byCode = this.sessions.get(mappedId);
+      if (byCode) return byCode;
+    }
+    throw new WebAccessError('ROOM_NOT_FOUND', `Room "${roomCodeOrGameId}" not found`, 404);
+  }
+
+  private allocateUniqueRoomCode(): string {
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const candidate = this.roomCodeGenerator().trim().toUpperCase();
+      if (candidate.length > 0 && !this.roomCodeToGameId.has(candidate)) {
+        return candidate;
+      }
+    }
+    return `RM${String(this.nextGameSeq).padStart(4, '0')}`;
+  }
+
   createSession(input: CreateWebGameInput): {
     readonly gameId: string;
+    readonly mode: WebSessionMode;
+    readonly roomCode: string | null;
     readonly seats: readonly WebSeatMeta[];
     readonly defaultViewerId: PlayerId;
+    readonly hostSeatId: PlayerId | null;
+    readonly seatToken: string | null;
   } {
     if (!Array.isArray(input.seats) || input.seats.length < 4 || input.seats.length > 6) {
       throw new RangeError('Web prototype requires between 4 and 6 seats');
     }
+
+    const mode: WebSessionMode = input.mode === 'multiplayer' ? 'multiplayer' : 'hotseat';
 
     const baseCfg = buildWave05BaselineConfig();
     const patchedRaw = JSON.parse(
@@ -331,11 +472,20 @@ export class WebSessionStore {
         }),
       ),
     ) as Record<string, unknown>;
+
     const enableWave07Schema =
       input.modules?.rolesEnabled === true ||
       input.modules?.objectivesEnabled === true ||
       input.modules?.eventsEnabled === true;
-    if (enableWave07Schema) {
+
+    if (typeof input.schemaVersion === 'string' && input.schemaVersion.trim().length > 0) {
+      patchedRaw.schemaVersion = input.schemaVersion.trim();
+    } else if (
+      mode === 'multiplayer' ||
+      input.rules?.ceoDelegationOnOwnerChange === 'auto_terminate'
+    ) {
+      patchedRaw.schemaVersion = WAVE08_CONFIG_SCHEMA_VERSION;
+    } else if (enableWave07Schema) {
       patchedRaw.schemaVersion = WAVE07_CONFIG_SCHEMA_VERSION;
     }
     const config = validateConfig(patchedRaw);
@@ -366,23 +516,71 @@ export class WebSessionStore {
             : ALL_BOT_STRATEGIES[i % ALL_BOT_STRATEGIES.length]!
           : null;
       players.push({ id, name });
-      seatMetaMap.set(id, { id, name, kind, botStrategy, ready: false });
+      seatMetaMap.set(id, {
+        id,
+        name,
+        kind,
+        botStrategy,
+        ready: false,
+        claimed: mode === 'hotseat' || kind === 'bot',
+        connectionStatus: 'connected',
+      });
       if (kind === 'bot') {
         botRngs.set(id, createRngState(`web-bot:${seed}:${id}`));
+      }
+    }
+
+    const humanSeats = players.filter((p) => seatMetaMap.get(p.id)!.kind === 'human');
+    if (mode === 'multiplayer' && humanSeats.length === 0) {
+      throw new RangeError('Multiplayer rooms require at least one human seat');
+    }
+
+    let hostSeatId: PlayerId | null = null;
+    if (mode === 'multiplayer') {
+      if (typeof input.hostSeatId === 'string' && input.hostSeatId.trim().length > 0) {
+        const requested = seatMetaMap.get(input.hostSeatId.trim());
+        if (!requested || requested.kind !== 'human') {
+          throw new RangeError(`hostSeatId "${input.hostSeatId}" must refer to a human seat`);
+        }
+        hostSeatId = requested.id;
+      } else {
+        hostSeatId = humanSeats[0]!.id;
       }
     }
 
     const state = createGame({ seed, config, players });
     assertStateInvariants(state);
     const now = this.nowFn();
-    const humanCount = [...seatMetaMap.values()].filter((s) => s.kind === 'human').length;
+    const humanCount = humanSeats.length;
+
+    const seatTokens = new Map<PlayerId, string>();
+    const seatLastSeenMs = new Map<PlayerId, number>();
+    const seatStreamCounts = new Map<PlayerId, number>();
+    let hostToken: string | null = null;
+
+    if (mode === 'multiplayer' && hostSeatId !== null) {
+      const hostMeta = seatMetaMap.get(hostSeatId)!;
+      seatMetaMap.set(hostSeatId, { ...hostMeta, claimed: true });
+      hostToken = this.tokenGenerator();
+      seatTokens.set(hostSeatId, hostToken);
+      seatLastSeenMs.set(hostSeatId, now);
+      seatStreamCounts.set(hostSeatId, 0);
+    }
+
+    const roomCode = mode === 'multiplayer' ? this.allocateUniqueRoomCode() : null;
 
     const session: InternalWebSession = {
       gameId,
+      mode,
+      roomCode,
       createdAtMs: now,
-      hotseatPrivacy: input.hotseatPrivacy ?? humanCount > 1,
+      hotseatPrivacy:
+        mode === 'multiplayer' ? false : (input.hotseatPrivacy ?? humanCount > 1),
       state,
       seats: seatMetaMap,
+      seatTokens,
+      seatLastSeenMs,
+      seatStreamCounts,
       botRngs,
       botActedKeys: new Set<string>(),
       decreeStageClosedYear: 0,
@@ -392,15 +590,279 @@ export class WebSessionStore {
       pauseBeganAtMs: null,
       chatLog: [],
       nextChatId: 1,
+      revision: 1,
     };
 
     this.sessions.set(gameId, session);
-    const firstHuman = players.find((p) => seatMetaMap.get(p.id)!.kind === 'human');
+    if (roomCode !== null) {
+      this.roomCodeToGameId.set(roomCode, gameId);
+    }
+
+    const defaultViewerId = hostSeatId ?? humanSeats[0]?.id ?? players[0]!.id;
     return {
       gameId,
-      seats: state.playerOrder.map((pid) => seatMetaMap.get(pid)!),
-      defaultViewerId: firstHuman?.id ?? players[0]!.id,
+      mode,
+      roomCode,
+      seats: this.buildPublicSeatList(session),
+      defaultViewerId,
+      hostSeatId,
+      seatToken: hostToken,
     };
+  }
+
+  /**
+   * Claims an open human seat in a multiplayer room and issues a private cryptographic seatToken
+   * exclusively to the joining client. Never reveals or overwrites existing occupants' tokens.
+   */
+  joinRoom(
+    roomCodeOrGameId: string,
+    input?: { readonly seatId?: PlayerId; readonly playerName?: string },
+  ): {
+    readonly gameId: string;
+    readonly roomCode: string;
+    readonly seatId: PlayerId;
+    readonly seatToken: string;
+    readonly view: WebViewerPayload;
+  } {
+    const session = this.resolveRoomSession(roomCodeOrGameId);
+    this.syncTimeline(session);
+    if (session.mode !== 'multiplayer' || session.roomCode === null) {
+      throw new WebAccessError(
+        'NOT_A_MULTIPLAYER_ROOM',
+        `Session "${session.gameId}" is a local hotseat table and cannot be joined as a multiplayer room`,
+        400,
+      );
+    }
+
+    let targetSeat: WebSeatMeta | undefined;
+    if (typeof input?.seatId === 'string' && input.seatId.trim().length > 0) {
+      const requestedId = input.seatId.trim();
+      const seat = session.seats.get(requestedId);
+      if (!seat) {
+        throw new RangeError(`Unknown seat "${requestedId}" in room "${session.roomCode}"`);
+      }
+      if (seat.kind !== 'human') {
+        throw new WebAccessError(
+          'SEAT_IS_BOT',
+          `Seat "${requestedId}" is controlled by a bot and cannot be claimed`,
+          400,
+        );
+      }
+      if (seat.claimed) {
+        throw new WebAccessError(
+          'SEAT_ALREADY_CLAIMED',
+          `Seat "${requestedId}" is already claimed; use rejoin with your seat token`,
+          409,
+        );
+      }
+      targetSeat = seat;
+    } else {
+      for (const pid of session.state.playerOrder) {
+        const seat = session.seats.get(pid)!;
+        if (seat.kind === 'human' && !seat.claimed) {
+          targetSeat = seat;
+          break;
+        }
+      }
+      if (!targetSeat) {
+        throw new WebAccessError(
+          'ROOM_FULL',
+          `All human seats in room "${session.roomCode}" are already claimed`,
+          409,
+        );
+      }
+    }
+
+    const cleanName =
+      typeof input?.playerName === 'string' && input.playerName.trim().length > 0
+        ? input.playerName.trim().slice(0, 32)
+        : targetSeat.name;
+    const token = this.tokenGenerator();
+    const now = this.nowFn();
+
+    session.seats.set(targetSeat.id, {
+      ...targetSeat,
+      name: cleanName,
+      claimed: true,
+    });
+    session.seatTokens.set(targetSeat.id, token);
+    session.seatLastSeenMs.set(targetSeat.id, now);
+    session.seatStreamCounts.set(targetSeat.id, 0);
+    this.markChanged(session);
+
+    return {
+      gameId: session.gameId,
+      roomCode: session.roomCode,
+      seatId: targetSeat.id,
+      seatToken: token,
+      view: this.getViewerPayload(session.gameId, targetSeat.id, token),
+    };
+  }
+
+  /**
+   * Re-authenticates a returning multiplayer player using their private seatToken.
+   * Automatically dispatches authoritative `reconnect_player` if the seat was disconnected
+   * or under Wave 07F Adaptive takeover, preserving full deterministic replay.
+   */
+  rejoinSeat(
+    roomCodeOrGameId: string,
+    seatToken: string,
+  ): {
+    readonly gameId: string;
+    readonly roomCode: string | null;
+    readonly seatId: PlayerId;
+    readonly reconnected: boolean;
+    readonly view: WebViewerPayload;
+  } {
+    const session = this.resolveRoomSession(roomCodeOrGameId);
+    this.syncTimeline(session);
+    if (session.mode !== 'multiplayer') {
+      throw new WebAccessError(
+        'NOT_A_MULTIPLAYER_ROOM',
+        `Session "${session.gameId}" is not a multiplayer room`,
+        400,
+      );
+    }
+    const cleanToken = typeof seatToken === 'string' ? seatToken.trim() : '';
+    if (cleanToken.length === 0) {
+      throw new WebAccessError('SEAT_TOKEN_REQUIRED', 'seatToken is required to rejoin', 401);
+    }
+
+    let matchedSeatId: PlayerId | null = null;
+    for (const [pid, expectedToken] of session.seatTokens.entries()) {
+      if (tokensEqual(cleanToken, expectedToken)) {
+        matchedSeatId = pid;
+        break;
+      }
+    }
+    if (matchedSeatId === null) {
+      throw new WebAccessError('INVALID_SEAT_TOKEN', 'Invalid or unrecognized seat token', 403);
+    }
+
+    session.seatLastSeenMs.set(matchedSeatId, this.nowFn());
+    const player = getOwnValue(session.state.players, matchedSeatId)!;
+    let reconnected = false;
+    if (player.connectionStatus !== 'connected' && session.state.phase !== 'game_over') {
+      const res = applyCommand(session.state, {
+        type: 'reconnect_player',
+        playerId: matchedSeatId,
+      });
+      if (res.ok) {
+        assertStateInvariants(res.state);
+        session.state = res.state;
+        reconnected = true;
+        this.markChanged(session);
+      }
+    }
+
+    return {
+      gameId: session.gameId,
+      roomCode: session.roomCode,
+      seatId: matchedSeatId,
+      reconnected,
+      view: this.getViewerPayload(session.gameId, matchedSeatId, cleanToken),
+    };
+  }
+
+  recordHeartbeat(
+    gameId: string,
+    viewerId: PlayerId,
+    seatToken?: string,
+  ): {
+    readonly gameId: string;
+    readonly viewerId: PlayerId;
+    readonly revision: number;
+    readonly serverTimeMs: number;
+    readonly connectionStatus: PlayerConnectionStatus;
+  } {
+    const session = this.requireSession(gameId);
+    this.assertViewerAllowed(session, viewerId, seatToken);
+    this.syncTimeline(session);
+    const p = getOwnValue(session.state.players, viewerId)!;
+    return {
+      gameId: session.gameId,
+      viewerId,
+      revision: session.revision,
+      serverTimeMs: this.nowFn(),
+      connectionStatus: p.connectionStatus,
+    };
+  }
+
+  registerSseStream(
+    gameId: string,
+    viewerId: PlayerId,
+    seatToken?: string,
+  ): () => void {
+    const session = this.requireSession(gameId);
+    this.syncTimeline(session);
+    this.assertViewerAllowed(session, viewerId, seatToken);
+    const cur = session.seatStreamCounts.get(viewerId) ?? 0;
+    session.seatStreamCounts.set(viewerId, cur + 1);
+    session.seatLastSeenMs.set(viewerId, this.nowFn());
+    let closed = false;
+    return () => {
+      if (closed) return;
+      closed = true;
+      const nextCount = Math.max(0, (session.seatStreamCounts.get(viewerId) ?? 1) - 1);
+      session.seatStreamCounts.set(viewerId, nextCount);
+      session.seatLastSeenMs.set(viewerId, this.nowFn());
+    };
+  }
+
+  checkMultiplayerHeartbeats(
+    gameId?: string,
+  ): readonly { readonly gameId: string; readonly playerId: PlayerId }[] {
+    const targets =
+      gameId !== undefined ? [this.requireSession(gameId)] : [...this.sessions.values()];
+    const disconnected: Array<{ readonly gameId: string; readonly playerId: PlayerId }> = [];
+    for (const session of targets) {
+      const list = this.checkSessionHeartbeats(session);
+      disconnected.push(...list);
+    }
+    return disconnected;
+  }
+
+  private checkSessionHeartbeats(
+    session: InternalWebSession,
+  ): readonly { readonly gameId: string; readonly playerId: PlayerId }[] {
+    if (
+      session.mode !== 'multiplayer' ||
+      this.multiplayerDisconnectGraceMs === null ||
+      session.paused ||
+      session.state.phase === 'game_over'
+    ) {
+      return [];
+    }
+    const now = this.nowFn();
+    const disconnected: Array<{ readonly gameId: string; readonly playerId: PlayerId }> = [];
+    for (const pid of session.state.playerOrder) {
+      const seat = session.seats.get(pid);
+      const player = getOwnValue(session.state.players, pid);
+      if (!seat || !player || seat.kind !== 'human' || !seat.claimed) continue;
+      if (player.connectionStatus !== 'connected') continue;
+      const activeStreams = session.seatStreamCounts.get(pid) ?? 0;
+      if (activeStreams > 0) {
+        session.seatLastSeenMs.set(pid, now);
+        continue;
+      }
+      const lastSeen = session.seatLastSeenMs.get(pid) ?? session.createdAtMs;
+      if (now - lastSeen >= this.multiplayerDisconnectGraceMs) {
+        const res = applyCommand(session.state, {
+          type: 'disconnect_player',
+          playerId: pid,
+        });
+        if (res.ok) {
+          assertStateInvariants(res.state);
+          session.state = res.state;
+          session.seats.set(pid, { ...seat, ready: false });
+          disconnected.push({ gameId: session.gameId, playerId: pid });
+        }
+      }
+    }
+    if (disconnected.length > 0) {
+      this.markChanged(session);
+    }
+    return disconnected;
   }
 
   private requireSession(gameId: string): InternalWebSession {
@@ -412,16 +874,49 @@ export class WebSessionStore {
   }
 
   /**
-   * Public access guard so HTTP endpoints (such as /step-bots and /advance) can reject
-   * restricted bot viewerIds or unknown viewers BEFORE mutating session state (W6-R8).
+   * Public access guard so HTTP endpoints (such as /step-bots, /advance, /events) can reject
+   * restricted bot viewerIds, unknown viewers, or missing/mismatched multiplayer seat tokens
+   * BEFORE mutating session state (W6-R8 / Wave 08 seat authentication).
    */
-  assertViewerAccess(gameId: string, viewerId: PlayerId): void {
+  assertViewerAccess(gameId: string, viewerId: PlayerId, seatToken?: string): void {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
-    this.assertViewerAllowed(session, viewerId);
+    this.assertViewerAllowed(session, viewerId, seatToken);
   }
 
-  private assertViewerAllowed(session: InternalWebSession, viewerId: PlayerId): void {
+  /**
+   * Validates room-level access when a route requires an authenticated multiplayer participant
+   * (for example, post-game replay export or unattributed room control in multiplayer mode).
+   */
+  isMultiplayerSession(gameId: string): boolean {
+    return this.requireSession(gameId).mode === 'multiplayer';
+  }
+
+  private assertAnyClaimedSeatToken(session: InternalWebSession, seatToken?: string): void {
+    if (session.mode !== 'multiplayer') return;
+    const clean = typeof seatToken === 'string' ? seatToken.trim() : '';
+    if (clean.length === 0) {
+      throw new WebAccessError(
+        'SEAT_TOKEN_REQUIRED',
+        'A valid multiplayer seat token is required for this room',
+        401,
+      );
+    }
+    for (const expected of session.seatTokens.values()) {
+      if (tokensEqual(clean, expected)) return;
+    }
+    throw new WebAccessError(
+      'SEAT_TOKEN_MISMATCH',
+      'Supplied seat token is not authorized for this multiplayer room',
+      403,
+    );
+  }
+
+  private assertViewerAllowed(
+    session: InternalWebSession,
+    viewerId: PlayerId,
+    seatToken?: string,
+  ): void {
     const seat = session.seats.get(viewerId);
     if (!seat || !getOwnValue(session.state.players, viewerId)) {
       throw new RangeError(`Unknown viewer "${viewerId}" in game "${session.gameId}"`);
@@ -434,6 +929,37 @@ export class WebSessionStore {
         `Bot seat "${viewerId}" private desk is hidden while the game is in progress`,
         403,
       );
+    }
+    if (session.mode === 'multiplayer') {
+      if (seat.kind === 'bot') {
+        // Even at game_over, require a claimed human participant token in multiplayer mode.
+        this.assertAnyClaimedSeatToken(session, seatToken);
+        return;
+      }
+      if (!seat.claimed) {
+        throw new WebAccessError(
+          'SEAT_UNCLAIMED',
+          `Seat "${viewerId}" has not been claimed yet in room "${session.roomCode ?? session.gameId}"`,
+          403,
+        );
+      }
+      const cleanToken = typeof seatToken === 'string' ? seatToken.trim() : '';
+      if (cleanToken.length === 0) {
+        throw new WebAccessError(
+          'SEAT_TOKEN_REQUIRED',
+          `Multiplayer seat "${viewerId}" requires a valid X-Seat-Token`,
+          401,
+        );
+      }
+      const expected = session.seatTokens.get(viewerId);
+      if (!expected || !tokensEqual(cleanToken, expected)) {
+        throw new WebAccessError(
+          'SEAT_TOKEN_MISMATCH',
+          `Seat token does not authorize access to "${viewerId}"`,
+          403,
+        );
+      }
+      session.seatLastSeenMs.set(viewerId, this.nowFn());
     }
   }
 
@@ -789,6 +1315,9 @@ export class WebSessionStore {
       return;
     }
 
+    this.checkSessionHeartbeats(session);
+    let mutated = false;
+
     for (let guard = 0; guard < 16; guard++) {
       const elapsedMs = this.getEffectiveElapsedMs(session);
       const { stage } = getStageAndDuration(session);
@@ -804,6 +1333,7 @@ export class WebSessionStore {
         if (!res.ok) break;
         assertStateInvariants(res.state);
         session.state = res.state;
+        mutated = true;
         this.clearReadyFlags(session);
         this.advanceStageAnchorByMs(session, DRAFT_TURN_MS);
         continue;
@@ -820,6 +1350,7 @@ export class WebSessionStore {
         if (!res.ok) break;
         assertStateInvariants(res.state);
         session.state = res.state;
+        mutated = true;
         this.clearReadyFlags(session);
         this.advanceStageAnchorByMs(session, ROLE_DRAFT_TURN_MS);
         continue;
@@ -827,7 +1358,7 @@ export class WebSessionStore {
 
       if (stage === 'year0_objective_draft') {
         if (elapsedMs < OBJECTIVE_DRAFT_MS) break;
-        this.stepBotObjectiveDraft(session);
+        if (this.stepBotObjectiveDraft(session) > 0) mutated = true;
         for (const pid of session.state.playerOrder) {
           if (session.state.phase !== 'year0_objective_draft') break;
           const p = getOwnValue(session.state.players, pid);
@@ -839,6 +1370,7 @@ export class WebSessionStore {
             if (res.ok) {
               assertStateInvariants(res.state);
               session.state = res.state;
+              mutated = true;
             }
           }
         }
@@ -854,6 +1386,7 @@ export class WebSessionStore {
         if (!res.ok) break;
         assertStateInvariants(res.state);
         session.state = res.state;
+        mutated = true;
         this.clearReadyFlags(session);
         this.advanceStageAnchorByMs(session, ELECTION_WINDOW_MS);
         continue;
@@ -863,6 +1396,7 @@ export class WebSessionStore {
         if (elapsedMs < DECREE_WINDOW_MS) break;
         this.stepBotMayorDecrees(session);
         session.decreeStageClosedYear = session.state.year;
+        mutated = true;
         this.clearReadyFlags(session);
         // Enter Phase 2 at the exact end of the 30s decree stage without skipping negotiation.
         this.advanceStageAnchorByMs(session, DECREE_WINDOW_MS);
@@ -876,6 +1410,7 @@ export class WebSessionStore {
         if (!res.ok) break;
         assertStateInvariants(res.state);
         session.state = res.state;
+        mutated = true;
         this.clearReadyFlags(session);
         // Do NOT reset stageStartedAtMs: veto closes inside the single 120s Phase 2 clock (W6-R3g).
         continue;
@@ -888,6 +1423,7 @@ export class WebSessionStore {
         if (!res.ok) break;
         assertStateInvariants(res.state);
         session.state = res.state;
+        mutated = true;
         this.clearReadyFlags(session);
         // Do NOT reset stageStartedAtMs: liquidation closes at 90s inside the 120s Phase 2 clock,
         // releasing losing holds for the remaining 30 seconds of negotiation.
@@ -896,6 +1432,10 @@ export class WebSessionStore {
 
       // phase2_negotiation (locks commands at >= 120s for settlement), phase3_complete, game_over
       break;
+    }
+
+    if (mutated) {
+      this.markChanged(session);
     }
   }
 
@@ -919,10 +1459,10 @@ export class WebSessionStore {
    * Returns strictly sanitized PublicState + viewer's PlayerPrivateState + visible chat only.
    * Never exposes ServerState, unrevealed seed, rngState, rival cash, or third-party private offers.
    */
-  getViewerPayload(gameId: string, viewerId: PlayerId): WebViewerPayload {
+  getViewerPayload(gameId: string, viewerId: PlayerId, seatToken?: string): WebViewerPayload {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
-    this.assertViewerAllowed(session, viewerId);
+    this.assertViewerAllowed(session, viewerId, seatToken);
 
     const publicState = buildPublicState(session.state);
     const privateState = buildPlayerPrivateState(session.state, viewerId);
@@ -933,10 +1473,13 @@ export class WebSessionStore {
 
     return {
       gameId: session.gameId,
+      roomCode: session.roomCode,
+      mode: session.mode,
+      revision: session.revision,
       viewerId,
       hotseatPrivacy: session.hotseatPrivacy,
       replayAvailable: session.state.phase === 'game_over',
-      seats: session.state.playerOrder.map((pid) => session.seats.get(pid)!),
+      seats: this.buildPublicSeatList(session),
       clock: this.computeClock(session),
       viewerMaxDebt,
       publicState,
@@ -953,10 +1496,11 @@ export class WebSessionStore {
     gameId: string,
     viewerId: PlayerId,
     candidateCommand: GameCommand | readonly GameCommand[],
+    seatToken?: string,
   ): ActionPreviewResult {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
-    this.assertViewerAllowed(session, viewerId);
+    this.assertViewerAllowed(session, viewerId, seatToken);
     const pub = buildPublicState(session.state);
     const priv = buildPlayerPrivateState(session.state, viewerId);
     return previewActions(pub, priv, candidateCommand);
@@ -1008,6 +1552,7 @@ export class WebSessionStore {
     gameId: string,
     viewerId: PlayerId,
     command: GameCommand,
+    seatToken?: string,
   ):
     | { readonly ok: true; readonly payload: WebViewerPayload }
     | { readonly ok: false; readonly error: CommandError } {
@@ -1020,8 +1565,8 @@ export class WebSessionStore {
         error: { code: 'UNKNOWN_PLAYER', message: `Unknown viewer "${viewerId}"` },
       };
     }
-    // W6-R8: Reject restricted bot seat actions BEFORE applying any command to session state!
-    this.assertViewerAllowed(session, viewerId);
+    // W6-R8 / Wave 08: Reject restricted bot seats or mismatched seat tokens BEFORE applying any command!
+    this.assertViewerAllowed(session, viewerId, seatToken);
 
     const actor = getCommandActorId(command);
     if (actor === null) {
@@ -1133,24 +1678,34 @@ export class WebSessionStore {
     } else if (this.hasNewPublicMotionForHumans(session, motionsBefore)) {
       this.clearReadyFlags(session);
     }
-    return { ok: true, payload: this.getViewerPayload(gameId, viewerId) };
+    this.markChanged(session);
+    return { ok: true, payload: this.getViewerPayload(gameId, viewerId, seatToken) };
   }
 
   /**
-   * Wave 07F reproducible local disconnect/reconnect controller: dispatches authoritative
+   * Wave 07F / Wave 08 disconnect/reconnect controller: dispatches authoritative
    * disconnect_player / reconnect_player into the engine commandLog for deterministic replay.
+   * In multiplayer mode, a player may only toggle their own authenticated seat.
    */
   setPlayerConnection(
     gameId: string,
     viewerId: PlayerId,
     targetPlayerId: PlayerId,
     action: 'disconnect' | 'reconnect',
+    seatToken?: string,
   ):
     | { readonly ok: true; readonly payload: WebViewerPayload }
     | { readonly ok: false; readonly error: CommandError } {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
-    this.assertViewerAllowed(session, viewerId);
+    this.assertViewerAllowed(session, viewerId, seatToken);
+    if (session.mode === 'multiplayer' && targetPlayerId !== viewerId) {
+      throw new WebAccessError(
+        'CROSS_SEAT_CONNECTION_FORBIDDEN',
+        `In multiplayer mode, "${viewerId}" cannot change connection status of "${targetPlayerId}"`,
+        403,
+      );
+    }
     const targetSeat = session.seats.get(targetPlayerId);
     if (!targetSeat || !getOwnValue(session.state.players, targetPlayerId)) {
       return {
@@ -1176,17 +1731,19 @@ export class WebSessionStore {
     assertStateInvariants(res.state);
     session.state = res.state;
     session.seats.set(targetPlayerId, { ...targetSeat, ready: false });
-    return { ok: true, payload: this.getViewerPayload(gameId, viewerId) };
+    this.markChanged(session);
+    return { ok: true, payload: this.getViewerPayload(gameId, viewerId, seatToken) };
   }
 
   setReady(
     gameId: string,
     viewerId: PlayerId,
     ready: boolean,
+    seatToken?: string,
   ): { readonly ok: true; readonly allHumansReady: boolean; readonly payload: WebViewerPayload } {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
-    this.assertViewerAllowed(session, viewerId);
+    this.assertViewerAllowed(session, viewerId, seatToken);
     const meta = session.seats.get(viewerId)!;
     const p = getOwnValue(session.state.players, viewerId)!;
     if (p.connectionStatus !== 'connected') {
@@ -1199,17 +1756,18 @@ export class WebSessionStore {
     session.seats.set(viewerId, { ...meta, ready: Boolean(ready) });
     const humans = this.getConnectedHumanSeats(session);
     const allHumansReady = humans.length > 0 && humans.every((s) => s.ready);
+    this.markChanged(session);
     return {
       ok: true,
       allHumansReady,
-      payload: this.getViewerPayload(gameId, viewerId),
+      payload: this.getViewerPayload(gameId, viewerId, seatToken),
     };
   }
 
-  togglePause(gameId: string, viewerId: PlayerId): WebViewerPayload {
+  togglePause(gameId: string, viewerId: PlayerId, seatToken?: string): WebViewerPayload {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
-    this.assertViewerAllowed(session, viewerId);
+    this.assertViewerAllowed(session, viewerId, seatToken);
     const now = this.nowFn();
     if (!session.paused) {
       session.paused = true;
@@ -1221,7 +1779,8 @@ export class WebSessionStore {
       session.paused = false;
       session.pauseBeganAtMs = null;
     }
-    return this.getViewerPayload(gameId, viewerId);
+    this.markChanged(session);
+    return this.getViewerPayload(gameId, viewerId, seatToken);
   }
 
   postChat(
@@ -1229,10 +1788,11 @@ export class WebSessionStore {
     senderId: PlayerId,
     text: string,
     recipientId?: PlayerId | null,
+    seatToken?: string,
   ): WebViewerPayload {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
-    this.assertViewerAllowed(session, senderId);
+    this.assertViewerAllowed(session, senderId, seatToken);
     const cleanText = text.trim().slice(0, 400);
     if (cleanText.length === 0) {
       throw new RangeError('Chat message cannot be empty');
@@ -1253,7 +1813,8 @@ export class WebSessionStore {
       text: cleanText,
       timestampMs: this.nowFn(),
     });
-    return this.getViewerPayload(gameId, senderId);
+    this.markChanged(session);
+    return this.getViewerPayload(gameId, senderId, seatToken);
   }
 
   /**
@@ -1266,6 +1827,17 @@ export class WebSessionStore {
   } {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
+    const out = this.stepBotsInternal(session);
+    if (out.actionsExecuted > 0) {
+      this.markChanged(session);
+    }
+    return out;
+  }
+
+  private stepBotsInternal(session: InternalWebSession): {
+    readonly actionsExecuted: number;
+    readonly stage: WebPhaseClock['stage'];
+  } {
     let executed = 0;
 
     const { stage } = getStageAndDuration(session);
@@ -1377,7 +1949,23 @@ export class WebSessionStore {
     | { readonly ok: false; readonly error: CommandError } {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
+    const res = this.advanceStageInternal(session, options);
+    if (res.ok) {
+      this.markChanged(session);
+    }
+    return res;
+  }
 
+  private advanceStageInternal(
+    session: InternalWebSession,
+    options?: { readonly force?: boolean },
+  ):
+    | {
+        readonly ok: true;
+        readonly executedCommand: string;
+        readonly stage: WebPhaseClock['stage'];
+      }
+    | { readonly ok: false; readonly error: CommandError } {
     const force = options?.force === true;
     const { stage } = getStageAndDuration(session);
     const elapsedMs = this.getEffectiveElapsedMs(session);
@@ -1396,7 +1984,7 @@ export class WebSessionStore {
       const activeSeat = session.seats.get(activePid)!;
       const activePlayer = getOwnValue(session.state.players, activePid)!;
       if (this.getEffectiveBotStrategy(session, activePid) !== null) {
-        this.stepBots(gameId);
+        this.stepBotsInternal(session);
         return {
           ok: true,
           executedCommand: 'year0_draft_land',
@@ -1438,7 +2026,7 @@ export class WebSessionStore {
       const activeSeat = session.seats.get(activePid)!;
       const activePlayer = getOwnValue(session.state.players, activePid)!;
       if (this.getEffectiveBotStrategy(session, activePid) !== null) {
-        this.stepBots(gameId);
+        this.stepBotsInternal(session);
         return {
           ok: true,
           executedCommand: 'year0_select_role',
@@ -1703,7 +2291,7 @@ export class WebSessionStore {
    */
   exportAndVerifyReplay(
     gameId: string,
-    options?: { readonly allowInProgress?: boolean },
+    options?: { readonly allowInProgress?: boolean; readonly seatToken?: string },
   ): {
     readonly bundle: ReplayBundle;
     readonly bundleJson: string;
@@ -1713,6 +2301,9 @@ export class WebSessionStore {
   } {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
+    if (options?.allowInProgress !== true) {
+      this.assertAnyClaimedSeatToken(session, options?.seatToken);
+    }
     if (session.state.phase !== 'game_over' && options?.allowInProgress !== true) {
       throw new WebAccessError(
         'REPLAY_UNAVAILABLE_IN_PROGRESS',
@@ -1756,6 +2347,8 @@ export class WebSessionStore {
         kind: 'human',
         botStrategy: null,
         ready: false,
+        claimed: true,
+        connectionStatus: p.connectionStatus,
       });
     }
     const now = this.nowFn();
@@ -1773,10 +2366,15 @@ export class WebSessionStore {
 
     this.sessions.set(gameId, {
       gameId,
+      mode: 'hotseat',
+      roomCode: null,
       createdAtMs: now,
       hotseatPrivacy: true,
       state,
       seats: seatMetaMap,
+      seatTokens: new Map(),
+      seatLastSeenMs: new Map(),
+      seatStreamCounts: new Map(),
       botRngs: new Map(),
       botActedKeys: new Set(),
       decreeStageClosedYear: shouldOpenDecreeStage ? state.year - 1 : state.year,
@@ -1786,6 +2384,7 @@ export class WebSessionStore {
       pauseBeganAtMs: now,
       chatLog: [],
       nextChatId: 1,
+      revision: 1,
     });
     return {
       gameId,

@@ -4,6 +4,7 @@ import type {
   AntitrustRevenueBasis,
   BuildingConfig,
   BuildingType,
+  CeoDelegationSuccessionMode,
   CornerConfig,
   CornerId,
   CreditCheckMode,
@@ -18,13 +19,45 @@ import type {
 export const WAVE01_CONFIG_SCHEMA_VERSION = '1.0.0';
 export const SUPPORTED_CONFIG_SCHEMA_VERSION = '1.1.0';
 export const WAVE07_CONFIG_SCHEMA_VERSION = '1.2.0';
+export const WAVE08_CONFIG_SCHEMA_VERSION = '1.3.0';
 
 export function usesWave07Year0Setup(config: Pick<GameConfig, 'schemaVersion'>): boolean {
-  return config.schemaVersion === WAVE07_CONFIG_SCHEMA_VERSION;
+  return (
+    config.schemaVersion === WAVE07_CONFIG_SCHEMA_VERSION ||
+    config.schemaVersion === WAVE08_CONFIG_SCHEMA_VERSION
+  );
+}
+
+/**
+ * Resolves the effective CEO delegation succession mode for a bound GameConfig.
+ * Project-owner-approved Wave 08 Option A (`auto_terminate`) is the default for
+ * schemaVersion 1.3.0 (`buildWave08Config`), while previously accepted Wave 01–07
+ * schemas (`1.0.0`, `1.1.0`, `1.2.0`) default to `preserve` unless explicitly overridden
+ * via `rules.ceoDelegationOnOwnerChange`.
+ */
+export function getCeoDelegationSuccessionMode(
+  config: Pick<GameConfig, 'schemaVersion' | 'rules'>,
+): CeoDelegationSuccessionMode {
+  if (config.rules.ceoDelegationOnOwnerChange !== undefined) {
+    return config.rules.ceoDelegationOnOwnerChange;
+  }
+  return config.schemaVersion === WAVE08_CONFIG_SCHEMA_VERSION
+    ? 'auto_terminate'
+    : 'preserve';
+}
+
+export function shouldAutoTerminateCeoDelegation(
+  config: Pick<GameConfig, 'schemaVersion' | 'rules'>,
+): boolean {
+  return getCeoDelegationSuccessionMode(config) === 'auto_terminate';
 }
 
 const VALID_CREDIT_MODES: readonly CreditCheckMode[] = ['both_ends', 'start_only'];
 const VALID_ANTITRUST_BASES: readonly AntitrustRevenueBasis[] = ['post_fee', 'pre_fee'];
+const VALID_CEO_SUCCESSION_MODES: readonly CeoDelegationSuccessionMode[] = [
+  'auto_terminate',
+  'preserve',
+];
 const VALID_CORNER_IDS: readonly CornerId[] = [
   'central_bank',
   'city_hall',
@@ -286,6 +319,14 @@ function validateWave01ConfigCore(
   const gddVersion = expectNonEmptyString(root.gddVersion, 'gddVersion');
 
   const rulesRaw = expectRecord(root.rules, 'rules');
+  const ceoDelegationOnOwnerChange =
+    rulesRaw.ceoDelegationOnOwnerChange !== undefined
+      ? expectOneOf(
+          rulesRaw.ceoDelegationOnOwnerChange,
+          VALID_CEO_SUCCESSION_MODES,
+          'rules.ceoDelegationOnOwnerChange',
+        )
+      : undefined;
   const rules = {
     creditCheckMode: expectOneOf(
       rulesRaw.creditCheckMode,
@@ -301,6 +342,7 @@ function validateWave01ConfigCore(
       rulesRaw.antitrustIncludeHubs,
       'rules.antitrustIncludeHubs',
     ),
+    ...(ceoDelegationOnOwnerChange !== undefined ? { ceoDelegationOnOwnerChange } : {}),
   };
 
   const modulesRaw = expectRecord(root.modules, 'modules');
@@ -600,6 +642,7 @@ export function validateConfig(raw: unknown): GameConfig {
   const { root, core } = validateWave01ConfigCore(raw, [
     SUPPORTED_CONFIG_SCHEMA_VERSION,
     WAVE07_CONFIG_SCHEMA_VERSION,
+    WAVE08_CONFIG_SCHEMA_VERSION,
   ]);
 
   const macroRaw = expectRecord(root.macro, 'macro');
@@ -672,6 +715,33 @@ export function buildWave07Config(overrides?: {
   raw.schemaVersion = WAVE07_CONFIG_SCHEMA_VERSION;
   raw.rules = {
     ...DEFAULT_CONFIG.rules,
+    ...(overrides?.rules ?? {}),
+  };
+  raw.modules = {
+    rolesEnabled: true,
+    objectivesEnabled: true,
+    politicsEnabled: true,
+    insuranceEnabled: true,
+    eventsEnabled: true,
+    ...(overrides?.modules ?? {}),
+  };
+  return deepFreeze(validateConfig(raw));
+}
+
+/**
+ * Builds a validated Wave 08 complete-ruleset GameConfig (schemaVersion "1.3.0") preserving
+ * all GDD v2.2.1 parameters and prototype defaults while enabling the project-owner-approved
+ * Option A rule clarification (automatic CEO delegation termination on `ownerCEO` change).
+ */
+export function buildWave08Config(overrides?: {
+  readonly rules?: Partial<GameConfig['rules']>;
+  readonly modules?: Partial<GameConfig['modules']>;
+}): GameConfig {
+  const raw = JSON.parse(JSON.stringify(DEFAULT_CONFIG)) as Record<string, unknown>;
+  raw.schemaVersion = WAVE08_CONFIG_SCHEMA_VERSION;
+  raw.rules = {
+    ...DEFAULT_CONFIG.rules,
+    ceoDelegationOnOwnerChange: 'auto_terminate',
     ...(overrides?.rules ?? {}),
   };
   raw.modules = {

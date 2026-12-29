@@ -6,6 +6,14 @@ export type BuildingType = 'R' | 'I' | 'C' | 'P';
 export type MacroState = 'recovery' | 'boom' | 'overheat' | 'recession';
 export type CreditCheckMode = 'both_ends' | 'start_only';
 export type AntitrustRevenueBasis = 'post_fee' | 'pre_fee';
+export type CeoDelegationSuccessionMode = 'auto_terminate' | 'preserve';
+export type OwnerCeoChangeCause =
+  | 'direct_trade'
+  | 'construction_dilution'
+  | 'bank_liquidation_auction'
+  | 'antitrust_forced_sale'
+  | 'p2p_foreclosure'
+  | 'step10b_liquidation';
 
 export type RoleId =
   | 'banker'
@@ -153,6 +161,7 @@ export interface GameConfig {
     readonly creditCheckMode: CreditCheckMode;
     readonly antitrustRevenueBasis: AntitrustRevenueBasis;
     readonly antitrustIncludeHubs: boolean;
+    readonly ceoDelegationOnOwnerChange?: CeoDelegationSuccessionMode;
   };
   readonly modules: {
     readonly rolesEnabled: boolean;

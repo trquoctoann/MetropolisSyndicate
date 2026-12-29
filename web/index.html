@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Metropolis Syndicate · Wave 07 Complete Gameplay Prototype</title>
+    <title>Metropolis Syndicate · Wave 08 Multiplayer &amp; Complete Ruleset</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -12,12 +12,13 @@
       <section id="setup-view" class="setup-shell">
         <header class="setup-header">
           <div>
-            <span class="eyebrow">GDD v2.2.1 · Wave 07 Complete Prototype</span>
+            <span class="eyebrow">GDD v2.2.1 · Wave 08 Complete Multiplayer &amp; Release Edition</span>
             <h1>Metropolis Syndicate</h1>
             <p class="subtitle">
-              4–6 player strategic city-building &amp; bilateral negotiation table with asymmetric roles,
-              secret objectives, annual economic events, P2P loans, priority supply chains, CEO delegation,
-              political pledges, Adaptive takeover, conditional portfolio forecasts, and deterministic replays.
+              4–6 player strategic city-building &amp; bilateral negotiation table supporting Local Hotseat
+              and authenticated Multiplayer Rooms (room codes, per-seat tokens, live SSE sync), asymmetric
+              roles, secret objectives, annual economic events, P2P loans, priority supply chains,
+              Option A CEO delegation succession, political pledges, Adaptive takeover, and deterministic replays.
             </p>
           </div>
           <div class="setup-header-actions">
@@ -40,12 +41,29 @@
 
             <div class="form-row-2">
               <label class="field">
-                <span>Deterministic Seed</span>
-                <input id="setup-seed" type="text" value="wave06-playtest-01" />
+                <span>Table Mode</span>
+                <select id="setup-session-mode">
+                  <option value="hotseat" selected>Local Hotseat (shared device)</option>
+                  <option value="multiplayer">Multiplayer Room (room code + seat tokens + live SSE)</option>
+                </select>
               </label>
+              <label class="field">
+                <span>Deterministic Seed</span>
+                <input id="setup-seed" type="text" value="wave08-playtest-01" />
+              </label>
+            </div>
+
+            <div class="form-row-2">
               <label class="field checkbox-field">
                 <input id="setup-hotseat-privacy" type="checkbox" checked />
-                <span>Hotseat Privacy Curtain (hide private desk when switching human seats)</span>
+                <span>Hotseat Privacy Curtain (hide private desk when switching human seats in Local Hotseat)</span>
+              </label>
+              <label class="field">
+                <span>CEO Delegation on Control Change</span>
+                <select id="setup-ceo-succession">
+                  <option value="auto_terminate" selected>Option A · Auto-terminate on ownerCEO change (Wave 08)</option>
+                  <option value="preserve">Legacy Wave 07 · Preserve delegation on control change</option>
+                </select>
               </label>
             </div>
 
@@ -102,6 +120,36 @@
 
           <div class="card">
             <div class="card-head">
+              <h2>Join or Reconnect Multiplayer Room</h2>
+              <span class="mono-tag">Wave 08 · Token Auth</span>
+            </div>
+            <div class="mp-join-box">
+              <div class="form-row-2">
+                <label class="field">
+                  <span>Room Code (or Game ID)</span>
+                  <input id="join-room-code" type="text" maxlength="16" placeholder="e.g. 7K4P9Q" />
+                </label>
+                <label class="field">
+                  <span>Your Display Name (New Seat)</span>
+                  <input id="join-player-name" type="text" maxlength="32" placeholder="Optional name" />
+                </label>
+              </div>
+              <div class="btn-row" style="margin-top:0;margin-bottom:10px">
+                <button id="btn-join-room" class="btn btn-primary btn-sm" type="button">Join Open Seat</button>
+              </div>
+              <div class="form-row-2">
+                <label class="field">
+                  <span>Reconnect Seat Token</span>
+                  <input id="rejoin-seat-token" type="password" placeholder="Paste saved seat token" />
+                </label>
+                <div class="btn-row" style="align-items:flex-end;margin-top:0">
+                  <button id="btn-rejoin-room" class="btn btn-secondary btn-sm" type="button">Reconnect Seat</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+            <div class="card-head">
               <h2>Active Sessions</h2>
               <button id="btn-refresh-sessions" class="btn btn-ghost btn-sm" type="button">Refresh</button>
             </div>
@@ -129,6 +177,8 @@
             <button id="btn-back-lobby" class="btn btn-ghost btn-sm" type="button">Lobby</button>
             <div class="hud-badge-group">
               <span id="hud-game-id" class="mono-tag">game-0001</span>
+              <span id="hud-room-badge" class="room-pill hidden"></span>
+              <button id="btn-copy-seat-token" class="btn btn-ghost btn-sm hidden" type="button" title="Copy your private seat reconnect token">Copy Token</button>
               <span id="hud-year-phase" class="phase-pill">Year 0 · Land Draft</span>
               <span id="hud-macro-badge" class="macro-pill macro-recovery">Recovery</span>
               <span id="hud-event-badge" class="event-pill hidden"></span>

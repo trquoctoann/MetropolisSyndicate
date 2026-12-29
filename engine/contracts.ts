@@ -2,6 +2,7 @@ import { computePlayerMaxDebt } from './banking.ts';
 import {
   applyActingCeoChange,
   getEffectiveConstructionCost,
+  resolveOwnerCeoDelegationTransition,
   submitConstructionOrder,
 } from './construction.ts';
 import { isTileOwned } from './map.ts';
@@ -481,10 +482,6 @@ export function acceptDirectTrade(
   const previousOwnerCEO = tile.ownerCEO;
   const postSharesTile = buildPostTradeTile(tile, offer.sellerId, offer.buyerId, offer.shareAmount);
   const nextOwnerCEO = resolveOwnerCEO(postSharesTile, next.yearStartSnapshot, next.tieOrder);
-  const nextActingCandidate =
-    postSharesTile.ceoDelegation !== null
-      ? postSharesTile.ceoDelegation.hiredCeo
-      : nextOwnerCEO;
 
   next = updateTile(next, offer.tileIndex, () => ({
     ...postSharesTile,
@@ -569,11 +566,24 @@ export function acceptDirectTrade(
     entries.push(ownerCeoEntry.entry);
   }
 
+  // Option A (Wave 08): Auto-terminate active CEO delegation if ownerCEO actually changed.
+  const delRes = resolveOwnerCeoDelegationTransition(
+    next,
+    offer.tileIndex,
+    previousOwnerCEO,
+    nextOwnerCEO,
+    'phase2_direct_trade',
+    'direct_trade',
+    config,
+  );
+  next = delRes.state;
+  entries.push(...delRes.entries);
+
   // Update actingCEO (respecting buildContractLockedUntilStep2; cancels displaced ordinary orders).
   const actingRes = applyActingCeoChange(
     next,
     offer.tileIndex,
-    nextActingCandidate,
+    delRes.targetActingCeo,
     'phase2_direct_trade',
   );
   next = actingRes.state;

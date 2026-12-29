@@ -1,5 +1,8 @@
 import { getBankLiquidationLots, lockPhase2BankingAndInsurance } from './banking.ts';
-import { applyActingCeoChange } from './construction.ts';
+import {
+  applyActingCeoChange,
+  resolveOwnerCeoDelegationTransition,
+} from './construction.ts';
 import { computeTileBookValue, isTileOwned, recomputeAllAttractions } from './map.ts';
 import {
   addRational,
@@ -789,7 +792,6 @@ function settlePendingLiquidationAuctionsInternal(
     const prevOwnerCEO = currentTile.ownerCEO;
     const prevActingCEO = currentTile.actingCEO;
     let nextOwnerCEO: PlayerId | null = prevOwnerCEO;
-    let targetActingCEO: PlayerId | null = prevActingCEO;
 
     next = updateTile(next, tileIdx, (t) => {
       const mergedShares: Record<PlayerId, number> = { ...t.shares };
@@ -801,8 +803,6 @@ function settlePendingLiquidationAuctionsInternal(
         bankShares: t.bankShares - transferredShares,
       };
       nextOwnerCEO = resolveOwnerCEO(tentative, next.yearStartSnapshot, next.tieOrder);
-      targetActingCEO =
-        t.ceoDelegation !== null ? t.ceoDelegation.hiredCeo : nextOwnerCEO;
       return {
         ...tentative,
         ownerCEO: nextOwnerCEO,
@@ -828,6 +828,19 @@ function settlePendingLiquidationAuctionsInternal(
     });
     next = wonLiqEntry.state;
     entries.push(wonLiqEntry.entry);
+
+    const delRes = resolveOwnerCeoDelegationTransition(
+      next,
+      tileIdx,
+      prevOwnerCEO,
+      nextOwnerCEO,
+      'phase2_liquidation_auction',
+      'bank_liquidation_auction',
+      config,
+    );
+    next = delRes.state;
+    entries.push(...delRes.entries);
+    const targetActingCEO = delRes.targetActingCeo;
 
     if (targetActingCEO !== prevActingCEO) {
       const actingChanged = applyActingCeoChange(
@@ -945,7 +958,6 @@ function settlePendingLiquidationAuctionsInternal(
     const prevOwnerCEO = currentTile.ownerCEO;
     const prevActingCEO = currentTile.actingCEO;
     let nextOwnerCEO: PlayerId | null = prevOwnerCEO;
-    let targetActingCEO: PlayerId | null = prevActingCEO;
 
     if (sorted.length > 0 && sharesToMove > 0) {
       const winner = sorted[0]!;
@@ -990,7 +1002,6 @@ function settlePendingLiquidationAuctionsInternal(
         merged[winner.playerId] = (getOwnValue(merged, winner.playerId) ?? 0) + sharesToMove;
         const tentative = { ...t, shares: normalizeSharesRecord(merged) };
         nextOwnerCEO = resolveOwnerCEO(tentative, next.yearStartSnapshot, next.tieOrder);
-        targetActingCEO = t.ceoDelegation !== null ? t.ceoDelegation.hiredCeo : nextOwnerCEO;
         return { ...tentative, ownerCEO: nextOwnerCEO };
       });
 
@@ -1092,7 +1103,6 @@ function settlePendingLiquidationAuctionsInternal(
           bankShares: t.bankShares + sharesToMove,
         };
         nextOwnerCEO = resolveOwnerCEO(tentative, next.yearStartSnapshot, next.tieOrder);
-        targetActingCEO = t.ceoDelegation !== null ? t.ceoDelegation.hiredCeo : nextOwnerCEO;
         return { ...tentative, ownerCEO: nextOwnerCEO };
       });
       const bankBuyEntry = appendLedger(next, {
@@ -1115,6 +1125,19 @@ function settlePendingLiquidationAuctionsInternal(
       updatedAntiLotMap.set(antiLot.id, { ...antiLot, status: 'bought_by_bank' });
     }
 
+    const antiDelRes = resolveOwnerCeoDelegationTransition(
+      next,
+      tileIdx,
+      prevOwnerCEO,
+      nextOwnerCEO,
+      'phase2_antitrust_auction',
+      'antitrust_forced_sale',
+      config,
+    );
+    next = antiDelRes.state;
+    entries.push(...antiDelRes.entries);
+    const targetActingCEO = antiDelRes.targetActingCeo;
+
     if (targetActingCEO !== prevActingCEO) {
       const actingChanged = applyActingCeoChange(
         next,
@@ -1124,6 +1147,37 @@ function settlePendingLiquidationAuctionsInternal(
       );
       next = actingChanged.state;
       entries.push(...actingChanged.entries);
+      if (actingChanged.entries.length === 0 && nextOwnerCEO !== prevOwnerCEO) {
+        const ceoEntry = appendLedger(next, {
+          step: 'phase2_antitrust_auction',
+          kind: 'ceo_changed',
+          playerId: nextOwnerCEO,
+          tileIndex: tileIdx,
+          detail: {
+            previousOwnerCEO: prevOwnerCEO,
+            nextOwnerCEO,
+            previousActingCEO: prevActingCEO,
+            nextActingCEO: next.tiles[tileIdx]!.actingCEO,
+          },
+        });
+        next = ceoEntry.state;
+        entries.push(ceoEntry.entry);
+      }
+    } else if (nextOwnerCEO !== prevOwnerCEO) {
+      const ceoEntry = appendLedger(next, {
+        step: 'phase2_antitrust_auction',
+        kind: 'ceo_changed',
+        playerId: nextOwnerCEO,
+        tileIndex: tileIdx,
+        detail: {
+          previousOwnerCEO: prevOwnerCEO,
+          nextOwnerCEO,
+          previousActingCEO: prevActingCEO,
+          nextActingCEO: prevActingCEO,
+        },
+      });
+      next = ceoEntry.state;
+      entries.push(ceoEntry.entry);
     }
   }
 

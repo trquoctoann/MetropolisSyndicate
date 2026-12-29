@@ -57,6 +57,41 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   });
 }
 
+function extractSeatToken(
+  req: IncomingMessage,
+  parsedUrl: URL,
+  body?: unknown,
+): string | undefined {
+  const headerToken = req.headers['x-seat-token'];
+  if (typeof headerToken === 'string' && headerToken.trim().length > 0) {
+    return headerToken.trim();
+  }
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer.length > 0) return bearer;
+  }
+  const queryToken = parsedUrl.searchParams.get('token');
+  if (queryToken !== null && queryToken.trim().length > 0) {
+    return queryToken.trim();
+  }
+  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
+    const raw = (body as { readonly seatToken?: unknown }).seatToken;
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      return raw.trim();
+    }
+  }
+  return undefined;
+}
+
+interface SseSubscriber {
+  readonly gameId: string;
+  readonly viewerId: string;
+  readonly seatToken: string | undefined;
+  readonly res: ServerResponse;
+  readonly unregisterStore: () => void;
+}
+
 export interface WebServerHandle {
   readonly server: Server;
   readonly store: WebSessionStore;
@@ -70,11 +105,67 @@ export async function startWebServer(options?: {
   readonly host?: string;
   readonly store?: WebSessionStore;
   readonly webDir?: string;
+  readonly sseKeepaliveMs?: number;
 }): Promise<WebServerHandle> {
   const host = options?.host ?? '127.0.0.1';
   const port = options?.port ?? 4173;
   const store = options?.store ?? new WebSessionStore();
   const webDir = resolve(options?.webDir ?? 'web');
+  const sseKeepaliveMs = options?.sseKeepaliveMs ?? 15_000;
+
+  const sseSubscribers = new Set<SseSubscriber>();
+  const removeSubscriber = (sub: SseSubscriber): void => {
+    if (!sseSubscribers.has(sub)) return;
+    sseSubscribers.delete(sub);
+    sub.unregisterStore();
+  };
+
+  const pushStateToSubscriber = (sub: SseSubscriber): void => {
+    if (sub.res.writableEnded || sub.res.destroyed) {
+      removeSubscriber(sub);
+      return;
+    }
+    try {
+      const payload = store.getViewerPayload(sub.gameId, sub.viewerId, sub.seatToken);
+      const data = serializeExactJson(payload);
+      sub.res.write(`event: state\nid: ${payload.revision}\ndata: ${data}\n\n`);
+    } catch {
+      try {
+        sub.res.end();
+      } catch {
+        // Ignore stream close errors on revoked/expired subscribers.
+      }
+      removeSubscriber(sub);
+    }
+  };
+
+  const unsubscribeStore = store.onSessionChange((changedGameId) => {
+    for (const sub of [...sseSubscribers]) {
+      if (sub.gameId === changedGameId) {
+        pushStateToSubscriber(sub);
+      }
+    }
+  });
+
+  const keepaliveTimer =
+    sseKeepaliveMs > 0
+      ? setInterval(() => {
+          for (const sub of [...sseSubscribers]) {
+            if (sub.res.writableEnded || sub.res.destroyed) {
+              removeSubscriber(sub);
+              continue;
+            }
+            try {
+              sub.res.write(': keepalive\n\n');
+            } catch {
+              removeSubscriber(sub);
+            }
+          }
+        }, sseKeepaliveMs)
+      : null;
+  if (keepaliveTimer && typeof keepaliveTimer.unref === 'function') {
+    keepaliveTimer.unref();
+  }
 
   const server = createServer(async (req, res) => {
     try {
@@ -127,9 +218,66 @@ export async function startWebServer(options?: {
         }
         const body = rawBody as CreateWebGameInput;
         const created = store.createSession(body);
-        const view = store.getViewerPayload(created.gameId, created.defaultViewerId);
+        const view = store.getViewerPayload(
+          created.gameId,
+          created.defaultViewerId,
+          created.seatToken ?? undefined,
+        );
         sendJson(res, 201, { ok: true, created, view });
         return;
+      }
+
+      // Multiplayer Room Lobby Lookup / Join / Rejoin by Room Code (Wave 08)
+      const roomBaseMatch = /^\/api\/rooms\/([^/]+)$/.exec(pathname);
+      if (method === 'GET' && roomBaseMatch) {
+        const roomCode = decodeURIComponent(roomBaseMatch[1]!);
+        const room = store.getRoomByCode(roomCode);
+        sendJson(res, 200, { ok: true, room });
+        return;
+      }
+
+      const roomActionMatch = /^\/api\/rooms\/([^/]+)\/([a-z-]+)$/.exec(pathname);
+      if (roomActionMatch) {
+        const roomCode = decodeURIComponent(roomActionMatch[1]!);
+        const roomAction = roomActionMatch[2]!;
+        if (method === 'POST' && roomAction === 'join') {
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as { readonly seatId?: string; readonly playerName?: string })
+              : {};
+          const joined = store.joinRoom(roomCode, {
+            ...(typeof body.seatId === 'string' ? { seatId: body.seatId } : {}),
+            ...(typeof body.playerName === 'string' ? { playerName: body.playerName } : {}),
+          });
+          sendJson(res, 200, {
+            ok: true,
+            joined: {
+              gameId: joined.gameId,
+              roomCode: joined.roomCode,
+              seatId: joined.seatId,
+              seatToken: joined.seatToken,
+            },
+            view: joined.view,
+          });
+          return;
+        }
+        if (method === 'POST' && roomAction === 'rejoin') {
+          const rawBody = await readJsonBody(req);
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody) ?? '';
+          const rejoined = store.rejoinSeat(roomCode, seatToken);
+          sendJson(res, 200, {
+            ok: true,
+            rejoined: {
+              gameId: rejoined.gameId,
+              roomCode: rejoined.roomCode,
+              seatId: rejoined.seatId,
+              reconnected: rejoined.reconnected,
+            },
+            view: rejoined.view,
+          });
+          return;
+        }
       }
 
       if (method === 'POST' && pathname === '/api/games/import-replay') {
@@ -170,8 +318,96 @@ export async function startWebServer(options?: {
 
         if (method === 'GET' && action === 'view') {
           const viewerId = parsedUrl.searchParams.get('viewer') ?? '';
-          const payload = store.getViewerPayload(gameId, viewerId);
+          const seatToken = extractSeatToken(req, parsedUrl);
+          const payload = store.getViewerPayload(gameId, viewerId, seatToken);
           sendJson(res, 200, { ok: true, view: payload });
+          return;
+        }
+
+        if (method === 'GET' && action === 'events') {
+          const viewerId = parsedUrl.searchParams.get('viewer') ?? '';
+          const seatToken = extractSeatToken(req, parsedUrl);
+          // Validate access & generate initial viewer-isolated snapshot BEFORE upgrading to SSE.
+          const initialPayload = store.getViewerPayload(gameId, viewerId, seatToken);
+          const unregisterStore = store.registerSseStream(gameId, viewerId, seatToken);
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no',
+          });
+          const sub: SseSubscriber = {
+            gameId,
+            viewerId,
+            seatToken,
+            res,
+            unregisterStore,
+          };
+          sseSubscribers.add(sub);
+          req.on('close', () => removeSubscriber(sub));
+          res.on('close', () => removeSubscriber(sub));
+          res.write(
+            `event: state\nid: ${initialPayload.revision}\ndata: ${serializeExactJson(initialPayload)}\n\n`,
+          );
+          return;
+        }
+
+        if (method === 'POST' && action === 'join') {
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as { readonly seatId?: string; readonly playerName?: string })
+              : {};
+          const joined = store.joinRoom(gameId, {
+            ...(typeof body.seatId === 'string' ? { seatId: body.seatId } : {}),
+            ...(typeof body.playerName === 'string' ? { playerName: body.playerName } : {}),
+          });
+          sendJson(res, 200, {
+            ok: true,
+            joined: {
+              gameId: joined.gameId,
+              roomCode: joined.roomCode,
+              seatId: joined.seatId,
+              seatToken: joined.seatToken,
+            },
+            view: joined.view,
+          });
+          return;
+        }
+
+        if (method === 'POST' && action === 'rejoin') {
+          const rawBody = await readJsonBody(req);
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody) ?? '';
+          const rejoined = store.rejoinSeat(gameId, seatToken);
+          sendJson(res, 200, {
+            ok: true,
+            rejoined: {
+              gameId: rejoined.gameId,
+              roomCode: rejoined.roomCode,
+              seatId: rejoined.seatId,
+              reconnected: rejoined.reconnected,
+            },
+            view: rejoined.view,
+          });
+          return;
+        }
+
+        if (method === 'POST' && action === 'heartbeat') {
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as { readonly viewerId?: string })
+              : {};
+          if (typeof body.viewerId !== 'string') {
+            sendJson(res, 400, {
+              ok: false,
+              error: { code: 'INVALID_REQUEST', message: 'viewerId is required' },
+            });
+            return;
+          }
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
+          const hb = store.recordHeartbeat(gameId, body.viewerId, seatToken);
+          sendJson(res, 200, { ok: true, ...hb });
           return;
         }
 
@@ -193,10 +429,12 @@ export async function startWebServer(options?: {
             });
             return;
           }
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
           const result = store.submitPlayerCommand(
             gameId,
             body.viewerId,
             body.command as GameCommand,
+            seatToken,
           );
           if (!result.ok) {
             sendJson(res, 400, { ok: false, error: result.error });
@@ -226,31 +464,62 @@ export async function startWebServer(options?: {
             });
             return;
           }
-          const preview = store.previewForViewer(gameId, body.viewerId, body.command!);
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
+          const preview = store.previewForViewer(gameId, body.viewerId, body.command!, seatToken);
           sendJson(res, preview.ok ? 200 : 400, { ok: preview.ok, preview });
           return;
         }
 
         if (method === 'POST' && action === 'step-bots') {
-          const body = (await readJsonBody(req)) as { readonly viewerId?: string };
-          // W6-R8: Validate supplied viewer access BEFORE executing bot actions on session state.
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as { readonly viewerId?: string })
+              : {};
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
+          // W6-R8 / Wave 08: Validate viewer access & seat token BEFORE mutating state.
+          if (store.isMultiplayerSession(gameId) && typeof body.viewerId !== 'string') {
+            sendJson(res, 401, {
+              ok: false,
+              error: {
+                code: 'SEAT_TOKEN_REQUIRED',
+                message: 'viewerId and valid seat token are required in multiplayer mode',
+              },
+            });
+            return;
+          }
           if (typeof body.viewerId === 'string') {
-            store.assertViewerAccess(gameId, body.viewerId);
+            store.assertViewerAccess(gameId, body.viewerId, seatToken);
           }
           const stepRes = store.stepBots(gameId);
           const view =
             typeof body.viewerId === 'string'
-              ? store.getViewerPayload(gameId, body.viewerId)
+              ? store.getViewerPayload(gameId, body.viewerId, seatToken)
               : null;
           sendJson(res, 200, { ok: true, ...stepRes, view });
           return;
         }
 
         if (method === 'POST' && action === 'advance') {
-          const body = (await readJsonBody(req)) as { readonly viewerId?: string };
-          // W6-R8: Validate supplied viewer access BEFORE advancing session state.
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as { readonly viewerId?: string })
+              : {};
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
+          // W6-R8 / Wave 08: Validate viewer access & seat token BEFORE advancing state.
+          if (store.isMultiplayerSession(gameId) && typeof body.viewerId !== 'string') {
+            sendJson(res, 401, {
+              ok: false,
+              error: {
+                code: 'SEAT_TOKEN_REQUIRED',
+                message: 'viewerId and valid seat token are required in multiplayer mode',
+              },
+            });
+            return;
+          }
           if (typeof body.viewerId === 'string') {
-            store.assertViewerAccess(gameId, body.viewerId);
+            store.assertViewerAccess(gameId, body.viewerId, seatToken);
           }
           const advRes = store.advanceStage(gameId);
           if (!advRes.ok) {
@@ -259,17 +528,21 @@ export async function startWebServer(options?: {
           }
           const view =
             typeof body.viewerId === 'string'
-              ? store.getViewerPayload(gameId, body.viewerId)
+              ? store.getViewerPayload(gameId, body.viewerId, seatToken)
               : null;
           sendJson(res, 200, { ...advRes, view });
           return;
         }
 
         if (method === 'POST' && action === 'ready') {
-          const body = (await readJsonBody(req)) as {
-            readonly viewerId?: string;
-            readonly ready?: boolean;
-          };
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as {
+                  readonly viewerId?: string;
+                  readonly ready?: boolean;
+                })
+              : {};
           if (typeof body.viewerId !== 'string') {
             sendJson(res, 400, {
               ok: false,
@@ -277,7 +550,8 @@ export async function startWebServer(options?: {
             });
             return;
           }
-          const readyRes = store.setReady(gameId, body.viewerId, body.ready ?? true);
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
+          const readyRes = store.setReady(gameId, body.viewerId, body.ready ?? true, seatToken);
           sendJson(res, 200, {
             ok: true,
             allHumansReady: readyRes.allHumansReady,
@@ -287,7 +561,11 @@ export async function startWebServer(options?: {
         }
 
         if (method === 'POST' && action === 'toggle-pause') {
-          const body = (await readJsonBody(req)) as { readonly viewerId?: string };
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as { readonly viewerId?: string })
+              : {};
           if (typeof body.viewerId !== 'string') {
             sendJson(res, 400, {
               ok: false,
@@ -295,17 +573,22 @@ export async function startWebServer(options?: {
             });
             return;
           }
-          const view = store.togglePause(gameId, body.viewerId);
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
+          const view = store.togglePause(gameId, body.viewerId, seatToken);
           sendJson(res, 200, { ok: true, view });
           return;
         }
 
         if (method === 'POST' && action === 'chat') {
-          const body = (await readJsonBody(req)) as {
-            readonly viewerId?: string;
-            readonly text?: string;
-            readonly recipientId?: string | null;
-          };
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as {
+                  readonly viewerId?: string;
+                  readonly text?: string;
+                  readonly recipientId?: string | null;
+                })
+              : {};
           if (typeof body.viewerId !== 'string' || typeof body.text !== 'string') {
             sendJson(res, 400, {
               ok: false,
@@ -313,7 +596,14 @@ export async function startWebServer(options?: {
             });
             return;
           }
-          const view = store.postChat(gameId, body.viewerId, body.text, body.recipientId);
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
+          const view = store.postChat(
+            gameId,
+            body.viewerId,
+            body.text,
+            body.recipientId,
+            seatToken,
+          );
           sendJson(res, 200, { ok: true, view });
           return;
         }
@@ -345,11 +635,13 @@ export async function startWebServer(options?: {
             typeof body.playerId === 'string' && body.playerId.trim().length > 0
               ? body.playerId
               : body.viewerId;
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
           const connRes = store.setPlayerConnection(
             gameId,
             body.viewerId,
             targetPlayerId,
             body.action,
+            seatToken,
           );
           if (!connRes.ok) {
             sendJson(res, 400, { ok: false, error: connRes.error });
@@ -360,7 +652,10 @@ export async function startWebServer(options?: {
         }
 
         if (method === 'GET' && action === 'replay') {
-          const exported = store.exportAndVerifyReplay(gameId);
+          const seatToken = extractSeatToken(req, parsedUrl);
+          const exported = store.exportAndVerifyReplay(gameId, {
+            ...(seatToken !== undefined ? { seatToken } : {}),
+          });
           sendJson(res, 200, {
             ok: true,
             verified: exported.verified,
@@ -393,6 +688,10 @@ export async function startWebServer(options?: {
     }
   });
 
+  // Prevent idle HTTP/1.1 keep-alive socket close races during long synchronous settlement loops.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once('error', rejectListen);
     server.listen(port, host, () => {
@@ -412,7 +711,22 @@ export async function startWebServer(options?: {
     url,
     close: () =>
       new Promise<void>((resolveClose, rejectClose) => {
+        unsubscribeStore();
+        if (keepaliveTimer !== null) {
+          clearInterval(keepaliveTimer);
+        }
+        for (const sub of [...sseSubscribers]) {
+          removeSubscriber(sub);
+          try {
+            sub.res.end();
+          } catch {
+            // Ignore stream close errors during shutdown.
+          }
+        }
         server.close((err) => (err ? rejectClose(err) : resolveClose()));
+        if (typeof server.closeAllConnections === 'function') {
+          server.closeAllConnections();
+        }
       }),
   };
 }
@@ -426,8 +740,15 @@ if (isDirectRun) {
   const portEnv = process.env.PORT ? Number.parseInt(process.env.PORT, 10) : 4173;
   const port = Number.isInteger(portEnv) && portEnv >= 0 ? portEnv : 4173;
   const host = process.env.HOST ?? '127.0.0.1';
-  startWebServer({ port, host }).then((handle) => {
-    console.log(`Metropolis Syndicate Wave 06 Web Prototype listening at ${handle.url}`);
+  const graceMs = process.env.MP_DISCONNECT_GRACE_MS
+    ? Number.parseInt(process.env.MP_DISCONNECT_GRACE_MS, 10)
+    : 45_000;
+  const cliStore = new WebSessionStore({
+    multiplayerDisconnectGraceMs: Number.isInteger(graceMs) && graceMs > 0 ? graceMs : 45_000,
+  });
+  startWebServer({ port, host, store: cliStore }).then((handle) => {
+    console.log(`Metropolis Syndicate Wave 08 Web Server listening at ${handle.url}`);
+    console.log('Supports both Local Hotseat tables and Multiplayer Rooms (seat tokens + live SSE).');
     console.log('Press Ctrl+C to stop.');
   });
 }

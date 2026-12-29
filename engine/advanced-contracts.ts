@@ -393,7 +393,14 @@ export function terminateCeoDelegation(
     kind: 'ceo_delegation_terminated',
     playerId: input.playerId,
     tileIndex: input.tileIndex,
-    detail: { previousHiredCeo: prevHired, restoredOwnerCeo: tile.ownerCEO },
+    detail: {
+      reason: 'voluntary',
+      cause: 'voluntary',
+      previousHiredCeo: prevHired,
+      restoredOwnerCeo: tile.ownerCEO,
+      restoredActingCeo: tile.ownerCEO,
+      buildContractLockPreserved: false,
+    },
   });
   next = termEntry.state;
   entries.push(termEntry.entry);

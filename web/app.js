@@ -1,5 +1,5 @@
-// Metropolis Syndicate · Wave 07 Browser Prototype Client
-// Pure browser ES module communicating with the authoritative Node HTTP server.
+// Metropolis Syndicate · Wave 08 Multiplayer & Complete Ruleset Browser Client
+// Pure browser ES module communicating with the authoritative Node HTTP + SSE server.
 
 const BOT_STRATEGIES = [
   'adaptive',
@@ -56,10 +56,12 @@ function defaultP2PForm() {
   return {
     counterpartyId: '',
     role: 'lender',
+    borrowerId: '',
     principal: '300',
     ratePct: '10',
     maturityYear: '',
     collateralTileIndex: '',
+    collateralBoundKey: '',
     collateralShares: '2500',
     collateralSharesTouched: false,
   };
@@ -69,7 +71,9 @@ function defaultSupplyForm() {
   return {
     counterpartyId: '',
     supplierTileIndex: '',
+    supplierTileCleared: false,
     recipientTileIndex: '',
+    recipientTileCleared: false,
     quantity: '2',
     annualPrice: '80',
     shortfallPenalty: '25',
@@ -81,6 +85,7 @@ function defaultDelegationForm() {
   return {
     counterpartyId: '',
     tileIndex: '',
+    tileCleared: false,
     expiresYear: '',
     fixedSalary: '60',
     profitSharePct: '15',
@@ -120,7 +125,9 @@ function defaultTradeForm() {
   return {
     counterpartyId: '',
     role: 'sell',
+    sellerId: '',
     tileIndex: null,
+    tileCleared: false,
     shareAmount: 2500,
     cashPrice: 250,
   };
@@ -130,10 +137,76 @@ function defaultContractForm() {
   return {
     counterpartyId: '',
     role: 'builder',
+    builderId: '',
     tileIndex: null,
+    tileCleared: false,
     action: 'build',
     buildingType: 'I',
     funderContribution: 100,
+  };
+}
+
+function defaultBankForm() {
+  return { amount: '200' };
+}
+
+function defaultSealedBidForm() {
+  return {
+    tileIndex: null,
+    primaryBid: '',
+    primaryBidTouched: false,
+    backupTile: '',
+    backupBid: '0',
+  };
+}
+
+function defaultBuildForm() {
+  return {
+    tileIndex: null,
+    action: '',
+    buildingType: '',
+  };
+}
+
+function defaultAutoFundForm() {
+  return {
+    limit: '',
+    limitTouched: false,
+    ceo: '',
+    tile: '',
+    action: 'build',
+    buildingType: 'R',
+    max: '100',
+  };
+}
+
+function defaultChatForm() {
+  return {
+    recipientId: '',
+    text: '',
+    draftSeq: 0,
+  };
+}
+
+function defaultElectionForm() {
+  return {
+    candidateId: '',
+    campaignSpend: '0',
+  };
+}
+
+function defaultDecreeForm() {
+  return {
+    kind: 'subsidy',
+    target: 'Q1',
+    amount: '200',
+  };
+}
+
+function defaultCovertForm() {
+  return {
+    kind: 'security',
+    target: '',
   };
 }
 
@@ -148,6 +221,15 @@ const appState = {
     { name: 'Felix', kind: 'bot', botStrategy: 'conservative' },
   ],
   gameId: null,
+  roomCode: null,
+  sessionMode: 'hotseat',
+  seatToken: null,
+  lastRevision: 0,
+  draftContextKey: '',
+  sseSource: null,
+  sseConnected: false,
+  heartbeatTimer: null,
+  seenDelegationNotices: new Set(),
   viewerId: null,
   view: null,
   selectedTileIndex: 1,
@@ -158,6 +240,9 @@ const appState = {
   curtainPendingViewer: null,
   // Prevents duplicate Reveal clicks from bumping navigationEpoch and dropping the active load (W6-R2e).
   revealInFlight: false,
+  // Prevents duplicate Join / Reconnect / Create clicks from claiming multiple seats or dropping credentials (W8-R6).
+  admissionInFlight: false,
+  admissionSeq: 0,
   // Tracks the source table ID and request sequence of the Replay modal so exports never mislabel (W6-R2f).
   replayExportGameId: null,
   replayExportSeq: 0,
@@ -176,7 +261,62 @@ const appState = {
   supplyForm: defaultSupplyForm(),
   delegationForm: defaultDelegationForm(),
   miscContractForm: defaultMiscContractForm(),
+  bankForm: defaultBankForm(),
+  sealedBidForm: defaultSealedBidForm(),
+  buildForm: defaultBuildForm(),
+  liquidationBidsForm: {},
+  p2pRepayForm: {},
+  autoFundForm: defaultAutoFundForm(),
+  chatForm: defaultChatForm(),
+  electionForm: defaultElectionForm(),
+  decreeForm: defaultDecreeForm(),
+  covertForm: defaultCovertForm(),
 };
+
+/**
+ * Resets phase-scoped desk drafts when the active game moves to a new year or incompatible phase,
+ * without wiping unsent drafts on unrelated same-phase live SSE updates (W8-R1).
+ */
+function resetPhaseTransientForms() {
+  appState.bankForm = defaultBankForm();
+  appState.sealedBidForm = defaultSealedBidForm();
+  appState.buildForm = defaultBuildForm();
+  appState.liquidationBidsForm = {};
+  appState.p2pRepayForm = {};
+  appState.autoFundForm = defaultAutoFundForm();
+  appState.electionForm = defaultElectionForm();
+  appState.decreeForm = defaultDecreeForm();
+  appState.covertForm = defaultCovertForm();
+}
+
+/**
+ * Scrubs the Lobby reconnect token input so private credentials never remain populated
+ * after reconnection, failed/interrupted attempts, or returning to the Lobby (W8-R3).
+ */
+function clearReconnectCredentialsInput() {
+  const tokenInput = document.getElementById('rejoin-seat-token');
+  if (tokenInput) tokenInput.value = '';
+}
+
+function setAdmissionControlsDisabled(disabled) {
+  for (const id of ['btn-join-room', 'btn-rejoin-room', 'btn-create-game', 'btn-open-import']) {
+    const el = document.getElementById(id);
+    if (el) el.disabled = Boolean(disabled);
+  }
+  const mpBtns = document.querySelectorAll?.('.btn-join-mp-room') ?? [];
+  for (const btn of mpBtns) {
+    if (disabled) {
+      btn.disabled = true;
+    } else if (btn.dataset?.openCount !== '0') {
+      btn.disabled = false;
+    }
+  }
+  // W8-R6a: Lock hotseat Open controls while multiplayer admission is in flight.
+  const hotseatBtns = document.querySelectorAll?.('.btn-join-session') ?? [];
+  for (const btn of hotseatBtns) {
+    btn.disabled = Boolean(disabled);
+  }
+}
 
 /**
  * Clears all unsent viewer drafts, selections, chat text, and forecasts on seat handoff
@@ -189,6 +329,9 @@ function resetDraftForms() {
   appState.supplyForm = defaultSupplyForm();
   appState.delegationForm = defaultDelegationForm();
   appState.miscContractForm = defaultMiscContractForm();
+  resetPhaseTransientForms();
+  appState.chatForm = defaultChatForm();
+  appState.draftContextKey = '';
   appState.preview = null;
   appState.previewLabel = '';
   appState.selectedTileIndex = 1;
@@ -226,12 +369,129 @@ function clearToasts() {
   }
 }
 
+function disconnectLiveEventStream() {
+  if (appState.sseSource) {
+    try {
+      appState.sseSource.close();
+    } catch {
+      // Ignore close errors during navigation teardown.
+    }
+    appState.sseSource = null;
+  }
+  appState.sseConnected = false;
+  if (appState.heartbeatTimer !== null) {
+    clearInterval(appState.heartbeatTimer);
+    appState.heartbeatTimer = null;
+  }
+}
+
+function connectLiveEventStream() {
+  disconnectLiveEventStream();
+  if (
+    appState.sessionMode !== 'multiplayer' ||
+    !appState.gameId ||
+    !appState.viewerId ||
+    !appState.seatToken ||
+    typeof EventSource !== 'function'
+  ) {
+    return;
+  }
+  const streamEpoch = appState.navigationEpoch;
+  const streamGameId = appState.gameId;
+  const streamViewerId = appState.viewerId;
+  const url =
+    `/api/games/${encodeURIComponent(streamGameId)}/events` +
+    `?viewer=${encodeURIComponent(streamViewerId)}` +
+    `&token=${encodeURIComponent(appState.seatToken)}`;
+  const es = new EventSource(url);
+  appState.sseSource = es;
+
+  es.onopen = () => {
+    if (streamEpoch !== appState.navigationEpoch) {
+      es.close();
+      return;
+    }
+    appState.sseConnected = true;
+    updateRoomHudBadge();
+  };
+
+  es.onerror = () => {
+    if (streamEpoch !== appState.navigationEpoch) return;
+    appState.sseConnected = false;
+    updateRoomHudBadge();
+  };
+
+  es.addEventListener('state', (evt) => {
+    if (
+      streamEpoch !== appState.navigationEpoch ||
+      streamGameId !== appState.gameId ||
+      streamViewerId !== appState.viewerId
+    ) {
+      return;
+    }
+    try {
+      const payload = JSON.parse(evt.data);
+      if (
+        payload &&
+        payload.gameId === streamGameId &&
+        payload.viewerId === streamViewerId &&
+        (payload.revision ?? 0) >= appState.lastRevision
+      ) {
+        applyViewPayload(payload);
+      }
+    } catch {
+      // Ignore malformed SSE payload frames.
+    }
+  });
+
+  appState.heartbeatTimer = setInterval(() => {
+    if (
+      streamEpoch !== appState.navigationEpoch ||
+      appState.sessionMode !== 'multiplayer' ||
+      !appState.gameId ||
+      !appState.viewerId ||
+      !appState.seatToken
+    ) {
+      disconnectLiveEventStream();
+      return;
+    }
+    apiJson(`/api/games/${encodeURIComponent(appState.gameId)}/heartbeat`, {
+      method: 'POST',
+      body: JSON.stringify({ viewerId: appState.viewerId }),
+    }).catch(() => {});
+  }, 15_000);
+}
+
+function updateRoomHudBadge() {
+  const roomBadge = document.getElementById('hud-room-badge');
+  const copyTokenBtn = document.getElementById('btn-copy-seat-token');
+  if (!roomBadge) return;
+  if (appState.sessionMode === 'multiplayer' && appState.roomCode) {
+    const syncText = appState.sseConnected ? 'Live SSE' : 'HTTP Sync';
+    roomBadge.textContent = `Room: ${appState.roomCode} · ${syncText}`;
+    roomBadge.classList.remove('hidden');
+    roomBadge.classList.toggle('sse-offline', !appState.sseConnected);
+    if (copyTokenBtn) {
+      copyTokenBtn.classList.toggle('hidden', !appState.seatToken);
+    }
+  } else {
+    roomBadge.textContent = '';
+    roomBadge.classList.add('hidden');
+    if (copyTokenBtn) copyTokenBtn.classList.add('hidden');
+  }
+}
+
 /**
  * Scrubs all viewer-private DOM containers and notifications before a seat handoff or lobby
  * exit so stale balances, offers, toasts, or private desks can never leak (W6-R2b, W6-R2c).
  */
 function clearPrivateDeskDom() {
+  disconnectLiveEventStream();
+  clearReconnectCredentialsInput();
   appState.view = null;
+  appState.lastRevision = 0;
+  appState.draftContextKey = '';
+  appState.seenDelegationNotices = new Set();
   appState.replayExportGameId = null;
   appState.replayExportSeq += 1;
   clearToasts();
@@ -287,6 +547,8 @@ async function openSeatWithPrivacyCheck({
   phase,
   seatKind,
 }) {
+  // W8-R6a: Never interrupt an in-flight multiplayer Join/Reconnect/Create admission.
+  if (appState.admissionInFlight) return false;
   const epoch = bumpNavigationEpoch();
   resetCurtainState();
   resetDraftForms();
@@ -448,6 +710,7 @@ function syncContractFieldToState(id, value, checked = false) {
   } else if (id === 'trade-tile') {
     const parsed = parseStrictInteger(value);
     appState.tradeForm.tileIndex = parsed.ok ? parsed.value : null;
+    appState.tradeForm.tileCleared = !parsed.ok;
   } else if (id === 'trade-shares') {
     const parsed = parseStrictInteger(value, { min: 1 });
     appState.tradeForm.shareAmount = parsed.ok ? parsed.value : value;
@@ -461,6 +724,7 @@ function syncContractFieldToState(id, value, checked = false) {
   } else if (id === 'contract-tile') {
     const parsed = parseStrictInteger(value);
     appState.contractForm.tileIndex = parsed.ok ? parsed.value : null;
+    appState.contractForm.tileCleared = !parsed.ok;
   } else if (id === 'contract-building-type') {
     appState.contractForm.buildingType = value;
   } else if (id === 'contract-funder-amount') {
@@ -485,8 +749,10 @@ function syncContractFieldToState(id, value, checked = false) {
     appState.supplyForm.counterpartyId = value;
   } else if (id === 'supply-factory-tile') {
     appState.supplyForm.supplierTileIndex = value;
+    appState.supplyForm.supplierTileCleared = String(value).trim() === '';
   } else if (id === 'supply-store-tile') {
     appState.supplyForm.recipientTileIndex = value;
+    appState.supplyForm.recipientTileCleared = String(value).trim() === '';
   } else if (id === 'supply-qty') {
     appState.supplyForm.quantity = value;
   } else if (id === 'supply-price') {
@@ -499,6 +765,7 @@ function syncContractFieldToState(id, value, checked = false) {
     appState.delegationForm.counterpartyId = value;
   } else if (id === 'del-tile') {
     appState.delegationForm.tileIndex = value;
+    appState.delegationForm.tileCleared = String(value).trim() === '';
   } else if (id === 'del-expires') {
     appState.delegationForm.expiresYear = value;
   } else if (id === 'del-salary') {
@@ -578,6 +845,57 @@ function syncContractFieldToState(id, value, checked = false) {
     } else if (appState.miscContractForm.kind === 'political_pledge') {
       appState.miscContractForm.pledgeTarget = value;
     }
+  } else if (id === 'bank-amount') {
+    appState.bankForm.amount = value;
+  } else if (id === 'input-primary-bid') {
+    appState.sealedBidForm.tileIndex = appState.selectedTileIndex;
+    appState.sealedBidForm.primaryBid = value;
+    appState.sealedBidForm.primaryBidTouched = true;
+  } else if (id === 'input-backup-tile') {
+    appState.sealedBidForm.tileIndex = appState.selectedTileIndex;
+    appState.sealedBidForm.backupTile = value;
+  } else if (id === 'input-backup-bid') {
+    appState.sealedBidForm.tileIndex = appState.selectedTileIndex;
+    appState.sealedBidForm.backupBid = value;
+  } else if (id === 'input-build-action') {
+    appState.buildForm.tileIndex = appState.selectedTileIndex;
+    appState.buildForm.action = value;
+  } else if (id === 'input-build-type') {
+    appState.buildForm.tileIndex = appState.selectedTileIndex;
+    appState.buildForm.buildingType = value;
+  } else if (id === 'input-autofund-limit') {
+    appState.autoFundForm.limit = value;
+    appState.autoFundForm.limitTouched = true;
+  } else if (id === 'input-coapprove-ceo') {
+    appState.autoFundForm.ceo = value;
+  } else if (id === 'input-coapprove-tile') {
+    appState.autoFundForm.tile = value;
+  } else if (id === 'input-coapprove-action') {
+    appState.autoFundForm.action = value;
+  } else if (id === 'input-coapprove-type') {
+    appState.autoFundForm.buildingType = value;
+  } else if (id === 'input-coapprove-max') {
+    appState.autoFundForm.max = value;
+  } else if (id === 'chat-recipient') {
+    appState.chatForm.recipientId = value;
+    appState.chatForm.draftSeq += 1;
+  } else if (id === 'chat-input') {
+    appState.chatForm.text = value;
+    appState.chatForm.draftSeq += 1;
+  } else if (id === 'election-candidate') {
+    appState.electionForm.candidateId = value;
+  } else if (id === 'election-spend') {
+    appState.electionForm.campaignSpend = value;
+  } else if (id === 'decree-kind') {
+    appState.decreeForm.kind = value;
+  } else if (id === 'decree-target') {
+    appState.decreeForm.target = value;
+  } else if (id === 'decree-amount') {
+    appState.decreeForm.amount = value;
+  } else if (id === 'covert-kind') {
+    appState.covertForm.kind = value;
+  } else if (id === 'covert-target') {
+    appState.covertForm.target = value;
   }
 }
 
@@ -727,6 +1045,13 @@ function formatPoliticalPledgeOfferText(pub, o) {
 
 function getPlayerName(pub, pid) {
   if (!pid) return 'None';
+  // Prefer the live room seat display name so joined multiplayer names stay consistent across
+  // the seat bar, standings, DM menu, chat log, offers, and action panels while preserving
+  // engine player IDs and deterministic replay (W8-R5).
+  const liveSeat = appState.view?.seats?.find((s) => s.id === pid);
+  if (liveSeat && typeof liveSeat.name === 'string' && liveSeat.name.trim().length > 0) {
+    return liveSeat.name;
+  }
   return pub?.publicPlayers?.[pid]?.name ?? pid;
 }
 
@@ -811,23 +1136,117 @@ function showToast(message, kind = 'info') {
 }
 
 async function apiJson(path, options = {}) {
+  const extraHeaders = options.headers ? { ...options.headers } : {};
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(appState.seatToken ? { 'X-Seat-Token': appState.seatToken } : {}),
+    ...extraHeaders,
+  };
+  if (headers['X-Seat-Token'] === '') {
+    delete headers['X-Seat-Token'];
+  }
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
     ...options,
+    headers,
   });
   const data = await res.json();
   return { status: res.status, data };
 }
 
+function formatDelegationTerminationNotice(pub, notice) {
+  const prevOwner = notice.previousOwnerCEO ? getPlayerName(pub, notice.previousOwnerCEO) : 'None';
+  const nextOwner = notice.nextOwnerCEO ? getPlayerName(pub, notice.nextOwnerCEO) : 'Bank';
+  const prevHired = getPlayerName(pub, notice.previousHiredCeo);
+  const lockNote = notice.buildContractLockPreserved
+    ? ' (build contract lock preserved through Step 2)'
+    : '';
+  if (notice.reason === 'owner_ceo_changed') {
+    return `CEO delegation on #${notice.tileIndex} auto-terminated (${notice.cause}): control moved ${prevOwner} → ${nextOwner}; former hired CEO ${prevHired}${lockNote}.`;
+  }
+  return `CEO delegation on #${notice.tileIndex} terminated voluntarily; management restored to ${nextOwner}.`;
+}
+
 function applyViewPayload(view) {
+  if (!view) return false;
+  const curView = appState.view;
+  const sameDesk =
+    curView !== null &&
+    appState.gameId === view.gameId &&
+    appState.viewerId === view.viewerId;
+  const incomingRev = typeof view.revision === 'number' ? view.revision : 0;
+
+  // W8-R2: Enforce monotonic revisions for the active (gameId, viewerId) desk so delayed HTTP
+  // replies can never overwrite a newer authoritative SSE or HTTP update.
+  if (sameDesk && incomingRev < appState.lastRevision) {
+    return false;
+  }
+
+  const sameStage =
+    sameDesk &&
+    curView.publicState.year === view.publicState.year &&
+    curView.publicState.phase === view.publicState.phase &&
+    curView.publicState.draftCursor === view.publicState.draftCursor &&
+    curView.publicState.roleDraftCursor === view.publicState.roleDraftCursor &&
+    curView.clock.stage === view.clock.stage;
+
+  // W8-R2a: For the same desk, stage, revision, and pause state, reject older clock samples so
+  // a delayed HTTP/SSE reply cannot move elapsed time backwards or reopen expired negotiation
+  // controls, while preserving equal-clock refreshes without resetting the running clock anchor.
+  const sameRevisionClockContext =
+    sameStage &&
+    incomingRev === appState.lastRevision &&
+    curView.clock.paused === view.clock.paused;
+  if (sameRevisionClockContext) {
+    const olderClockSample =
+      view.clock.elapsedSeconds < curView.clock.elapsedSeconds ||
+      view.clock.remainingSeconds > curView.clock.remainingSeconds;
+    if (olderClockSample) {
+      return false;
+    }
+  }
+  const identicalClockSample =
+    sameRevisionClockContext &&
+    view.clock.elapsedSeconds === curView.clock.elapsedSeconds &&
+    view.clock.remainingSeconds === curView.clock.remainingSeconds;
+
+  const isInitialLoad = !sameDesk;
+  const nextContextKey = `${view.gameId}:${view.viewerId}:${view.publicState.year}:${view.publicState.phase}`;
+  if (sameDesk && appState.draftContextKey !== '' && appState.draftContextKey !== nextContextKey) {
+    resetPhaseTransientForms();
+  }
+  appState.draftContextKey = nextContextKey;
+
   appState.view = view;
   appState.gameId = view.gameId;
   appState.viewerId = view.viewerId;
-  appState.clockAnchorMs = Date.now();
-  appState.clockBaseRemaining = view.clock.remainingSeconds;
-  appState.clockBaseElapsed = view.clock.elapsedSeconds;
-  appState.clockSyncedStageKey = '';
+  appState.sessionMode = view.mode ?? 'hotseat';
+  appState.roomCode = view.roomCode ?? null;
+  appState.lastRevision = incomingRev;
+  if (!identicalClockSample) {
+    appState.clockAnchorMs = Date.now();
+    appState.clockBaseRemaining = view.clock.remainingSeconds;
+    appState.clockBaseElapsed = view.clock.elapsedSeconds;
+    if (!sameStage || curView?.clock?.paused !== view.clock.paused || view.clock.remainingSeconds > 0) {
+      appState.clockSyncedStageKey = '';
+    }
+  }
+
+  const notices = view.privateState?.ownDelegationNotifications ?? [];
+  if (isInitialLoad) {
+    appState.seenDelegationNotices = new Set(notices.map((n) => n.ledgerId));
+  } else {
+    for (const notice of notices) {
+      if (!appState.seenDelegationNotices.has(notice.ledgerId)) {
+        appState.seenDelegationNotices.add(notice.ledgerId);
+        if (notice.reason === 'owner_ceo_changed') {
+          showToast(formatDelegationTerminationNotice(view.publicState, notice), 'info');
+        }
+      }
+    }
+  }
+
   renderGameView();
+  return true;
 }
 
 async function refreshCurrentView(expectedEpoch = appState.navigationEpoch) {
@@ -941,7 +1360,15 @@ function renderSetupRoster() {
     `;
   }
   container.innerHTML = html;
-  document.getElementById('btn-create-game').textContent = `Launch ${count}-Player Table`;
+  const modeEl = document.getElementById('setup-session-mode');
+  const isMp = modeEl?.value === 'multiplayer';
+  const privacyEl = document.getElementById('setup-hotseat-privacy');
+  if (privacyEl) {
+    privacyEl.disabled = isMp;
+  }
+  document.getElementById('btn-create-game').textContent = isMp
+    ? `Host ${count}-Player Multiplayer Room`
+    : `Launch ${count}-Player Table`;
 }
 
 async function refreshActiveSessionsList() {
@@ -955,6 +1382,24 @@ async function refreshActiveSessionsList() {
   appState.activeSessionsCache = data.games;
   listEl.innerHTML = data.games
     .map((g) => {
+      if (g.mode === 'multiplayer') {
+        const openHumans = g.seats.filter((s) => s.kind === 'human' && !s.claimed);
+        const roomLabel = g.roomCode ? `Room ${escapeHtml(g.roomCode)}` : escapeHtml(g.gameId);
+        return `
+      <div class="session-item">
+        <div>
+          <strong class="mono">${roomLabel}</strong>
+          <span class="mono-tag">${escapeHtml(g.gameId)}</span>
+          <div class="muted small">Year ${g.year} · ${escapeHtml(g.phase)} · ${g.claimedHumans}/${g.totalHumans} humans claimed</div>
+        </div>
+        <div class="session-join-controls">
+          <button class="btn btn-primary btn-sm btn-join-mp-room" data-room-code="${escapeHtml(g.roomCode ?? g.gameId)}" data-open-count="${openHumans.length}" type="button" ${openHumans.length === 0 || appState.admissionInFlight ? 'disabled' : ''}>
+            ${openHumans.length > 0 ? `Join (${openHumans.length} open)` : 'Room Full'}
+          </button>
+        </div>
+      </div>
+    `;
+      }
       const selectableSeats =
         g.phase !== 'game_over' && g.seats.some((s) => s.kind === 'human')
           ? g.seats.filter((s) => s.kind === 'human')
@@ -973,7 +1418,7 @@ async function refreshActiveSessionsList() {
           <select class="session-seat-select" data-game-id="${escapeHtml(g.gameId)}" aria-label="Select human seat">
             ${seatOpts}
           </select>
-          <button class="btn btn-secondary btn-sm btn-join-session" data-game-id="${escapeHtml(g.gameId)}" type="button">
+          <button class="btn btn-secondary btn-sm btn-join-session" data-game-id="${escapeHtml(g.gameId)}" type="button" ${appState.admissionInFlight ? 'disabled' : ''}>
             Open
           </button>
         </div>
@@ -984,20 +1429,33 @@ async function refreshActiveSessionsList() {
 }
 
 async function createNewGameFromSetup() {
+  if (appState.admissionInFlight) return false;
   const seats = appState.setupSeats.slice(0, appState.setupSeatCount).map((s, idx) => ({
     id: `p${idx + 1}`,
     name: s.name.trim() || `Player ${idx + 1}`,
     kind: s.kind,
     ...(s.kind === 'bot' ? { botStrategy: s.botStrategy } : {}),
   }));
+  const mode =
+    document.getElementById('setup-session-mode')?.value === 'multiplayer'
+      ? 'multiplayer'
+      : 'hotseat';
+  const ceoSuccession =
+    document.getElementById('setup-ceo-succession')?.value === 'preserve'
+      ? 'preserve'
+      : 'auto_terminate';
   const payload = {
-    seed: document.getElementById('setup-seed').value.trim() || 'wave06-playtest-01',
+    seed: document.getElementById('setup-seed').value.trim() || 'wave08-playtest-01',
     seats,
-    hotseatPrivacy: document.getElementById('setup-hotseat-privacy').checked,
+    mode,
+    schemaVersion: '1.3.0',
+    hotseatPrivacy:
+      mode === 'multiplayer' ? false : document.getElementById('setup-hotseat-privacy').checked,
     rules: {
       creditCheckMode: document.getElementById('setup-credit-mode').value,
       antitrustRevenueBasis: document.getElementById('setup-antitrust-basis').value,
       antitrustIncludeHubs: document.getElementById('setup-antitrust-hubs').checked,
+      ceoDelegationOnOwnerChange: ceoSuccession,
     },
     modules: {
       insuranceEnabled: document.getElementById('setup-insurance-enabled').checked,
@@ -1007,25 +1465,151 @@ async function createNewGameFromSetup() {
       eventsEnabled: Boolean(document.getElementById('setup-events-enabled')?.checked),
     },
   };
+  appState.admissionInFlight = true;
+  const reqSeq = (appState.admissionSeq += 1);
+  setAdmissionControlsDisabled(true);
+  clearReconnectCredentialsInput();
   const createEpoch = bumpNavigationEpoch();
-  const { data } = await apiJson('/api/games', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-  if (createEpoch !== appState.navigationEpoch) return;
-  if (!data.ok) {
-    showToast(data.error?.message ?? 'Failed to create game', 'error');
-    return;
+  try {
+    const { data } = await apiJson('/api/games', {
+      method: 'POST',
+      headers: { 'X-Seat-Token': '' },
+      body: JSON.stringify(payload),
+    });
+    if (createEpoch !== appState.navigationEpoch) return false;
+    if (!data.ok) {
+      showToast(data.error?.message ?? 'Failed to create game', 'error');
+      return false;
+    }
+    resetCurtainState();
+    resetDraftForms();
+    clearPrivateDeskDom();
+    appState.activeTab = 'tile';
+    appState.sessionMode = data.created.mode ?? mode;
+    appState.roomCode = data.created.roomCode ?? null;
+    appState.seatToken = data.created.seatToken ?? null;
+    document.getElementById('privacy-curtain').classList.add('hidden');
+    document.getElementById('setup-view').classList.add('hidden');
+    document.getElementById('game-view').classList.remove('hidden');
+    applyViewPayload(data.view);
+    connectLiveEventStream();
+    if (appState.sessionMode === 'multiplayer' && appState.roomCode) {
+      showToast(
+        `Hosted Room ${appState.roomCode} as ${data.created.defaultViewerId} — share the room code for others to join!`,
+        'success',
+      );
+    } else {
+      showToast(`Started ${data.created.gameId} (${seats.length} players)`, 'success');
+    }
+    return true;
+  } finally {
+    if (reqSeq === appState.admissionSeq) {
+      appState.admissionInFlight = false;
+      setAdmissionControlsDisabled(false);
+    }
   }
-  resetCurtainState();
-  resetDraftForms();
-  clearPrivateDeskDom();
-  appState.activeTab = 'tile';
-  document.getElementById('privacy-curtain').classList.add('hidden');
-  document.getElementById('setup-view').classList.add('hidden');
-  document.getElementById('game-view').classList.remove('hidden');
-  applyViewPayload(data.view);
-  showToast(`Started ${data.created.gameId} (${seats.length} players)`, 'success');
+}
+
+async function joinMultiplayerRoom(roomCodeRaw, playerNameRaw = '') {
+  // W8-R6: Prevent concurrent/repeated Join attempts from claiming multiple seats or dropping the response.
+  if (appState.admissionInFlight) return false;
+  // W8-R4: Preserve exact game IDs (e.g. game-0001) while allowing case-insensitive room codes on the server.
+  const roomRef = String(roomCodeRaw ?? '').trim();
+  if (!roomRef) {
+    showToast('Enter a room code or game ID to join', 'error');
+    return false;
+  }
+  appState.admissionInFlight = true;
+  const reqSeq = (appState.admissionSeq += 1);
+  setAdmissionControlsDisabled(true);
+  clearReconnectCredentialsInput();
+  const joinEpoch = bumpNavigationEpoch();
+  try {
+    const { data } = await apiJson(`/api/rooms/${encodeURIComponent(roomRef)}/join`, {
+      method: 'POST',
+      headers: { 'X-Seat-Token': '' },
+      body: JSON.stringify({
+        ...(playerNameRaw.trim() ? { playerName: playerNameRaw.trim() } : {}),
+      }),
+    });
+    if (joinEpoch !== appState.navigationEpoch) return false;
+    if (!data.ok) {
+      showToast(`[${data.error?.code ?? 'ERROR'}] ${data.error?.message ?? 'Failed to join room'}`, 'error');
+      return false;
+    }
+    resetCurtainState();
+    resetDraftForms();
+    clearPrivateDeskDom();
+    appState.activeTab = 'tile';
+    appState.sessionMode = 'multiplayer';
+    appState.roomCode = data.joined.roomCode;
+    appState.seatToken = data.joined.seatToken;
+    document.getElementById('privacy-curtain').classList.add('hidden');
+    document.getElementById('setup-view').classList.add('hidden');
+    document.getElementById('game-view').classList.remove('hidden');
+    applyViewPayload(data.view);
+    connectLiveEventStream();
+    showToast(`Joined Room ${data.joined.roomCode} as seat ${data.joined.seatId}`, 'success');
+    return true;
+  } finally {
+    if (reqSeq === appState.admissionSeq) {
+      appState.admissionInFlight = false;
+      setAdmissionControlsDisabled(false);
+    }
+  }
+}
+
+async function rejoinMultiplayerRoom(roomCodeRaw, seatTokenRaw) {
+  if (appState.admissionInFlight) return false;
+  // W8-R4: Preserve exact game IDs (e.g. game-0001) while allowing case-insensitive room codes on the server.
+  const roomRef = String(roomCodeRaw ?? '').trim();
+  const token = String(seatTokenRaw ?? '').trim();
+  if (!roomRef || !token) {
+    showToast('Both Room Code / Game ID and Seat Token are required to reconnect', 'error');
+    return false;
+  }
+  appState.admissionInFlight = true;
+  const reqSeq = (appState.admissionSeq += 1);
+  setAdmissionControlsDisabled(true);
+  const rejoinEpoch = bumpNavigationEpoch();
+  try {
+    const { data } = await apiJson(`/api/rooms/${encodeURIComponent(roomRef)}/rejoin`, {
+      method: 'POST',
+      headers: { 'X-Seat-Token': token },
+      body: JSON.stringify({ seatToken: token }),
+    });
+    if (rejoinEpoch !== appState.navigationEpoch) {
+      return false;
+    }
+    if (!data.ok) {
+      showToast(`[${data.error?.code ?? 'ERROR'}] ${data.error?.message ?? 'Reconnect failed'}`, 'error');
+      return false;
+    }
+    resetCurtainState();
+    resetDraftForms();
+    clearPrivateDeskDom();
+    appState.activeTab = 'tile';
+    appState.sessionMode = 'multiplayer';
+    appState.roomCode = data.rejoined.roomCode;
+    appState.seatToken = token;
+    document.getElementById('privacy-curtain').classList.add('hidden');
+    document.getElementById('setup-view').classList.add('hidden');
+    document.getElementById('game-view').classList.remove('hidden');
+    applyViewPayload(data.view);
+    connectLiveEventStream();
+    showToast(
+      `Reconnected to Room ${data.rejoined.roomCode ?? data.rejoined.gameId} as ${data.rejoined.seatId}`,
+      'success',
+    );
+    return true;
+  } finally {
+    // W8-R3: Always scrub the Lobby reconnect token input on completion, failure, or interruption.
+    clearReconnectCredentialsInput();
+    if (reqSeq === appState.admissionSeq) {
+      appState.admissionInFlight = false;
+      setAdmissionControlsDisabled(false);
+    }
+  }
 }
 
 // ==================== GAME VIEW RENDERING ====================
@@ -1038,6 +1622,7 @@ function renderGameView() {
 
   // Top HUD
   document.getElementById('hud-game-id').textContent = view.gameId;
+  updateRoomHudBadge();
   document.getElementById('hud-year-phase').textContent = `Year ${pub.year} · ${stageDisplayLabel(view.clock.stage)}`;
 
   const macroEl = document.getElementById('hud-macro-badge');
@@ -1108,9 +1693,10 @@ function renderGameView() {
     ? 'Export and verify full Year 12 replay bundle'
     : 'Full replay export unlocks at Year 12 game_over to protect private bids and offers';
 
-  // Seat Switcher (W6-R1: keep bot desks non-selectable during live play when humans are seated)
+  // Seat Switcher (W6-R1: keep bot desks non-selectable; Wave 08 multiplayer: lock viewer to authenticated seat)
   const switcherEl = document.getElementById('seat-switcher');
   const hasHumans = humanSeats.length > 0;
+  const isMultiplayer = view.mode === 'multiplayer';
   switcherEl.innerHTML = view.seats
     .map((s) => {
       const isActive = s.id === view.viewerId;
@@ -1120,6 +1706,10 @@ function renderGameView() {
         (pub.phase === 'year0_role_draft' && pub.roleDraftOrder?.[pub.roleDraftCursor] === s.id);
       const seatPub = pub.publicPlayers[s.id];
       const connStatus = seatPub?.connectionStatus ?? 'connected';
+      const openBadge =
+        isMultiplayer && s.kind === 'human' && s.claimed === false
+          ? '<span class="conn-badge conn-open">Open</span>'
+          : '';
       const connTag =
         connStatus === 'disconnected'
           ? '<span class="conn-badge conn-disconnected">DC</span>'
@@ -1131,16 +1721,20 @@ function renderGameView() {
           ? `<span class="muted small">· ${escapeHtml(ROLE_META[seatPub.role].name.split(' ')[0])}</span>`
           : '';
       const botLocked = hasHumans && pub.phase !== 'game_over' && s.kind === 'bot';
-      if (botLocked) {
+      const lockedInMultiplayer = isMultiplayer && !isActive;
+      if (botLocked || lockedInMultiplayer) {
         return `
           <span
-            class="seat-btn bot-seat"
+            class="seat-btn ${isActive ? 'active' : ''} ${s.kind === 'bot' ? 'bot-seat' : ''}"
             aria-disabled="true"
-            title="Bot private desk is hidden during active play"
+            title="${botLocked ? 'Bot private desk is hidden during active play' : 'Authenticated multiplayer seat'}"
           >
+            ${s.ready ? '<span class="ready-dot"></span>' : ''}
             <span>${escapeHtml(s.name)}</span>
-            <span class="muted small">(Bot)</span>
+            <span class="muted small">(${s.kind === 'bot' ? 'Bot' : s.id})</span>
             ${roleShort}
+            ${openBadge}
+            ${connTag}
             ${isMayor ? '<span title="Sitting Mayor">★</span>' : ''}
             ${draftActive ? '<span class="v-warn" title="Draft turn">●</span>' : ''}
           </span>
@@ -1156,6 +1750,7 @@ function renderGameView() {
           <span>${escapeHtml(s.name)}</span>
           <span class="muted small">(${s.kind === 'bot' ? 'Bot' : s.id})</span>
           ${roleShort}
+          ${openBadge}
           ${connTag}
           ${isMayor ? '<span title="Sitting Mayor">★</span>' : ''}
           ${draftActive ? '<span class="v-warn" title="Draft turn">●</span>' : ''}
@@ -1457,7 +2052,7 @@ function renderBoardCenter() {
       if (p.bankruptcyCount > 0) badges.push(`Ch11×${p.bankruptcyCount}`);
       return `
         <tr class="${pid === view.viewerId ? 'is-viewer-row' : ''}">
-          <td><strong>${escapeHtml(p.name)}</strong> <span class="muted small">(${escapeHtml(pid)})</span></td>
+          <td><strong>${escapeHtml(getPlayerName(pub, pid))}</strong> <span class="muted small">(${escapeHtml(pid)})</span></td>
           <td class="mono">${p.creditScore}</td>
           <td class="mono">${p.prestige}</td>
           <td class="mono">${ownedCount}</td>
@@ -1676,31 +2271,49 @@ function renderTileTab() {
   } else if (isPhase2Open(view)) {
     let html = '<h3>Tile Actions (Phase 2)</h3>';
 
-    // Option A: Sealed Bid on unowned buildable/hub tile
+    // Option A: Sealed Bid on unowned buildable/hub tile (persisted across SSE redraws — W8-R1b)
     if (tile.kind !== 'corner' && tile.totalShares === 0) {
       const minBid = Math.ceil(0.8 * tile.basePrice);
       const unownedTiles = pub.tiles.filter(
         (t) => t.kind !== 'corner' && t.totalShares === 0 && t.index !== tile.index,
       );
+      if (appState.sealedBidForm.tileIndex !== tile.index) {
+        appState.sealedBidForm = {
+          tileIndex: tile.index,
+          primaryBid: String(tile.basePrice),
+          primaryBidTouched: false,
+          backupTile: '',
+          backupBid: '0',
+        };
+      }
+      const savedPrimaryBid = appState.sealedBidForm.primaryBidTouched
+        ? String(appState.sealedBidForm.primaryBid)
+        : String(tile.basePrice);
+      const savedBackupTile = String(appState.sealedBidForm.backupTile ?? '');
+      const backupValid =
+        savedBackupTile === '' ||
+        unownedTiles.some((t) => String(t.index) === savedBackupTile);
+      const savedBackupBid = String(appState.sealedBidForm.backupBid ?? '0');
       html += `
         <p class="muted small">Sealed Auction (1 AP) · Min Bid: <strong>${formatMoney(minBid)}</strong></p>
         <div class="form-row-2">
           <label class="field">
             <span>Primary Bid (#${tile.index})</span>
-            <input id="input-primary-bid" type="number" min="${minBid}" step="10" value="${tile.basePrice}" />
+            <input id="input-primary-bid" type="number" min="${minBid}" step="10" value="${escapeHtml(savedPrimaryBid)}" />
           </label>
           <label class="field">
             <span>Backup Tile (Optional)</span>
             <select id="input-backup-tile">
-              <option value="">None</option>
-              ${unownedTiles.map((t) => `<option value="${t.index}">#${t.index} ${escapeHtml(t.name)} (min ${formatMoney(Math.ceil(0.8 * t.basePrice))})</option>`).join('')}
+              ${!backupValid ? '<option value="__invalid__" selected>-- Previous backup unavailable; select None or tile --</option>' : ''}
+              <option value="" ${savedBackupTile === '' ? 'selected' : ''}>None</option>
+              ${unownedTiles.map((t) => `<option value="${t.index}" ${savedBackupTile === String(t.index) ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)} (min ${formatMoney(Math.ceil(0.8 * t.basePrice))})</option>`).join('')}
             </select>
           </label>
         </div>
         <div class="form-row-2">
           <label class="field">
             <span>Backup Bid ($)</span>
-            <input id="input-backup-bid" type="number" min="0" step="10" value="0" />
+            <input id="input-backup-bid" type="number" min="0" step="10" value="${escapeHtml(savedBackupBid)}" />
           </label>
           <div class="btn-row" style="align-items:flex-end">
             <button type="button" class="btn btn-secondary btn-sm" data-action="preview-sealed-bid">Preview</button>
@@ -1730,15 +2343,35 @@ function renderTileTab() {
           a.orderingPlayerId === view.viewerId &&
           a.consumedByOrderId === null,
       );
+      const validBuildActions = [
+        ...(!hasBuilding ? ['build'] : []),
+        ...(canUpgrade ? ['upgrade'] : []),
+        ...(hasBuilding ? ['demolish'] : []),
+      ];
+      if (appState.buildForm.tileIndex !== tile.index) {
+        appState.buildForm = {
+          tileIndex: tile.index,
+          action: validBuildActions[0] ?? '',
+          buildingType: hasBuilding ? tile.building.type : 'R',
+        };
+      }
+      const savedBuildAction = validBuildActions.includes(appState.buildForm.action)
+        ? appState.buildForm.action
+        : (validBuildActions[0] ?? '');
+      const savedBuildType = hasBuilding
+        ? tile.building.type
+        : Object.hasOwn(BUILDING_LABELS, appState.buildForm.buildingType)
+          ? appState.buildForm.buildingType
+          : 'R';
       html += `
         <p class="muted small">Construction Order (1 AP) · You are Acting CEO of #${tile.index}.</p>
         <div class="form-row-2">
           <label class="field">
             <span>Action</span>
             <select id="input-build-action">
-              ${!hasBuilding ? '<option value="build">Build Level 1</option>' : ''}
-              ${canUpgrade ? `<option value="upgrade">Upgrade to ${tile.building.type}${tile.building.level + 1} (${formatMoney(upgradeCost)}${upgradeCost !== rawUpgradeCost ? `, list ${formatMoney(rawUpgradeCost)}` : ''})</option>` : ''}
-              ${hasBuilding ? '<option value="demolish">Demolish (needs >50% vote)</option>' : ''}
+              ${!hasBuilding ? `<option value="build" ${savedBuildAction === 'build' ? 'selected' : ''}>Build Level 1</option>` : ''}
+              ${canUpgrade ? `<option value="upgrade" ${savedBuildAction === 'upgrade' ? 'selected' : ''}>Upgrade to ${tile.building.type}${tile.building.level + 1} (${formatMoney(upgradeCost)}${upgradeCost !== rawUpgradeCost ? `, list ${formatMoney(rawUpgradeCost)}` : ''})</option>` : ''}
+              ${hasBuilding ? `<option value="demolish" ${savedBuildAction === 'demolish' ? 'selected' : ''}>Demolish (needs >50% vote)</option>` : ''}
             </select>
           </label>
           <label class="field">
@@ -1752,7 +2385,7 @@ function renderTileTab() {
                     effCost !== listCost
                       ? `${formatMoney(effCost)} (list ${formatMoney(listCost)})`
                       : formatMoney(effCost);
-                  const sel = hasBuilding && tile.building.type === k ? 'selected' : '';
+                  const sel = savedBuildType === k ? 'selected' : '';
                   return `<option value="${k}" ${sel}>${lbl} · ${costLabel}</option>`;
                 })
                 .join('')}
@@ -1807,7 +2440,7 @@ function renderTileTab() {
         label: `Bank Lot · Tile #${l.tileIndex}`,
         tileIndex: l.tileIndex,
         shares: l.bankShares,
-        floor: l.floorPrice,
+        floor: l.auctionFloor ?? l.floorPrice ?? 0,
       })),
       ...openAntiLots.map((l) => {
         const lotTile = pub.tiles[l.tileIndex];
@@ -1818,7 +2451,7 @@ function renderTileTab() {
             : 0;
         return {
           lotId: l.id,
-          label: `Antitrust Lot (${l.defendantId}) · Tile #${l.tileIndex}`,
+          label: `Antitrust Lot (${getPlayerName(pub, l.defendantId)} / ${l.defendantId}) · Tile #${l.tileIndex}`,
           tileIndex: l.tileIndex,
           shares: l.sharesLocked,
           floor,
@@ -1837,6 +2470,10 @@ function renderTileTab() {
               .filter((b) => b.lotId === lot.lotId && b.status === 'pending')
               .reduce((m, b) => Math.max(m, b.bidAmount), 0);
             const suggest = Math.max(lot.floor, topBid + 10);
+            if (!Object.hasOwn(appState.liquidationBidsForm, lot.lotId)) {
+              appState.liquidationBidsForm[lot.lotId] = String(suggest);
+            }
+            const savedBid = String(appState.liquidationBidsForm[lot.lotId]);
             return `
               <div class="offer-card status-open">
                 <div class="offer-head">
@@ -1845,7 +2482,7 @@ function renderTileTab() {
                 </div>
                 <div class="small muted">Floor: ${formatMoney(lot.floor)} · Top Bid: ${topBid > 0 ? formatMoney(topBid) : 'None'}</div>
                 <div class="form-row-2" style="margin-top:6px;margin-bottom:0">
-                  <input type="number" class="liq-bid-amount" data-lot-id="${escapeHtml(lot.lotId)}" min="${lot.floor}" step="10" value="${suggest}" />
+                  <input type="number" class="liq-bid-amount" data-lot-id="${escapeHtml(lot.lotId)}" min="${lot.floor}" step="10" value="${escapeHtml(savedBid)}" />
                   <button type="button" class="btn btn-primary btn-sm" data-action="submit-liq-bid" data-tile="${lot.tileIndex}" data-lot-id="${escapeHtml(lot.lotId)}" ${isHumanViewer ? '' : 'disabled'}>
                     Bid on Lot
                   </button>
@@ -1867,12 +2504,25 @@ function renderTileTab() {
   const buildableOwnedTiles = pub.tiles.filter(
     (t) => t.kind === 'buildable' && t.totalShares > 0 && t.acquiredYear !== null && t.acquiredYear < pub.year,
   );
+  const savedAutoLimit = appState.autoFundForm.limitTouched
+    ? String(appState.autoFundForm.limit)
+    : String(priv.autoFundLimit);
+  const savedCoCeo = otherPlayers.includes(appState.autoFundForm.ceo)
+    ? appState.autoFundForm.ceo
+    : (otherPlayers[0] ?? '');
+  const rawCoTile = String(appState.autoFundForm.tile ?? '');
+  const coTileValid =
+    rawCoTile === '' || buildableOwnedTiles.some((t) => String(t.index) === rawCoTile);
+  const savedCoTile =
+    rawCoTile === ''
+      ? (buildableOwnedTiles[0] ? String(buildableOwnedTiles[0].index) : '')
+      : rawCoTile;
   autoCard.innerHTML = `
     <h3>Auto-Fund Limit &amp; Co-Invest</h3>
     <div class="form-row-2">
       <label class="field">
         <span>Auto-Fund Limit ($)</span>
-        <input id="input-autofund-limit" type="number" min="0" step="50" value="${priv.autoFundLimit}" />
+        <input id="input-autofund-limit" type="number" min="0" step="50" value="${escapeHtml(savedAutoLimit)}" />
       </label>
       <div class="btn-row" style="align-items:flex-end">
         <button type="button" class="btn btn-secondary btn-sm" data-action="set-autofund" ${canPhase2 ? '' : 'disabled'}>Save Limit</button>
@@ -1884,13 +2534,14 @@ function renderTileTab() {
         <label class="field">
           <span>Ordering CEO</span>
           <select id="input-coapprove-ceo">
-            ${otherPlayers.map((pid) => `<option value="${escapeHtml(pid)}">${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
+            ${otherPlayers.map((pid) => `<option value="${escapeHtml(pid)}" ${savedCoCeo === pid ? 'selected' : ''}>${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
           </select>
         </label>
         <label class="field">
           <span>Tile</span>
           <select id="input-coapprove-tile">
-            ${buildableOwnedTiles.map((t) => `<option value="${t.index}">#${t.index} ${escapeHtml(t.name)}</option>`).join('')}
+            ${!coTileValid ? '<option value="" selected>-- Previous tile unavailable; select tile --</option>' : ''}
+            ${buildableOwnedTiles.map((t) => `<option value="${t.index}" ${coTileValid && savedCoTile === String(t.index) ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)}</option>`).join('')}
           </select>
         </label>
       </div>
@@ -1898,22 +2549,19 @@ function renderTileTab() {
         <label class="field">
           <span>Action</span>
           <select id="input-coapprove-action">
-            <option value="build">build</option>
-            <option value="upgrade">upgrade</option>
+            <option value="build" ${appState.autoFundForm.action !== 'upgrade' ? 'selected' : ''}>build</option>
+            <option value="upgrade" ${appState.autoFundForm.action === 'upgrade' ? 'selected' : ''}>upgrade</option>
           </select>
         </label>
         <label class="field">
           <span>Type</span>
           <select id="input-coapprove-type">
-            <option value="R">R</option>
-            <option value="I">I</option>
-            <option value="C">C</option>
-            <option value="P">P</option>
+            ${['R', 'I', 'C', 'P'].map((t) => `<option value="${t}" ${appState.autoFundForm.buildingType === t ? 'selected' : ''}>${t}</option>`).join('')}
           </select>
         </label>
         <label class="field">
           <span>Max ($)</span>
-          <input id="input-coapprove-max" type="number" min="1" step="10" value="100" />
+          <input id="input-coapprove-max" type="number" min="1" step="10" value="${escapeHtml(String(appState.autoFundForm.max))}" />
         </label>
       </div>
       <button type="button" class="btn btn-secondary btn-sm" data-action="submit-coapprove" ${canPhase2 && buildableOwnedTiles.length > 0 ? '' : 'disabled'}>
@@ -1946,16 +2594,34 @@ function renderContractsTab() {
   const tradeEligibleTiles = pub.tiles.filter(
     (t) => t.kind !== 'corner' && getUnrestrictedShares(pub, t.index, tradeSellerId, priv) > 0,
   );
-  if (
-    !tradeEligibleTiles.some((t) => t.index === appState.tradeForm.tileIndex)
-  ) {
+  // W8-R1e: Re-default the tile only on initial load or when the user changes seller/role;
+  // if an already-selected tile loses eligibility under a live update, require explicit reselection.
+  if (appState.tradeForm.sellerId !== tradeSellerId) {
+    appState.tradeForm.sellerId = tradeSellerId;
     appState.tradeForm.tileIndex = tradeEligibleTiles[0]?.index ?? null;
+    appState.tradeForm.tileCleared = false;
+  } else if (
+    appState.tradeForm.tileIndex === null &&
+    !appState.tradeForm.tileCleared &&
+    tradeEligibleTiles.length > 0
+  ) {
+    appState.tradeForm.tileIndex = tradeEligibleTiles[0].index;
   }
-  const selectedTradeTile =
-    appState.tradeForm.tileIndex !== null ? pub.tiles[appState.tradeForm.tileIndex] : null;
+  const tradeTileValid =
+    appState.tradeForm.tileIndex !== null &&
+    tradeEligibleTiles.some((t) => t.index === appState.tradeForm.tileIndex);
+  const selectedTradeTile = tradeTileValid ? pub.tiles[appState.tradeForm.tileIndex] : null;
   const maxTradeShares = selectedTradeTile
     ? getUnrestrictedShares(pub, selectedTradeTile.index, tradeSellerId, priv)
     : 0;
+  // W8-R1g: Never silently clamp the requested trade quantity when free shares change;
+  // keep the entered quantity and price intact and block preview/send until corrected.
+  const displayedTradeShares = String(appState.tradeForm.shareAmount);
+  const parsedTradeShares = parseStrictInteger(appState.tradeForm.shareAmount, { min: 1 });
+  const tradeSharesExceedsMax =
+    tradeTileValid && parsedTradeShares.ok && parsedTradeShares.value > maxTradeShares;
+  const tradeQuantityValid =
+    tradeTileValid && parsedTradeShares.ok && parsedTradeShares.value <= maxTradeShares;
 
   const tradeOffersHtml =
     priv.ownDirectTradeOffers.length === 0
@@ -2020,27 +2686,36 @@ function renderContractsTab() {
           ${
             tradeEligibleTiles.length === 0
               ? '<option value="">No unrestricted shares</option>'
-              : tradeEligibleTiles
+              : `${
+                  !tradeTileValid
+                    ? `<option value="" selected>-- ${appState.tradeForm.tileIndex !== null ? `Tile #${appState.tradeForm.tileIndex} no longer eligible; ` : ''}select a tile --</option>`
+                    : ''
+                }${tradeEligibleTiles
                   .map((t) => {
                     const avail = getUnrestrictedShares(pub, t.index, tradeSellerId, priv);
-                    return `<option value="${t.index}" ${appState.tradeForm.tileIndex === t.index ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)} (${avail.toLocaleString()} sh)</option>`;
+                    return `<option value="${t.index}" ${tradeTileValid && appState.tradeForm.tileIndex === t.index ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)} (${avail.toLocaleString()} sh)</option>`;
                   })
-                  .join('')
+                  .join('')}`
           }
         </select>
       </label>
       <label class="field">
         <span>Shares</span>
-        <input id="trade-shares" type="number" min="1" max="${Math.max(1, maxTradeShares)}" step="500" value="${escapeHtml(typeof appState.tradeForm.shareAmount === 'number' ? String(Math.min(Math.max(1, appState.tradeForm.shareAmount), Math.max(1, maxTradeShares))) : String(appState.tradeForm.shareAmount))}" />
+        <input id="trade-shares" type="number" min="1" max="${Math.max(1, maxTradeShares)}" step="500" value="${escapeHtml(displayedTradeShares)}" />
       </label>
       <label class="field">
         <span>Cash Price ($)</span>
         <input id="trade-price" type="number" min="0" step="25" value="${escapeHtml(String(appState.tradeForm.cashPrice))}" />
       </label>
     </div>
+    ${
+      tradeSharesExceedsMax
+        ? `<div class="small v-neg" style="margin-bottom:6px">Requested ${parsedTradeShares.value.toLocaleString()} shares exceeds ${maxTradeShares.toLocaleString()} known free shares on #${appState.tradeForm.tileIndex}; adjust quantity or price before sending.</div>`
+        : ''
+    }
     <div class="btn-row">
-      <button type="button" class="btn btn-secondary btn-sm" data-action="preview-propose-trade" ${canNegotiate && tradeEligibleTiles.length > 0 ? '' : 'disabled'}>Preview Trade Impact</button>
-      <button type="button" class="btn btn-primary btn-sm" data-action="propose-trade" ${canNegotiate && tradeEligibleTiles.length > 0 ? '' : 'disabled'}>Send Trade Offer</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="preview-propose-trade" ${canNegotiate && tradeQuantityValid ? '' : 'disabled'}>Preview Trade Impact</button>
+      <button type="button" class="btn btn-primary btn-sm" data-action="propose-trade" ${canNegotiate && tradeQuantityValid ? '' : 'disabled'}>Send Trade Offer</button>
     </div>
     <div class="offer-list">${tradeOffersHtml}</div>
   `;
@@ -2056,11 +2731,23 @@ function renderContractsTab() {
       t.acquiredYear < pub.year &&
       t.constructionActionYear !== pub.year,
   );
-  if (!contractTiles.some((t) => t.index === appState.contractForm.tileIndex)) {
+  // W8-R1e: Re-default the tile only on initial load or when the user changes builder/role;
+  // if a selected tile loses eligibility under a live update, require explicit reselection.
+  if (appState.contractForm.builderId !== builderId) {
+    appState.contractForm.builderId = builderId;
     appState.contractForm.tileIndex = contractTiles[0]?.index ?? null;
+    appState.contractForm.tileCleared = false;
+  } else if (
+    appState.contractForm.tileIndex === null &&
+    !appState.contractForm.tileCleared &&
+    contractTiles.length > 0
+  ) {
+    appState.contractForm.tileIndex = contractTiles[0].index;
   }
-  const cTile =
-    appState.contractForm.tileIndex !== null ? pub.tiles[appState.contractForm.tileIndex] : null;
+  const contractTileValid =
+    appState.contractForm.tileIndex !== null &&
+    contractTiles.some((t) => t.index === appState.contractForm.tileIndex);
+  const cTile = contractTileValid ? pub.tiles[appState.contractForm.tileIndex] : null;
   if (cTile) {
     if (cTile.building === null) {
       appState.contractForm.action = 'build';
@@ -2088,16 +2775,24 @@ function renderContractsTab() {
       );
     }
   }
+  // Never silently clamp the entered funder contribution when project cost is lower (W8-R3 rec);
+  // keep the entered value visible, report the limit, and block preview/send until corrected.
   const funderParsed = parseStrictInteger(appState.contractForm.funderContribution, { min: 1 });
-  const clampedFunder =
-    contractTotalCost > 0
-      ? Math.min(Math.max(1, funderParsed.ok ? funderParsed.value : 1), contractTotalCost)
-      : 1;
-  const displayedFunderValue =
-    typeof appState.contractForm.funderContribution === 'number'
-      ? String(clampedFunder)
-      : String(appState.contractForm.funderContribution);
-  const builderShortfall = Math.max(0, contractTotalCost - clampedFunder);
+  const displayedFunderValue = String(appState.contractForm.funderContribution);
+  const funderExceedsCost =
+    contractTileValid &&
+    contractTotalCost > 0 &&
+    funderParsed.ok &&
+    funderParsed.value > contractTotalCost;
+  const funderAmountValid =
+    contractTileValid &&
+    contractTotalCost > 0 &&
+    funderParsed.ok &&
+    funderParsed.value <= contractTotalCost;
+  const builderShortfall =
+    contractTotalCost > 0 && funderParsed.ok
+      ? Math.max(0, contractTotalCost - funderParsed.value)
+      : contractTotalCost;
 
   const contractOffersHtml =
     priv.ownConditionalConstructionOffers.length === 0
@@ -2164,12 +2859,16 @@ function renderContractsTab() {
           ${
             contractTiles.length === 0
               ? '<option value="">No eligible tile</option>'
-              : contractTiles
+              : `${
+                  !contractTileValid
+                    ? `<option value="" selected>-- ${appState.contractForm.tileIndex !== null ? `Tile #${appState.contractForm.tileIndex} no longer eligible; ` : ''}select a tile --</option>`
+                    : ''
+                }${contractTiles
                   .map(
                     (t) =>
-                      `<option value="${t.index}" ${appState.contractForm.tileIndex === t.index ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)} (${t.building ? `${t.building.type}${t.building.level}` : 'Empty'})</option>`,
+                      `<option value="${t.index}" ${contractTileValid && appState.contractForm.tileIndex === t.index ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)} (${t.building ? `${t.building.type}${t.building.level}` : 'Empty'})</option>`,
                   )
-                  .join('')
+                  .join('')}`
           }
         </select>
       </label>
@@ -2189,16 +2888,18 @@ function renderContractsTab() {
         <input id="contract-funder-amount" type="number" min="1" max="${Math.max(1, contractTotalCost)}" step="10" value="${escapeHtml(displayedFunderValue)}" />
       </label>
     </div>
-    <div class="small muted" style="margin-bottom:6px">
+    <div class="small ${funderExceedsCost ? 'v-neg' : 'muted'}" style="margin-bottom:6px">
       ${
         contractTotalCost > 0
-          ? `Action: <strong>${appState.contractForm.action.toUpperCase()} ${appState.contractForm.buildingType}</strong> · Total Cost: <strong>${formatMoney(contractTotalCost)}</strong> · Builder Shortfall: <strong>${formatMoney(builderShortfall)}</strong> + 1 AP`
+          ? funderExceedsCost
+            ? `Funder contribution ${formatMoney(funderParsed.value)} exceeds effective project cost ${formatMoney(contractTotalCost)}; reduce contribution to at most ${formatMoney(contractTotalCost)}.`
+            : `Action: <strong>${appState.contractForm.action.toUpperCase()} ${appState.contractForm.buildingType}</strong> · Total Cost: <strong>${formatMoney(contractTotalCost)}</strong> · Builder Shortfall: <strong>${formatMoney(builderShortfall)}</strong> + 1 AP`
           : 'Select an eligible plot (acquired before this year and below max level).'
       }
     </div>
     <div class="btn-row">
-      <button type="button" class="btn btn-secondary btn-sm" data-action="preview-propose-contract" ${canNegotiate && contractTotalCost > 0 ? '' : 'disabled'}>Preview Contract Impact</button>
-      <button type="button" class="btn btn-primary btn-sm" data-action="propose-contract" ${canNegotiate && contractTotalCost > 0 ? '' : 'disabled'}>Send Contract Offer</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="preview-propose-contract" ${canNegotiate && funderAmountValid ? '' : 'disabled'}>Preview Contract Impact</button>
+      <button type="button" class="btn btn-primary btn-sm" data-action="propose-contract" ${canNegotiate && funderAmountValid ? '' : 'disabled'}>Send Contract Offer</button>
     </div>
     <div class="offer-list">${contractOffersHtml}</div>
   `;
@@ -2214,14 +2915,22 @@ function renderContractsTab() {
     const collatTiles = pub.tiles.filter(
       (t) => t.kind !== 'corner' && getUnrestrictedShares(pub, t.index, borrowerId, priv) > 0,
     );
-    // Deliberately clear an incompatible collateral selection if role/counterparty switched borrowers (W7-R8a).
-    if (
-      String(appState.p2pForm.collateralTileIndex).trim() !== '' &&
-      !collatTiles.some((t) => String(t.index) === String(appState.p2pForm.collateralTileIndex))
-    ) {
-      appState.p2pForm.collateralTileIndex = '';
+    // Clear an incompatible collateral selection when role/counterparty intentionally switches borrowers (W7-R8a);
+    // if the same borrower loses the selected collateral tile mid-negotiation, keep it invalid rather than silently unsecuring (W8-R1e).
+    if (appState.p2pForm.borrowerId !== borrowerId) {
+      appState.p2pForm.borrowerId = borrowerId;
+      if (
+        String(appState.p2pForm.collateralTileIndex).trim() !== '' &&
+        !collatTiles.some((t) => String(t.index) === String(appState.p2pForm.collateralTileIndex))
+      ) {
+        appState.p2pForm.collateralTileIndex = '';
+        appState.p2pForm.collateralBoundKey = '';
+      }
     }
-    const parsedCollatTile = parseStrictInteger(appState.p2pForm.collateralTileIndex);
+    const rawCollatTile = String(appState.p2pForm.collateralTileIndex).trim();
+    const p2pCollatValid =
+      rawCollatTile === '' || collatTiles.some((t) => String(t.index) === rawCollatTile);
+    const parsedCollatTile = p2pCollatValid ? parseStrictInteger(rawCollatTile) : { ok: false };
     const maxCollatShares = parsedCollatTile.ok
       ? getUnrestrictedShares(pub, parsedCollatTile.value, borrowerId, priv)
       : 0;
@@ -2229,13 +2938,29 @@ function renderContractsTab() {
       String(appState.p2pForm.maturityYear).trim() !== ''
         ? String(appState.p2pForm.maturityYear)
         : defaultTargetYearForPub(pub);
-    let displayedCollatShares = String(appState.p2pForm.collateralShares);
-    if (!appState.p2pForm.collateralSharesTouched && maxCollatShares > 0) {
-      const defShares = parseStrictInteger(displayedCollatShares, { min: 1 });
-      if (defShares.ok && defShares.value > maxCollatShares) {
-        displayedCollatShares = String(maxCollatShares);
+    // W8-R1h: Commit the initial displayed collateral quantity ONCE when a collateral tile is
+    // selected for a borrower; never auto-shrink or auto-grow it across subsequent live updates.
+    if (rawCollatTile === '') {
+      appState.p2pForm.collateralBoundKey = '';
+    } else if (p2pCollatValid && parsedCollatTile.ok) {
+      const nextBoundKey = `${borrowerId}:${rawCollatTile}`;
+      if (appState.p2pForm.collateralBoundKey !== nextBoundKey) {
+        appState.p2pForm.collateralBoundKey = nextBoundKey;
+        if (!appState.p2pForm.collateralSharesTouched && maxCollatShares > 0) {
+          const defShares = parseStrictInteger(String(appState.p2pForm.collateralShares), { min: 1 });
+          if (defShares.ok && defShares.value > maxCollatShares) {
+            appState.p2pForm.collateralShares = String(maxCollatShares);
+          }
+        }
       }
     }
+    const displayedCollatShares = String(appState.p2pForm.collateralShares);
+    const parsedCollatShares = parseStrictInteger(displayedCollatShares, { min: 1 });
+    const p2pCollatShortfall =
+      rawCollatTile !== '' &&
+      p2pCollatValid &&
+      parsedCollatShares.ok &&
+      parsedCollatShares.value > maxCollatShares;
     const p2pOffers = priv.ownP2PLoanOffers ?? [];
     const p2pLoans = priv.ownP2PLoans ?? [];
     const p2pOffersHtml =
@@ -2279,10 +3004,13 @@ function renderContractsTab() {
              ${p2pLoans
                .map((l) => {
                  const isBorrower = l.borrowerId === view.viewerId;
+                 const savedRepayVal = Object.hasOwn(appState.p2pRepayForm, l.id)
+                   ? String(appState.p2pRepayForm[l.id])
+                   : String(l.remainingPrincipal);
                  const repayCtrl =
                    l.status === 'active' && isBorrower && canNegotiate
                      ? `<div class="form-row-2" style="margin-top:6px;margin-bottom:0">
-                          <input type="number" class="p2p-repay-input" data-loan-id="${escapeHtml(l.id)}" min="1" max="${l.remainingPrincipal}" value="${l.remainingPrincipal}" />
+                          <input type="number" class="p2p-repay-input" data-loan-id="${escapeHtml(l.id)}" min="1" max="${l.remainingPrincipal}" value="${escapeHtml(savedRepayVal)}" />
                           <button type="button" class="btn btn-secondary btn-sm" data-action="repay-p2p" data-loan-id="${escapeHtml(l.id)}">Repay Principal</button>
                         </div>`
                      : '';
@@ -2336,8 +3064,9 @@ function renderContractsTab() {
         <label class="field">
           <span>Pledged Tile (Opt)</span>
           <select id="p2p-collat-tile">
-            <option value="">None (Unsecured)</option>
-            ${collatTiles.map((t) => `<option value="${t.index}" ${String(appState.p2pForm.collateralTileIndex) === String(t.index) ? 'selected' : ''}>#${t.index} (${getUnrestrictedShares(pub, t.index, borrowerId, priv).toLocaleString()} sh)</option>`).join('')}
+            ${!p2pCollatValid ? `<option value="__invalid__" selected>-- Tile #${escapeHtml(rawCollatTile)} no longer eligible; choose None or tile --</option>` : ''}
+            <option value="" ${p2pCollatValid && rawCollatTile === '' ? 'selected' : ''}>None (Unsecured)</option>
+            ${collatTiles.map((t) => `<option value="${t.index}" ${p2pCollatValid && rawCollatTile === String(t.index) ? 'selected' : ''}>#${t.index} (${getUnrestrictedShares(pub, t.index, borrowerId, priv).toLocaleString()} sh)</option>`).join('')}
           </select>
         </label>
       </div>
@@ -2347,9 +3076,14 @@ function renderContractsTab() {
           <input id="p2p-collat-shares" type="number" min="1" ${maxCollatShares > 0 ? `max="${maxCollatShares}"` : ''} step="500" value="${escapeHtml(displayedCollatShares)}" />
         </label>
         <div class="btn-row" style="align-items:flex-end">
-          <button type="button" class="btn btn-primary btn-sm" data-action="propose-p2p" ${canNegotiate ? '' : 'disabled'}>Send P2P Loan Offer</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="propose-p2p" ${canNegotiate && p2pCollatValid && !p2pCollatShortfall ? '' : 'disabled'}>Send P2P Loan Offer</button>
         </div>
       </div>
+      ${
+        p2pCollatShortfall
+          ? `<div class="small v-neg" style="margin-bottom:6px">Pledged ${parsedCollatShares.value.toLocaleString()} shares exceeds ${maxCollatShares.toLocaleString()} known free shares on #${escapeHtml(rawCollatTile)}; adjust collateral before sending.</div>`
+          : ''
+      }
       <div class="offer-list">${p2pOffersHtml}</div>
       ${activeLoansHtml}
     `;
@@ -2442,6 +3176,14 @@ function renderContractsTab() {
         },
       )
       .join('');
+    const delegationNoticesHtml = (priv.ownDelegationNotifications ?? [])
+      .slice(-6)
+      .reverse()
+      .map(
+        (n) =>
+          `<div class="notice-banner small"><strong>[Y${n.year}] Delegation Notice:</strong> ${escapeHtml(formatDelegationTerminationNotice(pub, n))}</div>`,
+      )
+      .join('');
     const activeOtherHtml = [
       ...(priv.ownRevenueSharingContracts ?? []).map(
         (c) =>
@@ -2463,6 +3205,34 @@ function renderContractsTab() {
     if (!others.includes(appState.delegationForm.counterpartyId)) {
       appState.delegationForm.counterpartyId = others[0] ?? '';
     }
+    // W8-R1e: Auto-initialize supply/delegation tile once when unset; never silently substitute if lost.
+    if (
+      String(appState.supplyForm.supplierTileIndex).trim() === '' &&
+      !appState.supplyForm.supplierTileCleared &&
+      myFactories.length > 0
+    ) {
+      appState.supplyForm.supplierTileIndex = String(myFactories[0].index);
+    }
+    if (
+      String(appState.supplyForm.recipientTileIndex).trim() === '' &&
+      !appState.supplyForm.recipientTileCleared &&
+      myStores.length > 0
+    ) {
+      appState.supplyForm.recipientTileIndex = String(myStores[0].index);
+    }
+    if (
+      String(appState.delegationForm.tileIndex).trim() === '' &&
+      !appState.delegationForm.tileCleared &&
+      ownManageableTiles.length > 0
+    ) {
+      appState.delegationForm.tileIndex = String(ownManageableTiles[0].index);
+    }
+    const supTileRaw = String(appState.supplyForm.supplierTileIndex).trim();
+    const supTileValid = supTileRaw !== '' && myFactories.some((t) => String(t.index) === supTileRaw);
+    const recTileRaw = String(appState.supplyForm.recipientTileIndex).trim();
+    const recTileValid = recTileRaw !== '' && myStores.some((t) => String(t.index) === recTileRaw);
+    const delTileRaw = String(appState.delegationForm.tileIndex).trim();
+    const delTileValid = delTileRaw !== '' && ownManageableTiles.some((t) => String(t.index) === delTileRaw);
     if (!others.includes(appState.miscContractForm.revCounterpartyId)) {
       appState.miscContractForm.revCounterpartyId = others[0] ?? '';
     }
@@ -2536,13 +3306,29 @@ function renderContractsTab() {
           <label class="field">
             <span>Factory (I) Tile</span>
             <select id="supply-factory-tile">
-              ${myFactories.length === 0 ? '<option value="">No Factory</option>' : myFactories.map((t) => `<option value="${t.index}" ${String(appState.supplyForm.supplierTileIndex) === String(t.index) ? 'selected' : ''}>#${t.index} ${t.district} (${escapeHtml(t.actingCEO ?? 'none')})</option>`).join('')}
+              ${
+                myFactories.length === 0
+                  ? '<option value="">No Factory</option>'
+                  : `${
+                      !supTileValid
+                        ? `<option value="" selected>-- ${supTileRaw !== '' ? `Tile #${escapeHtml(supTileRaw)} no longer eligible; ` : ''}select a factory --</option>`
+                        : ''
+                    }${myFactories.map((t) => `<option value="${t.index}" ${supTileValid && supTileRaw === String(t.index) ? 'selected' : ''}>#${t.index} ${t.district} (${escapeHtml(t.actingCEO ?? 'none')})</option>`).join('')}`
+              }
             </select>
           </label>
           <label class="field">
             <span>Store (C) Tile</span>
             <select id="supply-store-tile">
-              ${myStores.length === 0 ? '<option value="">No Store</option>' : myStores.map((t) => `<option value="${t.index}" ${String(appState.supplyForm.recipientTileIndex) === String(t.index) ? 'selected' : ''}>#${t.index} ${t.district} (${escapeHtml(t.actingCEO ?? 'none')})</option>`).join('')}
+              ${
+                myStores.length === 0
+                  ? '<option value="">No Store</option>'
+                  : `${
+                      !recTileValid
+                        ? `<option value="" selected>-- ${recTileRaw !== '' ? `Tile #${escapeHtml(recTileRaw)} no longer eligible; ` : ''}select a store --</option>`
+                        : ''
+                    }${myStores.map((t) => `<option value="${t.index}" ${recTileValid && recTileRaw === String(t.index) ? 'selected' : ''}>#${t.index} ${t.district} (${escapeHtml(t.actingCEO ?? 'none')})</option>`).join('')}`
+              }
             </select>
           </label>
         </div>
@@ -2554,7 +3340,7 @@ function renderContractsTab() {
         <div class="form-row-2">
           <label class="field"><span>End Year</span><input id="supply-end-year" type="number" min="${Math.max(1, pub.year)}" max="${pub.config.years.totalYears}" value="${escapeHtml(displayedSupplyEndYear)}" /></label>
           <div class="btn-row" style="align-items:flex-end">
-            <button type="button" class="btn btn-primary btn-sm" data-action="propose-supply" ${canNegotiate && myFactories.length > 0 && myStores.length > 0 ? '' : 'disabled'}>Send Supply Offer</button>
+            <button type="button" class="btn btn-primary btn-sm" data-action="propose-supply" ${canNegotiate && supTileValid && recTileValid ? '' : 'disabled'}>Send Supply Offer</button>
           </div>
         </div>
       </details>
@@ -2571,7 +3357,15 @@ function renderContractsTab() {
           <label class="field">
             <span>My Tile</span>
             <select id="del-tile">
-              ${ownManageableTiles.length === 0 ? '<option value="">No owned plots</option>' : ownManageableTiles.map((t) => `<option value="${t.index}" ${String(appState.delegationForm.tileIndex) === String(t.index) ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)}</option>`).join('')}
+              ${
+                ownManageableTiles.length === 0
+                  ? '<option value="">No owned plots</option>'
+                  : `${
+                      !delTileValid
+                        ? `<option value="" selected>-- ${delTileRaw !== '' ? `Tile #${escapeHtml(delTileRaw)} no longer owned; ` : ''}select a tile --</option>`
+                        : ''
+                    }${ownManageableTiles.map((t) => `<option value="${t.index}" ${delTileValid && delTileRaw === String(t.index) ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)}</option>`).join('')}`
+              }
             </select>
           </label>
           <label class="field"><span>Expires Year</span><input id="del-expires" type="number" min="${Math.max(1, pub.year)}" max="${pub.config.years.totalYears}" value="${escapeHtml(displayedDelExpires)}" /></label>
@@ -2586,7 +3380,7 @@ function renderContractsTab() {
           <label class="field"><span>Bonus Amount ($)</span><input id="del-bonus-amt" type="number" min="0" step="10" value="${escapeHtml(String(appState.delegationForm.bonusAmount))}" /></label>
           <label class="field checkbox-field" style="align-items:flex-end"><input id="del-salary-loss" type="checkbox" ${appState.delegationForm.salaryPaidOnLoss ? 'checked' : ''} /><span>Pay salary on loss</span></label>
         </div>
-        <button type="button" class="btn btn-primary btn-sm" data-action="propose-delegation" ${canNegotiate && ownManageableTiles.length > 0 ? '' : 'disabled'}>Send Delegation Offer</button>
+        <button type="button" class="btn btn-primary btn-sm" data-action="propose-delegation" ${canNegotiate && delTileValid ? '' : 'disabled'}>Send Delegation Offer</button>
       </details>
 
       <details style="margin-top:8px">
@@ -2671,6 +3465,7 @@ function renderContractsTab() {
       </details>
 
       <div class="offer-list">${supplyOffersHtml}${delOffersHtml}${revOffersHtml}${wagerOffersHtml}${pledgeOffersHtml}</div>
+      ${delegationNoticesHtml ? `<div class="divider"></div>${delegationNoticesHtml}` : ''}
       ${activeSupplyHtml || deliveriesHtml || activeDelHtml || activeOtherHtml ? `<div class="divider"></div><div class="ledger-list">${activeSupplyHtml}${deliveriesHtml}${activeDelHtml}${activeOtherHtml}</div>` : ''}
     `;
   }
@@ -2690,15 +3485,20 @@ function renderContractsTab() {
           })
           .join('');
 
+  const savedChatRecipient = String(appState.chatForm.recipientId ?? '');
+  const chatRecipientValid = savedChatRecipient === '' || others.includes(savedChatRecipient);
+  const savedChatText = String(appState.chatForm.text ?? '');
+
   document.getElementById('chat-panel').innerHTML = `
     <h3>Negotiation Chat (Table &amp; Private DMs)</h3>
     <div class="chat-log" id="chat-log-scroll">${chatHtml}</div>
     <div class="form-row-2" style="margin-bottom:6px">
       <select id="chat-recipient">
-        <option value="">All Players (Public Table)</option>
-        ${others.map((pid) => `<option value="${escapeHtml(pid)}">Private DM → ${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
+        ${!chatRecipientValid ? '<option value="__invalid__" selected>-- Recipient unavailable; choose Public or player --</option>' : ''}
+        <option value="" ${savedChatRecipient === '' ? 'selected' : ''}>All Players (Public Table)</option>
+        ${others.map((pid) => `<option value="${escapeHtml(pid)}" ${savedChatRecipient === pid ? 'selected' : ''}>Private DM → ${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
       </select>
-      <input id="chat-input" type="text" maxlength="300" placeholder="Propose a deal or message..." />
+      <input id="chat-input" type="text" maxlength="300" placeholder="Propose a deal or message..." value="${escapeHtml(savedChatText)}" />
     </div>
     <button type="button" class="btn btn-secondary btn-sm" data-action="send-chat" ${viewerSeat?.kind === 'human' ? '' : 'disabled'}>Send Message</button>
   `;
@@ -2745,7 +3545,7 @@ function renderFinanceTab() {
       ${viewerPub.loanBanYears > 0 ? ` · <strong class="v-neg">Loan Ban (${viewerPub.loanBanYears}y)</strong>` : ''}
     </div>
     <div class="form-row-2" style="margin-top:8px">
-      <input id="bank-amount" type="number" min="1" step="50" value="200" />
+      <input id="bank-amount" type="number" min="1" step="50" value="${escapeHtml(String(appState.bankForm.amount))}" />
       <div class="btn-row" style="margin-top:0">
         <button type="button" class="btn btn-primary btn-sm" data-action="bank-borrow" ${canPhase2 && remainingCap > 0 && !pub.isRecession && viewerPub.loanBanYears === 0 ? '' : 'disabled'}>Borrow</button>
         <button type="button" class="btn btn-secondary btn-sm" data-action="bank-repay" ${canPhase2 && priv.bankDebt > 0 ? '' : 'disabled'}>Repay</button>
@@ -2788,14 +3588,18 @@ function renderFinanceTab() {
     let polHtml = `
       <div class="card-head">
         <h3>City Politics &amp; Decrees</h3>
-        <span class="mono-tag">${pub.activeMayorId ? `Mayor: ${pub.activeMayorId}` : 'Vacant'}</span>
+        <span class="mono-tag">${pub.activeMayorId ? `Mayor: ${escapeHtml(getPlayerName(pub, pub.activeMayorId))} (${escapeHtml(pub.activeMayorId)})` : 'Vacant'}</span>
       </div>
     `;
 
-    // Election Ballot
+    // Election Ballot (preserves candidate and campaign spend across live SSE redraws — W8-R1)
     if (pub.electionPending && !pub.electionResolved) {
       const eligible = pub.playerOrder.filter((pid) => pub.publicPlayers[pid].consecutiveMayorTerms < 2);
       const alreadyVoted = priv.ownElectionBallots.some((b) => b.year === pub.year);
+      const savedCand = String(appState.electionForm.candidateId ?? '');
+      const candValid = savedCand === '' || eligible.includes(savedCand);
+      const effectiveCand = savedCand === '' ? (eligible[0] ?? '') : savedCand;
+      const savedSpend = String(appState.electionForm.campaignSpend ?? '0');
       polHtml += `
         <div class="offer-card status-open">
           <strong>Year ${pub.year} Secret Election Ballot</strong>
@@ -2803,16 +3607,21 @@ function renderFinanceTab() {
             <label class="field">
               <span>Candidate</span>
               <select id="election-candidate">
-                ${eligible.map((pid) => `<option value="${escapeHtml(pid)}">${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
+                ${!candValid ? '<option value="" selected>-- Previous candidate ineligible; select candidate --</option>' : ''}
+                ${eligible.map((pid) => `<option value="${escapeHtml(pid)}" ${candValid && effectiveCand === pid ? 'selected' : ''}>${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
               </select>
             </label>
             <label class="field">
               <span>Campaign Spend</span>
               <select id="election-spend">
-                <option value="0">$0 (+0 votes)</option>
-                <option value="100">$100 (+1 vote)</option>
-                <option value="400">$400 (+2 votes)</option>
-                <option value="900">$900 (+3 votes)</option>
+                ${[
+                  ['0', '$0 (+0 votes)'],
+                  ['100', '$100 (+1 vote)'],
+                  ['400', '$400 (+2 votes)'],
+                  ['900', '$900 (+3 votes)'],
+                ]
+                  .map(([v, lbl]) => `<option value="${v}" ${savedSpend === v ? 'selected' : ''}>${lbl}</option>`)
+                  .join('')}
               </select>
             </label>
           </div>
@@ -2823,10 +3632,17 @@ function renderFinanceTab() {
       `;
     }
 
-    // Mayor Decrees (visible only to sitting Mayor during the Phase 1 decree stage — W6-R3i)
+    // Mayor Decrees (visible only to sitting Mayor during the Phase 1 decree stage — W6-R3i, preserved across SSE — W8-R1)
     if (pub.activeMayorId === view.viewerId && canDecree) {
-      const targetOpts = ['Q1', 'Q2', 'Q3', 'Q4', 'R', 'I', 'C', 'P']
-        .map((v) => `<option value="${v}">${v}</option>`)
+      const savedDecKind = String(appState.decreeForm.kind ?? 'subsidy');
+      const savedDecTarget = String(appState.decreeForm.target ?? 'Q1');
+      const savedDecAmt = String(appState.decreeForm.amount ?? '200');
+      const targetOpts = [
+        ...['Q1', 'Q2', 'Q3', 'Q4', 'R', 'I', 'C', 'P'].map((v) => [v, v]),
+        ['2', '+2pp'],
+        ['-2', '-2pp'],
+      ]
+        .map(([v, lbl]) => `<option value="${v}" ${savedDecTarget === v ? 'selected' : ''}>${lbl}</option>`)
         .join('');
       polHtml += `
         <div class="offer-card" style="margin-top:8px">
@@ -2835,20 +3651,24 @@ function renderFinanceTab() {
             <label class="field">
               <span>Decree</span>
               <select id="decree-kind">
-                <option value="subsidy">Major: Subsidy ($200)</option>
-                <option value="inspection">Major: Inspection (0.85×)</option>
-                <option value="stimulus">Major: Stimulus</option>
-                <option value="rate_adjustment">Minor: Rate ±2pp</option>
-                <option value="embezzlement">Minor: Embezzlement (Secret)</option>
+                ${[
+                  ['subsidy', 'Major: Subsidy ($200)'],
+                  ['inspection', 'Major: Inspection (0.85×)'],
+                  ['stimulus', 'Major: Stimulus'],
+                  ['rate_adjustment', 'Minor: Rate ±2pp'],
+                  ['embezzlement', 'Minor: Embezzlement (Secret)'],
+                ]
+                  .map(([v, lbl]) => `<option value="${v}" ${savedDecKind === v ? 'selected' : ''}>${lbl}</option>`)
+                  .join('')}
               </select>
             </label>
             <label class="field">
               <span>Target / Dir</span>
-              <select id="decree-target">${targetOpts}<option value="2">+2pp</option><option value="-2">-2pp</option></select>
+              <select id="decree-target">${targetOpts}</select>
             </label>
             <label class="field">
               <span>Amount ($)</span>
-              <input id="decree-amount" type="number" min="0" step="50" value="200" />
+              <input id="decree-amount" type="number" min="0" step="50" value="${escapeHtml(savedDecAmt)}" />
             </label>
           </div>
           <button type="button" class="btn btn-primary btn-sm" data-action="issue-decree">Issue Decree (0 AP)</button>
@@ -2880,7 +3700,7 @@ function renderFinanceTab() {
     if (pub.openNoConfidenceMotion && pub.openNoConfidenceMotion.targetMayorId !== view.viewerId) {
       polHtml += `
         <div class="offer-card status-open" style="margin-top:6px">
-          <div class="small"><strong>No-Confidence Motion vs ${escapeHtml(pub.openNoConfidenceMotion.targetMayorId)}</strong> (${pub.openNoConfidenceMotion.yesCount}/${pub.openNoConfidenceMotion.threshold})</div>
+          <div class="small"><strong>No-Confidence Motion vs ${escapeHtml(getPlayerName(pub, pub.openNoConfidenceMotion.targetMayorId))} (${escapeHtml(pub.openNoConfidenceMotion.targetMayorId)})</strong> (${pub.openNoConfidenceMotion.yesCount}/${pub.openNoConfidenceMotion.threshold})</div>
           <div class="offer-actions">
             <button type="button" class="btn btn-danger btn-sm" data-action="vote-no-confidence" data-approve="true" ${canPhase2 ? '' : 'disabled'}>Vote Remove</button>
             <button type="button" class="btn btn-ghost btn-sm" data-action="vote-no-confidence" data-approve="false" ${canPhase2 ? '' : 'disabled'}>Vote Keep</button>
@@ -2892,7 +3712,7 @@ function renderFinanceTab() {
       if (c.defendantId === view.viewerId) continue;
       polHtml += `
         <div class="offer-card status-open" style="margin-top:6px">
-          <div class="small"><strong>Antitrust Case vs ${escapeHtml(c.defendantId)}</strong> (${c.yesCount}/${c.threshold})</div>
+          <div class="small"><strong>Antitrust Case vs ${escapeHtml(getPlayerName(pub, c.defendantId))} (${escapeHtml(c.defendantId)})</strong> (${c.yesCount}/${c.threshold})</div>
           <div class="offer-actions">
             <button type="button" class="btn btn-danger btn-sm" data-action="vote-antitrust" data-defendant="${escapeHtml(c.defendantId)}" data-approve="true" ${canPhase2 ? '' : 'disabled'}>Vote Forced Sale</button>
             <button type="button" class="btn btn-ghost btn-sm" data-action="vote-antitrust" data-defendant="${escapeHtml(c.defendantId)}" data-approve="false" ${canPhase2 ? '' : 'disabled'}>Vote Against</button>
@@ -2903,15 +3723,25 @@ function renderFinanceTab() {
     polPanel.innerHTML = polHtml;
   }
 
-  // Covert Actions Card
+  // Covert Actions Card (preserves chosen action & target across live SSE redraws — W8-R1d)
   const covPanel = document.getElementById('covert-panel');
   if (!pub.config.modules.politicsEnabled) {
     covPanel.innerHTML = '<h3>Covert Actions</h3><p class="muted small">Disabled with politics module.</p>';
   } else {
     const others = pub.playerOrder.filter((pid) => pid !== view.viewerId);
-    const tileOpts = pub.tiles
-      .filter((t) => t.kind !== 'corner' && t.totalShares > 0)
-      .map((t) => `<option value="${t.index}">#${t.index} ${escapeHtml(t.name)} (${t.ownerCEO ?? 'Bank'})</option>`)
+    const ownedCovertTiles = pub.tiles.filter((t) => t.kind !== 'corner' && t.totalShares > 0);
+    const validCovertTargets = new Set([
+      ...ownedCovertTiles.map((t) => String(t.index)),
+      ...others.map((pid) => `player:${pid}`),
+    ]);
+    const savedCovertKind = String(appState.covertForm.kind ?? 'security');
+    const savedCovertTarget = String(appState.covertForm.target ?? '');
+    const targetValid = savedCovertTarget === '' || validCovertTargets.has(savedCovertTarget);
+    const tileOpts = ownedCovertTiles
+      .map(
+        (t) =>
+          `<option value="${t.index}" ${savedCovertTarget === String(t.index) ? 'selected' : ''}>#${t.index} ${escapeHtml(t.name)} (${escapeHtml(t.ownerCEO ? getPlayerName(pub, t.ownerCEO) : 'Bank')})</option>`,
+      )
       .join('');
     covPanel.innerHTML = `
       <h3>Covert Actions (1 AP)</h3>
@@ -2919,18 +3749,23 @@ function renderFinanceTab() {
         <label class="field">
           <span>Action</span>
           <select id="covert-kind">
-            <option value="security">Internal Security ($150)</option>
-            <option value="strike">Strike Target Tile</option>
-            <option value="audit">Audit Mayor ($250)</option>
-            <option value="no_confidence">File No-Confidence ($300)</option>
-            <option value="antitrust">File Antitrust ($300)</option>
+            ${[
+              ['security', 'Internal Security ($150)'],
+              ['strike', 'Strike Target Tile'],
+              ['audit', 'Audit Mayor ($250)'],
+              ['no_confidence', 'File No-Confidence ($300)'],
+              ['antitrust', 'File Antitrust ($300)'],
+            ]
+              .map(([v, lbl]) => `<option value="${v}" ${savedCovertKind === v ? 'selected' : ''}>${lbl}</option>`)
+              .join('')}
           </select>
         </label>
         <label class="field">
           <span>Target Tile / Defendant</span>
           <select id="covert-target">
+            ${!targetValid ? '<option value="" selected>-- Previous target unavailable; choose a target --</option>' : ''}
             ${tileOpts}
-            ${others.map((pid) => `<option value="player:${escapeHtml(pid)}">Player: ${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
+            ${others.map((pid) => `<option value="player:${escapeHtml(pid)}" ${savedCovertTarget === `player:${pid}` ? 'selected' : ''}>Player: ${escapeHtml(getPlayerName(pub, pid))} (${escapeHtml(pid)})</option>`).join('')}
           </select>
         </label>
       </div>
@@ -3024,17 +3859,24 @@ function renderLedgerTab() {
                .join('')}
            </div>`;
     const humanSeatsAll = view.seats.filter((s) => s.kind === 'human');
+    const isMpMode = view.mode === 'multiplayer';
     const connRows = humanSeatsAll
       .map((s) => {
         const sp = pub.publicPlayers[s.id];
         const status = sp?.connectionStatus ?? 'connected';
         const absentY = sp?.consecutiveAbsentYears ?? 0;
         const btnAction = status === 'connected' ? 'disconnect' : 'reconnect';
-        const btnLabel = status === 'connected' ? 'Simulate Disconnect' : 'Reconnect Seat';
+        const btnLabel = status === 'connected' ? (isMpMode ? 'Disconnect My Seat' : 'Simulate Disconnect') : 'Reconnect Seat';
+        const canControlSeat = !isMpMode || s.id === view.viewerId;
+        const openNote = isMpMode && s.claimed === false ? '<span class="conn-badge conn-open">open</span>' : '';
         return `
           <div class="share-row" style="align-items:center;margin-top:4px">
-            <span><strong>${escapeHtml(s.name)}</strong> (${escapeHtml(s.id)}) <span class="conn-badge conn-${status}">${escapeHtml(status)}</span> ${absentY > 0 ? `<span class="muted small">${absentY}y absent</span>` : ''}</span>
-            <button type="button" class="btn btn-ghost btn-sm" data-action="toggle-connection" data-target-player="${escapeHtml(s.id)}" data-conn-action="${btnAction}" ${pub.phase === 'game_over' ? 'disabled' : ''}>${btnLabel}</button>
+            <span><strong>${escapeHtml(s.name)}</strong> (${escapeHtml(s.id)}) ${openNote} <span class="conn-badge conn-${status}">${escapeHtml(status)}</span> ${absentY > 0 ? `<span class="muted small">${absentY}y absent</span>` : ''}</span>
+            ${
+              canControlSeat
+                ? `<button type="button" class="btn btn-ghost btn-sm" data-action="toggle-connection" data-target-player="${escapeHtml(s.id)}" data-conn-action="${btnAction}" ${pub.phase === 'game_over' ? 'disabled' : ''}>${btnLabel}</button>`
+                : ''
+            }
           </div>
         `;
       })
@@ -3302,10 +4144,14 @@ async function handleDeskAction(btn) {
       showToast('Repayment amount must be a positive whole integer', 'error');
       return;
     }
-    await dispatchCommand(
+    const ok = await dispatchCommand(
       { type: 'repay_p2p_loan', playerId: view.viewerId, loanId, amount: amountRes.value },
       `Repaid ${formatMoney(amountRes.value)} on P2P loan ${loanId}`,
     );
+    if (ok) {
+      delete appState.p2pRepayForm[loanId];
+      renderContractsTab();
+    }
     return;
   }
 
@@ -3405,6 +4251,11 @@ async function handleDeskAction(btn) {
     }
     if (!tileRes.ok || !expRes.ok || !salRes.ok || !pctRes.ok || !spendRes.ok || !bonusThreshRes.ok || !bonusAmtRes.ok) {
       showToast('All CEO delegation amounts, years, and percentages must be valid whole integers', 'error');
+      return;
+    }
+    const delTile = pub.tiles[tileRes.value];
+    if (!delTile || delTile.kind === 'corner' || delTile.ownerCEO !== view.viewerId) {
+      showToast('Select a valid tile you currently control before sending a CEO delegation offer', 'error');
       return;
     }
     if (bonusAmtRes.value > 0 && bonusThreshRes.value === null) {
@@ -3709,7 +4560,11 @@ async function handleDeskAction(btn) {
     if (action === 'preview-sealed-bid') {
       await runPreview(cmd, `Sealed Bid on #${appState.selectedTileIndex} (${formatMoney(primaryRes.value)})`);
     } else {
-      await dispatchCommand(cmd, `Submitted sealed bid on #${appState.selectedTileIndex}`);
+      const ok = await dispatchCommand(cmd, `Submitted sealed bid on #${appState.selectedTileIndex}`);
+      if (ok) {
+        appState.sealedBidForm = defaultSealedBidForm();
+        renderTileTab();
+      }
     }
     return;
   }
@@ -3754,7 +4609,7 @@ async function handleDeskAction(btn) {
       showToast('Liquidation bid must be a positive whole integer', 'error');
       return;
     }
-    await dispatchCommand(
+    const ok = await dispatchCommand(
       {
         type: 'submit_liquidation_bid',
         playerId: view.viewerId,
@@ -3764,6 +4619,10 @@ async function handleDeskAction(btn) {
       },
       `Submitted liquidation bid ${formatMoney(bidRes.value)} on #${tileRes.value}`,
     );
+    if (ok) {
+      delete appState.liquidationBidsForm[lotId];
+      renderTileTab();
+    }
     return;
   }
 
@@ -3773,10 +4632,14 @@ async function handleDeskAction(btn) {
       showToast('Auto-Fund limit must be a non-negative whole integer', 'error');
       return;
     }
-    await dispatchCommand(
+    const ok = await dispatchCommand(
       { type: 'set_auto_fund_limit', playerId: view.viewerId, limit: limitRes.value },
       `Updated Auto-Fund Limit to ${formatMoney(limitRes.value)}`,
     );
+    if (ok) {
+      appState.autoFundForm.limitTouched = false;
+      renderTileTab();
+    }
     return;
   }
 
@@ -3831,6 +4694,18 @@ async function handleDeskAction(btn) {
     const cashPrice = priceRes.value;
     const sellerId = role === 'sell' ? view.viewerId : counterpartyId;
     const buyerId = role === 'sell' ? counterpartyId : view.viewerId;
+    const maxAvailableShares = getUnrestrictedShares(pub, tileIndex, sellerId, priv);
+    if (maxAvailableShares <= 0) {
+      showToast('Selected tile no longer has eligible shares for this seller; select another tile', 'error');
+      return;
+    }
+    if (shareAmount > maxAvailableShares) {
+      showToast(
+        `Requested ${shareAmount.toLocaleString()} shares exceeds ${maxAvailableShares.toLocaleString()} known free shares on #${tileIndex}; adjust quantity before sending`,
+        'error',
+      );
+      return;
+    }
     const proposeCmd = {
       type: 'propose_direct_trade',
       proposerId: view.viewerId,
@@ -3914,13 +4789,42 @@ async function handleDeskAction(btn) {
     }
     const tileIndex = tileRes.value;
     const tile = pub.tiles[tileIndex];
-    const buildAct = tile?.building ? 'upgrade' : 'build';
-    const buildingType = tile?.building
+    const builderPlayerId = role === 'builder' ? view.viewerId : counterpartyId;
+    const funderPlayerId = role === 'builder' ? counterpartyId : view.viewerId;
+    if (
+      !tile ||
+      tile.kind !== 'buildable' ||
+      tile.actingCEO !== builderPlayerId ||
+      tile.acquiredYear === null ||
+      tile.acquiredYear >= pub.year ||
+      tile.constructionActionYear === pub.year
+    ) {
+      showToast('Selected tile is no longer eligible for this builder; select another tile', 'error');
+      return;
+    }
+    const buildAct = tile.building ? 'upgrade' : 'build';
+    const buildingType = tile.building
       ? tile.building.type
       : document.getElementById('contract-building-type').value;
     const funderContribution = funderRes.value;
-    const builderPlayerId = role === 'builder' ? view.viewerId : counterpartyId;
-    const funderPlayerId = role === 'builder' ? counterpartyId : view.viewerId;
+    const bCfg = pub.config.buildings[buildingType];
+    let listCost = 0;
+    if (bCfg) {
+      if (tile.building === null) {
+        listCost = bCfg.listPrices[0];
+      } else if (tile.building.level < bCfg.maxLevel) {
+        listCost = bCfg.listPrices[tile.building.level] - bCfg.listPrices[tile.building.level - 1];
+      }
+    }
+    const effectiveTotalCost =
+      listCost > 0 ? computeEffectiveBuildCost(pub, listCost, buildingType, builderPlayerId) : 0;
+    if (effectiveTotalCost <= 0 || funderContribution > effectiveTotalCost) {
+      showToast(
+        `Funder contribution (${formatMoney(funderContribution)}) exceeds effective project cost (${formatMoney(effectiveTotalCost)}); reduce contribution before sending`,
+        'error',
+      );
+      return;
+    }
     const proposeCmd = {
       type: 'propose_conditional_construction',
       proposerId: view.viewerId,
@@ -3993,12 +4897,18 @@ async function handleDeskAction(btn) {
   // ---- Chat ----
   if (action === 'send-chat') {
     const input = document.getElementById('chat-input');
-    const text = input.value.trim();
+    const text = String(input?.value ?? '').trim();
     if (!text) return;
-    const recipientId = document.getElementById('chat-recipient').value || null;
+    const rawRecipient = String(document.getElementById('chat-recipient')?.value ?? '').trim();
+    if (rawRecipient === '__invalid__') {
+      showToast('Select Public Table or a valid player recipient before sending', 'error');
+      return;
+    }
+    const recipientId = rawRecipient || null;
     const reqEpoch = appState.navigationEpoch;
     const reqGameId = appState.gameId;
     const reqViewerId = view.viewerId;
+    const submittedDraftSeq = appState.chatForm.draftSeq;
     const { data } = await apiJson(
       `/api/games/${encodeURIComponent(reqGameId)}/chat`,
       {
@@ -4017,7 +4927,20 @@ async function handleDeskAction(btn) {
       showToast(data.error?.message ?? 'Chat error', 'error');
       return;
     }
-    applyViewPayload(data.view);
+    // W8-R1f: Clear only the submitted draft; never wipe newer unsent edits typed while /chat was in flight.
+    const currentDraftText = String(appState.chatForm.text ?? '').trim();
+    const currentDraftRecip = String(appState.chatForm.recipientId ?? '').trim();
+    const draftUnchanged =
+      appState.chatForm.draftSeq === submittedDraftSeq &&
+      (currentDraftText === '' || currentDraftText === text) &&
+      currentDraftRecip === rawRecipient;
+    if (draftUnchanged) {
+      appState.chatForm.text = '';
+    }
+    const applied = applyViewPayload(data.view);
+    if (!applied && draftUnchanged) {
+      renderContractsTab();
+    }
     const logScroll = document.getElementById('chat-log-scroll');
     if (logScroll) logScroll.scrollTop = logScroll.scrollHeight;
     return;
@@ -4046,7 +4969,11 @@ async function handleDeskAction(btn) {
 
   // ---- Politics & Covert ----
   if (action === 'submit-election-ballot') {
-    const candidateId = document.getElementById('election-candidate').value;
+    const candidateId = String(document.getElementById('election-candidate')?.value ?? '').trim();
+    if (!pub.playerOrder.includes(candidateId)) {
+      showToast('Select a valid eligible candidate before casting your ballot', 'error');
+      return;
+    }
     const spendRes = parseStrictInteger(document.getElementById('election-spend')?.value, {
       allowEmpty: true,
       emptyDefault: 0,
@@ -4064,10 +4991,14 @@ async function handleDeskAction(btn) {
   }
 
   if (action === 'issue-decree') {
-    const kind = document.getElementById('decree-kind').value;
-    const targetVal = document.getElementById('decree-target').value;
+    const kind = String(document.getElementById('decree-kind')?.value ?? '').trim();
+    const targetVal = String(document.getElementById('decree-target')?.value ?? '').trim();
     let decree;
     if (kind === 'subsidy' || kind === 'inspection') {
+      if (!['Q1', 'Q2', 'Q3', 'Q4', 'R', 'I', 'C', 'P'].includes(targetVal)) {
+        showToast('Select a valid district (Q1–Q4) or building type (R/I/C/P) target for this decree', 'error');
+        return;
+      }
       const targetType = ['Q1', 'Q2', 'Q3', 'Q4'].includes(targetVal) ? 'district' : 'building';
       decree = { kind, targetType, target: targetVal };
     } else if (kind === 'stimulus' || kind === 'embezzlement') {
@@ -4078,6 +5009,10 @@ async function handleDeskAction(btn) {
       }
       decree = { kind, amount: amtRes.value };
     } else if (kind === 'rate_adjustment') {
+      if (targetVal !== '2' && targetVal !== '-2') {
+        showToast('Select +2pp or -2pp as the target for a rate adjustment decree', 'error');
+        return;
+      }
       decree = { kind: 'rate_adjustment', deltaPct: targetVal === '-2' ? -2 : 2 };
     } else {
       showToast(`Unsupported decree kind "${kind}"`, 'error');
@@ -4129,21 +5064,28 @@ async function handleDeskAction(btn) {
   }
 
   if (action === 'submit-covert') {
-    const kind = document.getElementById('covert-kind').value;
-    const targetVal = document.getElementById('covert-target').value;
+    const kind = String(document.getElementById('covert-kind')?.value ?? '').trim();
+    const targetVal = String(document.getElementById('covert-target')?.value ?? '').trim();
     let covertAction;
     if (kind === 'security' || kind === 'strike') {
-      const tileIndex = targetVal.startsWith('player:')
-        ? appState.selectedTileIndex
-        : Number.parseInt(targetVal, 10);
-      covertAction = { kind, tileIndex };
+      const tileRes = parseStrictInteger(targetVal, { min: 0, max: pub.tiles.length - 1 });
+      if (!tileRes.ok) {
+        showToast('Select a valid tile target before submitting this covert action', 'error');
+        return;
+      }
+      covertAction = { kind, tileIndex: tileRes.value };
     } else if (kind === 'antitrust') {
-      const defendantId = targetVal.startsWith('player:')
-        ? targetVal.slice(7)
-        : pub.playerOrder.find((pid) => pid !== view.viewerId);
+      const defendantId = targetVal.startsWith('player:') ? targetVal.slice(7) : '';
+      if (!pub.playerOrder.includes(defendantId) || defendantId === view.viewerId) {
+        showToast('Select a valid player defendant before filing antitrust', 'error');
+        return;
+      }
       covertAction = { kind: 'antitrust', defendantId };
-    } else {
+    } else if (kind === 'audit' || kind === 'no_confidence') {
       covertAction = { kind };
+    } else {
+      showToast(`Unsupported covert action "${kind}"`, 'error');
+      return;
     }
     await dispatchCommand(
       { type: 'submit_covert_action', playerId: view.viewerId, action: covertAction },
@@ -4185,12 +5127,47 @@ function wireEvents() {
     }
   });
 
+  document.getElementById('setup-session-mode')?.addEventListener('change', () => {
+    renderSetupRoster();
+  });
+
   document.getElementById('btn-create-game').addEventListener('click', createNewGameFromSetup);
   document.getElementById('btn-refresh-sessions').addEventListener('click', refreshActiveSessionsList);
+  document.getElementById('btn-join-room')?.addEventListener('click', () =>
+    joinMultiplayerRoom(
+      document.getElementById('join-room-code')?.value ?? '',
+      document.getElementById('join-player-name')?.value ?? '',
+    ),
+  );
+  document.getElementById('btn-rejoin-room')?.addEventListener('click', () =>
+    rejoinMultiplayerRoom(
+      document.getElementById('join-room-code')?.value ?? '',
+      document.getElementById('rejoin-seat-token')?.value ?? '',
+    ),
+  );
+  document.getElementById('btn-copy-seat-token')?.addEventListener('click', async () => {
+    if (!appState.seatToken) return;
+    try {
+      await navigator.clipboard.writeText(appState.seatToken);
+      showToast('Copied your private seat reconnect token to clipboard', 'success');
+    } catch {
+      showToast('Clipboard access unavailable — grant clipboard permission to copy your seat token', 'info');
+    }
+  });
 
   document.getElementById('active-sessions-list').addEventListener('click', async (e) => {
+    const mpBtn = e.target.closest('.btn-join-mp-room');
+    if (mpBtn && mpBtn.dataset?.roomCode) {
+      await joinMultiplayerRoom(
+        mpBtn.dataset.roomCode,
+        document.getElementById('join-player-name')?.value ?? '',
+      );
+      return;
+    }
     const btn = e.target.closest('.btn-join-session');
     if (!btn) return;
+    // W8-R6a: Ignore competing hotseat Open clicks while multiplayer Join/Reconnect/Create is in flight.
+    if (appState.admissionInFlight) return;
     const gameId = btn.dataset.gameId;
     const sessionMeta = appState.activeSessionsCache.find((g) => g.gameId === gameId);
     const selectEl = document.querySelector(`.session-seat-select[data-game-id="${CSS.escape(gameId)}"]`);
@@ -4200,6 +5177,9 @@ function wireEvents() {
       sessionMeta?.seats[0]?.id ||
       'p1';
     const chosenSeat = sessionMeta?.seats.find((s) => s.id === chosenId);
+    appState.seatToken = null;
+    appState.sessionMode = 'hotseat';
+    appState.roomCode = null;
     await openSeatWithPrivacyCheck({
       gameId,
       viewerId: chosenId,
@@ -4210,11 +5190,14 @@ function wireEvents() {
     });
   });
 
-  // Back to lobby (bumps epoch and clears all unsent drafts, toasts, and private DOM — W6-R2/R2b/R2c/R2d/R2f)
+  // Back to lobby (bumps epoch and clears all unsent drafts, toasts, SSE stream, seat token, and private DOM — W6-R2/R2b/R2c/R2d/R2f)
   document.getElementById('btn-back-lobby').addEventListener('click', () => {
     bumpNavigationEpoch();
     resetCurtainState();
     appState.gameId = null;
+    appState.roomCode = null;
+    appState.sessionMode = 'hotseat';
+    appState.seatToken = null;
     appState.viewerId = null;
     resetDraftForms();
     clearPrivateDeskDom();
@@ -4246,10 +5229,10 @@ function wireEvents() {
       .forEach((p) => p.classList.toggle('active', p.id === `tab-${appState.activeTab}`));
   });
 
-  // Viewer seat switcher (with opaque Hotseat Privacy Curtain & full DOM/draft clearing — W6-R2/R2b)
+  // Viewer seat switcher (disabled in multiplayer; hotseat uses Privacy Curtain & full DOM/draft clearing — W6-R2/R2b)
   document.getElementById('seat-switcher').addEventListener('click', async (e) => {
     const btn = e.target.closest('button.seat-btn[data-switch-viewer]');
-    if (!btn || !appState.view) return;
+    if (!btn || !appState.view || appState.view.mode === 'multiplayer') return;
     const nextViewer = btn.dataset.switchViewer;
     if (!nextViewer || nextViewer === appState.viewerId) return;
     const targetSeat = appState.view.seats.find((s) => s.id === nextViewer);
@@ -4310,6 +5293,9 @@ function wireEvents() {
     bumpNavigationEpoch();
     resetCurtainState();
     appState.gameId = null;
+    appState.roomCode = null;
+    appState.sessionMode = 'hotseat';
+    appState.seatToken = null;
     appState.viewerId = null;
     resetDraftForms();
     clearPrivateDeskDom();
@@ -4411,12 +5397,28 @@ function wireEvents() {
   });
 
   document.querySelector('.desk-column').addEventListener('input', (e) => {
+    if (e.target?.classList?.contains?.('liq-bid-amount') && e.target.dataset?.lotId) {
+      appState.liquidationBidsForm[e.target.dataset.lotId] = e.target.value;
+      return;
+    }
+    if (e.target?.classList?.contains?.('p2p-repay-input') && e.target.dataset?.loanId) {
+      appState.p2pRepayForm[e.target.dataset.loanId] = e.target.value;
+      return;
+    }
     const id = e.target?.id;
     if (!id) return;
     syncContractFieldToState(id, e.target.value, e.target.checked);
   });
 
   document.querySelector('.desk-column').addEventListener('change', (e) => {
+    if (e.target?.classList?.contains?.('liq-bid-amount') && e.target.dataset?.lotId) {
+      appState.liquidationBidsForm[e.target.dataset.lotId] = e.target.value;
+      return;
+    }
+    if (e.target?.classList?.contains?.('p2p-repay-input') && e.target.dataset?.loanId) {
+      appState.p2pRepayForm[e.target.dataset.loanId] = e.target.value;
+      return;
+    }
     const id = e.target?.id;
     if (!id) return;
     syncContractFieldToState(id, e.target.value, e.target.checked);
@@ -4424,6 +5426,7 @@ function wireEvents() {
       'trade-counterparty',
       'trade-role',
       'trade-tile',
+      'trade-shares',
       'contract-counterparty',
       'contract-role',
       'contract-tile',
@@ -4432,6 +5435,10 @@ function wireEvents() {
       'p2p-counterparty',
       'p2p-role',
       'p2p-collat-tile',
+      'p2p-collat-shares',
+      'supply-factory-tile',
+      'supply-store-tile',
+      'del-tile',
       'misc-kind',
     ]);
     if (
@@ -4479,11 +5486,12 @@ function wireEvents() {
   });
 
   document.getElementById('btn-open-import').addEventListener('click', () => {
+    if (appState.admissionInFlight) return;
     appState.replayExportGameId = null;
     appState.replayExportSeq += 1;
     document.getElementById('replay-modal-title').textContent = 'Import & Verify Replay JSON';
     document.getElementById('replay-modal-meta').textContent =
-      'Paste any Wave 01–06 ReplayBundle JSON to replay deterministically and open at the final state.';
+      'Paste any Wave 01–08 ReplayBundle JSON to replay deterministically and open at the final state.';
     textarea.value = '';
     textarea.readOnly = false;
     document.getElementById('btn-copy-replay').classList.add('hidden');
@@ -4521,6 +5529,7 @@ function wireEvents() {
   });
 
   document.getElementById('btn-import-replay-confirm').addEventListener('click', async () => {
+    if (appState.admissionInFlight) return;
     const bundleJson = textarea.value.trim();
     if (!bundleJson) return;
     const importEpoch = bumpNavigationEpoch();

@@ -11,6 +11,7 @@ import {
   computePlayerMaxDebt,
   computePlayerWealthTax,
 } from './banking.ts';
+import { resolveOwnerCeoDelegationTransition } from './construction.ts';
 import { getEffectiveBaseRateAdjustmentPct } from './events.ts';
 import {
   computeAnnualConstructionSpend,
@@ -470,7 +471,6 @@ export function resolveYearEnd(
 
         const prevTile = next.tiles[cand.tileIndex]!;
         let nextOwnerCEO: PlayerId | null = prevTile.ownerCEO;
-        let nextActingCEO: PlayerId | null = prevTile.actingCEO;
 
         next = updateTile(next, cand.tileIndex, (tile) => {
           const remainingShares: Record<PlayerId, number> = { ...tile.shares };
@@ -487,14 +487,9 @@ export function resolveYearEnd(
             bankShares: tile.bankShares + cand.shares,
           };
           nextOwnerCEO = resolveOwnerCEO(tentative, next.yearStartSnapshot, next.tieOrder);
-          const nextDelegation = nextOwnerCEO === null ? null : tile.ceoDelegation;
-          nextActingCEO =
-            nextDelegation !== null ? nextDelegation.hiredCeo : nextOwnerCEO;
           return {
             ...tentative,
             ownerCEO: nextOwnerCEO,
-            ceoDelegation: nextDelegation,
-            actingCEO: nextActingCEO,
           };
         });
 
@@ -522,6 +517,26 @@ export function resolveYearEnd(
         });
         next = liqEntry.state;
         entries.push(liqEntry.entry);
+
+        const liqDelRes = resolveOwnerCeoDelegationTransition(
+          next,
+          cand.tileIndex,
+          prevTile.ownerCEO,
+          nextOwnerCEO,
+          'step10b_liquidation',
+          'step10b_liquidation',
+          config,
+        );
+        next = liqDelRes.state;
+        entries.push(...liqDelRes.entries);
+        const nextActingCEO = liqDelRes.targetActingCeo;
+
+        if (nextActingCEO !== next.tiles[cand.tileIndex]!.actingCEO) {
+          next = updateTile(next, cand.tileIndex, (tile) => ({
+            ...tile,
+            actingCEO: nextActingCEO,
+          }));
+        }
 
         if (nextOwnerCEO !== prevTile.ownerCEO || nextActingCEO !== prevTile.actingCEO) {
           const ceoEntry = appendLedger(next, {

@@ -1,5 +1,8 @@
 import { computePlayerMaxDebt } from './banking.ts';
-import { applyActingCeoChange } from './construction.ts';
+import {
+  applyActingCeoChange,
+  resolveOwnerCeoDelegationTransition,
+} from './construction.ts';
 import { getEffectiveBaseRatePct } from './events.ts';
 import { computeTileBookValue, isTileOwned } from './map.ts';
 import {
@@ -948,7 +951,6 @@ export function settleStep8P2PLoans(
           const prevOwnerCEO = curTile.ownerCEO;
           const prevActingCEO = curTile.actingCEO;
           let nextOwnerCEO: PlayerId | null = prevOwnerCEO;
-          let targetActingCEO: PlayerId | null = prevActingCEO;
 
           next = updateTile(next, lot.tileIndex, (t) => {
             const merged: Record<PlayerId, number> = { ...t.shares };
@@ -958,7 +960,6 @@ export function settleStep8P2PLoans(
             merged[loan.lenderId] = (getOwnValue(merged, loan.lenderId) ?? 0) + transferShares;
             const tentative = { ...t, shares: normalizeSharesRecord(merged) };
             nextOwnerCEO = resolveOwnerCEO(tentative, next.yearStartSnapshot, next.tieOrder);
-            targetActingCEO = t.ceoDelegation !== null ? t.ceoDelegation.hiredCeo : nextOwnerCEO;
             return { ...tentative, ownerCEO: nextOwnerCEO };
           });
 
@@ -978,6 +979,19 @@ export function settleStep8P2PLoans(
           });
           next = seizeEntry.state;
           entries.push(seizeEntry.entry);
+
+          const p2pDelRes = resolveOwnerCeoDelegationTransition(
+            next,
+            lot.tileIndex,
+            prevOwnerCEO,
+            nextOwnerCEO,
+            'step8_p2p_default',
+            'p2p_foreclosure',
+            config,
+          );
+          next = p2pDelRes.state;
+          entries.push(...p2pDelRes.entries);
+          const targetActingCEO = p2pDelRes.targetActingCeo;
 
           if (targetActingCEO !== prevActingCEO) {
             const actRes = applyActingCeoChange(

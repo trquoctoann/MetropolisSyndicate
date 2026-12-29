@@ -1183,6 +1183,67 @@ textarea:focus {
 .toast.toast-success { border-left-color: var(--emerald); }
 .toast.toast-error { border-left-color: var(--rose); }
 
+.mp-join-box {
+  margin-top: 8px;
+}
+
+.room-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(6, 182, 212, 0.16);
+  border: 1px solid rgba(6, 182, 212, 0.5);
+  color: #67e8f9;
+}
+
+.room-pill.sse-offline {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
+
+.conn-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+
+.conn-badge.conn-connected {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+
+.conn-badge.conn-disconnected {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+}
+
+.conn-badge.conn-adaptive_takeover {
+  background: rgba(168, 85, 247, 0.22);
+  color: #d8b4fe;
+}
+
+.conn-badge.conn-open {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+}
+
+.notice-banner {
+  border-left: 3px solid var(--amber);
+  background: rgba(245, 158, 11, 0.1);
+  padding: 6px 8px;
+  border-radius: 6px;
+  margin-top: 6px;
+}
+
 @media (max-width: 1120px) {
   .workspace {
     grid-template-columns: 1fr;
