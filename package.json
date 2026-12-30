@@ -6,7 +6,7 @@
   "description": "Metropolis Syndicate game engine, simulator, multiplayer web server, and release suite (GDD v2.2.1) - Waves 01-08",
   "scripts": {
     "typecheck": "tsc -p tsconfig.engine.json --noEmit && tsc --noEmit",
-    "check:web": "node --check web/app.js",
+    "check:web": "node --check web/vendor/three-r180.js && node --check web/i18n.js && node --check web/avatars.js && node --check web/scene3d.js && node --check web/ui-shell.js && node --check web/app.js",
     "test": "node --test tests/*.test.ts",
     "example": "node node/replay-example.ts",
     "example:wave02": "node node/wave02-market-example.ts",

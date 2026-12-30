@@ -4,6 +4,7 @@ import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serializeExactJson, type GameCommand } from '../engine/index.ts';
 import {
+  AvatarValidationError,
   WebAccessError,
   WebSessionStore,
   type CreateWebGameInput,
@@ -15,6 +16,11 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 const MAX_BODY_BYTES = 1_048_576;
@@ -35,7 +41,13 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
     req.on('data', (chunk: Buffer) => {
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
-        rejectBody(new RangeError('Request body too large'));
+        rejectBody(
+          new AvatarValidationError(
+            'REQUEST_TOO_LARGE',
+            `Request body exceeds ${MAX_BODY_BYTES} byte limit`,
+            413,
+          ),
+        );
         req.destroy();
         return;
       }
@@ -139,10 +151,37 @@ export async function startWebServer(options?: {
     }
   };
 
+  const pushPresentationToSubscriber = (sub: SseSubscriber): void => {
+    if (sub.res.writableEnded || sub.res.destroyed) {
+      removeSubscriber(sub);
+      return;
+    }
+    try {
+      const avatars = store.getAvatarsForRoom(sub.gameId);
+      const data = serializeExactJson({ gameId: sub.gameId, avatars });
+      sub.res.write(`event: presentation\ndata: ${data}\n\n`);
+    } catch {
+      try {
+        sub.res.end();
+      } catch {
+        // Ignore stream close errors.
+      }
+      removeSubscriber(sub);
+    }
+  };
+
   const unsubscribeStore = store.onSessionChange((changedGameId) => {
     for (const sub of [...sseSubscribers]) {
       if (sub.gameId === changedGameId) {
         pushStateToSubscriber(sub);
+      }
+    }
+  });
+
+  const unsubscribePresentation = store.onPresentationChange((changedGameId) => {
+    for (const sub of [...sseSubscribers]) {
+      if (sub.gameId === changedGameId) {
+        pushPresentationToSubscriber(sub);
       }
     }
   });
@@ -175,6 +214,11 @@ export async function startWebServer(options?: {
 
       // Static web assets (index.html, styles.css, app.js).
       if (method === 'GET' && !pathname.startsWith('/api/')) {
+        if (pathname === '/favicon.ico') {
+          res.writeHead(204, { 'Cache-Control': 'no-store' });
+          res.end();
+          return;
+        }
         const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         if (rel.includes('..') || rel.includes('\\')) {
           sendJson(res, 400, { ok: false, error: { code: 'INVALID_PATH', message: 'Invalid path' } });
@@ -244,11 +288,16 @@ export async function startWebServer(options?: {
           const rawBody = await readJsonBody(req);
           const body =
             typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
-              ? (rawBody as { readonly seatId?: string; readonly playerName?: string })
+              ? (rawBody as {
+                  readonly seatId?: string;
+                  readonly playerName?: string;
+                  readonly avatar?: unknown;
+                })
               : {};
           const joined = store.joinRoom(roomCode, {
             ...(typeof body.seatId === 'string' ? { seatId: body.seatId } : {}),
             ...(typeof body.playerName === 'string' ? { playerName: body.playerName } : {}),
+            ...(body.avatar !== undefined ? { avatar: body.avatar } : {}),
           });
           sendJson(res, 200, {
             ok: true,
@@ -356,11 +405,16 @@ export async function startWebServer(options?: {
           const rawBody = await readJsonBody(req);
           const body =
             typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
-              ? (rawBody as { readonly seatId?: string; readonly playerName?: string })
+              ? (rawBody as {
+                  readonly seatId?: string;
+                  readonly playerName?: string;
+                  readonly avatar?: unknown;
+                })
               : {};
           const joined = store.joinRoom(gameId, {
             ...(typeof body.seatId === 'string' ? { seatId: body.seatId } : {}),
             ...(typeof body.playerName === 'string' ? { playerName: body.playerName } : {}),
+            ...(body.avatar !== undefined ? { avatar: body.avatar } : {}),
           });
           sendJson(res, 200, {
             ok: true,
@@ -651,6 +705,39 @@ export async function startWebServer(options?: {
           return;
         }
 
+        if (method === 'POST' && action === 'avatar') {
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as {
+                  readonly viewerId?: string;
+                  readonly playerId?: string;
+                  readonly avatar?: unknown;
+                })
+              : {};
+          if (typeof body.viewerId !== 'string') {
+            sendJson(res, 400, {
+              ok: false,
+              error: { code: 'INVALID_REQUEST', message: 'viewerId is required' },
+            });
+            return;
+          }
+          const targetPlayerId =
+            typeof body.playerId === 'string' && body.playerId.trim().length > 0
+              ? body.playerId
+              : body.viewerId;
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
+          const updated = store.setSeatAvatar(
+            gameId,
+            body.viewerId,
+            targetPlayerId,
+            body.avatar ?? null,
+            seatToken,
+          );
+          sendJson(res, 200, { ok: true, ...updated });
+          return;
+        }
+
         if (method === 'GET' && action === 'replay') {
           const seatToken = extractSeatToken(req, parsedUrl);
           const exported = store.exportAndVerifyReplay(gameId, {
@@ -672,7 +759,7 @@ export async function startWebServer(options?: {
         error: { code: 'NOT_FOUND', message: `Unknown route ${method} ${pathname}` },
       });
     } catch (err) {
-      if (err instanceof WebAccessError) {
+      if (err instanceof WebAccessError || err instanceof AvatarValidationError) {
         sendJson(res, err.statusCode, {
           ok: false,
           error: { code: err.code, message: err.message },
@@ -712,6 +799,7 @@ export async function startWebServer(options?: {
     close: () =>
       new Promise<void>((resolveClose, rejectClose) => {
         unsubscribeStore();
+        unsubscribePresentation();
         if (keepaliveTimer !== null) {
           clearInterval(keepaliveTimer);
         }
@@ -747,8 +835,8 @@ if (isDirectRun) {
     multiplayerDisconnectGraceMs: Number.isInteger(graceMs) && graceMs > 0 ? graceMs : 45_000,
   });
   startWebServer({ port, host, store: cliStore }).then((handle) => {
-    console.log(`Metropolis Syndicate Wave 08 Web Server listening at ${handle.url}`);
-    console.log('Supports both Local Hotseat tables and Multiplayer Rooms (seat tokens + live SSE).');
+    console.log(`Metropolis Syndicate Wave 09 3D Web Server listening at ${handle.url}`);
+    console.log('Supports minimal 3D bilingual VI/EN table, Local Hotseat, and Multiplayer Rooms (seat tokens + live SSE).');
     console.log('Press Ctrl+C to stop.');
   });
 }

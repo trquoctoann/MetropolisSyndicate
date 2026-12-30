@@ -3,11 +3,16 @@ import {
   DEFAULT_CONFIG,
   WAVE07_CONFIG_SCHEMA_VERSION,
   WAVE08_CONFIG_SCHEMA_VERSION,
+  addRational,
   applyCommand,
   assertStateInvariants,
   buildPlayerPrivateState,
   buildPublicState,
+  computeAnnualInterestRate,
+  computeBankInterestDue,
   computePlayerMaxDebt,
+  computeTileBookValue,
+  computeUnpledgedEquityE,
   createGame,
   createReplayBundle,
   createRngState,
@@ -16,7 +21,12 @@ import {
   getCurrentDraftPlayer,
   getCurrentRoleDraftPlayer,
   getOwnValue,
+  getPlayerShares,
+  getPlayerTileBookValueRatio,
+  getPledgedSharesOnTile,
   previewActions,
+  rational,
+  recomputeAllAttractions,
   replayFromBundle,
   serializeGameState,
   serializeReplayBundle,
@@ -24,13 +34,18 @@ import {
   validateConfig,
   type ActionPreviewResult,
   type CommandError,
+  type DistrictId,
+  type DistrictMarketReport,
+  type EventId,
   type GameCommand,
   type GameConfig,
   type GameState,
+  type MacroState,
   type PlayerConnectionStatus,
   type PlayerId,
   type PlayerPrivateState,
   type PublicState,
+  type Rational,
   type ReplayBundle,
   type RngState,
 } from '../engine/index.ts';
@@ -41,6 +56,12 @@ import {
   getBotPolicy,
   type BotStrategyId,
 } from '../sim/index.ts';
+import {
+  validateAndNormalizeAvatarInput,
+  type WebSeatAvatar,
+} from './avatar-validation.ts';
+
+export { AvatarValidationError, PRESET_AVATAR_IDS, AVATAR_UPLOAD_LIMITS, type WebSeatAvatar } from './avatar-validation.ts';
 
 export class WebAccessError extends Error {
   readonly code: string;
@@ -61,6 +82,7 @@ export interface WebSeatConfigInput {
   readonly name: string;
   readonly kind: 'human' | 'bot';
   readonly botStrategy?: BotStrategyId;
+  readonly avatar?: unknown;
 }
 
 export interface WebSeatMeta {
@@ -127,6 +149,71 @@ export interface WebPhaseClock {
   readonly paused: boolean;
 }
 
+export interface WebSettledYearHistoryEntry {
+  readonly year: number;
+  readonly macroState: MacroState;
+  readonly activeEvent: EventId | null;
+  readonly cityEconomicRevenue: number;
+  readonly cityDesignCapacity: Rational;
+  readonly openingHeat: number;
+  readonly rawHeatBeforeReset?: number;
+  readonly closingHeat: number;
+  readonly recessionTriggered: boolean;
+  readonly nextMacroState: MacroState;
+  readonly districts: Readonly<Record<DistrictId, DistrictMarketReport>>;
+  // Viewer-scoped settled net holdings income (dividends/losses + CEO comp) for this completed year only.
+  readonly ownHoldingsProfit: number;
+  readonly ownTileProfits: Readonly<Record<number, number>>;
+}
+
+export interface WebViewerSettlementSummary {
+  readonly year: number;
+  readonly holdingsProfit: number;
+  readonly bankInterestPaid: number;
+  readonly wealthTaxPaid: number;
+  readonly insurancePayout: number;
+  readonly cancelledInsuranceCount: number;
+  readonly cancelledInsuranceRefund: number;
+  readonly rescueBorrowed: number;
+  readonly liquidationProceeds: number;
+  readonly enteredChapter11: boolean;
+  readonly endingCash: number;
+  readonly endingBankDebt: number;
+  readonly completedBuildsCount: number;
+  readonly cancelledBuildsCount: number;
+  readonly wonAuctionsCount: number;
+  readonly lostAuctionsCount: number;
+  readonly openingHeat: number;
+  readonly rawHeatBeforeReset: number;
+  readonly closingHeat: number;
+  readonly recessionTriggered: boolean;
+  readonly nextMacroState: MacroState;
+}
+
+export interface WebViewerHoldingEntry {
+  readonly tileIndex: number;
+  readonly shares: number;
+  readonly totalShares: number;
+  readonly pledgedShares: number;
+  readonly unrestrictedShares: number;
+  readonly bookValue: Rational;
+  readonly isController: boolean;
+  readonly isActingCEO: boolean;
+  readonly lastYearProfit: number | null;
+}
+
+export interface WebViewerFinancialSummary {
+  readonly baseRatePct: number;
+  readonly rateAdjustmentPct: number;
+  readonly effectiveBaseRatePct: number;
+  readonly viewerBankRate: Rational;
+  readonly estimatedBankInterest: number;
+  readonly unpledgedEquityE: Rational;
+  readonly borrowingHeadroom: number;
+  readonly holdingsBookTotal: Rational;
+  readonly holdings: readonly WebViewerHoldingEntry[];
+}
+
 export interface WebViewerPayload {
   readonly gameId: string;
   readonly roomCode: string | null;
@@ -136,11 +223,32 @@ export interface WebViewerPayload {
   readonly hotseatPrivacy: boolean;
   readonly replayAvailable: boolean;
   readonly seats: readonly WebSeatMeta[];
+  readonly avatars: Readonly<Record<PlayerId, WebSeatAvatar>>;
   readonly clock: WebPhaseClock;
   readonly viewerMaxDebt: number;
+  readonly viewerFinancials: WebViewerFinancialSummary;
+  readonly lastSettlementSummary: WebViewerSettlementSummary | null;
+  readonly annualHistory: readonly WebSettledYearHistoryEntry[];
   readonly publicState: PublicState;
   readonly privateState: PlayerPrivateState;
   readonly chatMessages: readonly WebChatMessage[];
+}
+
+interface InternalSettledYearRecord {
+  readonly year: number;
+  readonly macroState: MacroState;
+  readonly activeEvent: EventId | null;
+  readonly cityEconomicRevenue: number;
+  readonly cityDesignCapacity: Rational;
+  readonly openingHeat: number;
+  readonly rawHeatBeforeReset: number;
+  readonly closingHeat: number;
+  readonly recessionTriggered: boolean;
+  readonly nextMacroState: MacroState;
+  readonly districts: Readonly<Record<DistrictId, DistrictMarketReport>>;
+  readonly playerHoldingsProfit: Readonly<Record<PlayerId, number>>;
+  readonly playerTileProfits: Readonly<Record<PlayerId, Readonly<Record<number, number>>>>;
+  readonly playerSettlementSummaries: Readonly<Record<PlayerId, WebViewerSettlementSummary>>;
 }
 
 interface InternalWebSession {
@@ -151,6 +259,10 @@ interface InternalWebSession {
   readonly hotseatPrivacy: boolean;
   state: GameState;
   readonly seats: Map<PlayerId, WebSeatMeta>;
+  // Bounded presentation-only room portraits kept strictly outside GameState and ReplayBundle (09.4).
+  readonly seatAvatars: Map<PlayerId, WebSeatAvatar>;
+  // Bounded per-year completed settlement history derived strictly from settled GameState records (09.5).
+  readonly settledHistory: Map<number, InternalSettledYearRecord>;
   readonly seatTokens: Map<PlayerId, string>;
   readonly seatLastSeenMs: Map<PlayerId, number>;
   readonly seatStreamCounts: Map<PlayerId, number>;
@@ -348,6 +460,7 @@ export class WebSessionStore {
   private readonly sessions = new Map<string, InternalWebSession>();
   private readonly roomCodeToGameId = new Map<string, string>();
   private readonly changeListeners = new Set<(gameId: string, revision: number) => void>();
+  private readonly presentationListeners = new Set<(gameId: string) => void>();
   private nextGameSeq = 1;
   private readonly nowFn: () => number;
   private readonly multiplayerDisconnectGraceMs: number | null;
@@ -373,6 +486,13 @@ export class WebSessionStore {
     };
   }
 
+  onPresentationChange(listener: (gameId: string) => void): () => void {
+    this.presentationListeners.add(listener);
+    return () => {
+      this.presentationListeners.delete(listener);
+    };
+  }
+
   private markChanged(session: InternalWebSession): void {
     session.revision += 1;
     for (const listener of this.changeListeners) {
@@ -382,6 +502,448 @@ export class WebSessionStore {
         // Isolate subscriber transport errors from authoritative session mutations.
       }
     }
+  }
+
+  private markPresentationChanged(session: InternalWebSession): void {
+    // Presentation edits (such as room portraits) propagate independently without bumping
+    // deterministic game revisions or triggering gameplay state re-application (09.4).
+    for (const listener of this.presentationListeners) {
+      try {
+        listener(session.gameId);
+      } catch {
+        // Isolate subscriber transport errors.
+      }
+    }
+  }
+
+  private buildAvatarMap(session: InternalWebSession): Readonly<Record<PlayerId, WebSeatAvatar>> {
+    const out: Record<PlayerId, WebSeatAvatar> = Object.create(null);
+    for (const pid of session.state.playerOrder) {
+      const av = session.seatAvatars.get(pid);
+      out[pid] = av ?? { kind: 'monogram' };
+    }
+    return out;
+  }
+
+  /**
+   * Resolves the authoritative pre-reset raw Heat for a settled year directly from the
+   * engine's Step 10a `heat_updated` ledger entry (honoring baseCooling, [0, 100] clamping,
+   * recession resets, and recession recovery — W9-R2d).
+   */
+  private extractAuthoritativeRawHeatForYear(
+    state: GameState,
+    year: number,
+    annual: NonNullable<GameState['lastAnnualSettlement']>,
+  ): number {
+    for (let idx = state.ledger.length - 1; idx >= 0; idx--) {
+      const entry = state.ledger[idx]!;
+      if (entry.year === year && entry.kind === 'heat_updated') {
+        const rawNext = entry.detail?.rawNextHeat;
+        if (typeof rawNext === 'number' && Number.isFinite(rawNext)) {
+          return rawNext;
+        }
+        break;
+      }
+    }
+    if (!annual.recessionTriggered) {
+      return annual.closingHeat;
+    }
+    return Math.max(
+      0,
+      Math.min(100, annual.openingHeat + annual.spendDebtHeatDelta + annual.utilizationHeatDelta - 8),
+    );
+  }
+
+  private buildPerPlayerSettlementSummaryFromState(
+    state: GameState,
+    viewerId: PlayerId,
+    holdingsProfit: number,
+    rawHeatBeforeReset: number,
+  ): WebViewerSettlementSummary | null {
+    const annual = state.lastAnnualSettlement;
+    if (!annual || annual.year <= 0) return null;
+    const pDetail = getOwnValue(annual.players, viewerId);
+    if (!pDetail) return null;
+
+    let cancelledInsuranceCount = 0;
+    let cancelledInsuranceRefund = 0;
+    for (const entry of state.ledger) {
+      if (
+        entry.year === annual.year &&
+        entry.kind === 'insurance_cancelled_refund' &&
+        entry.playerId === viewerId
+      ) {
+        cancelledInsuranceCount += 1;
+        cancelledInsuranceRefund += entry.cashDelta ?? 0;
+      }
+    }
+
+    let completedBuildsCount = 0;
+    let cancelledBuildsCount = 0;
+    let sawYearBuildOrder = false;
+    for (const o of state.constructionOrders) {
+      if (o.year !== annual.year || o.playerId !== viewerId) continue;
+      sawYearBuildOrder = true;
+      if (o.status === 'executed') completedBuildsCount += 1;
+      else if (
+        o.status === 'cancelled_ceo_change' ||
+        o.status === 'cancelled_insufficient_votes'
+      ) {
+        cancelledBuildsCount += 1;
+      }
+    }
+    if (!sawYearBuildOrder) {
+      for (const entry of state.ledger) {
+        if (entry.year !== annual.year || entry.playerId !== viewerId) continue;
+        if (entry.kind === 'building_changed') completedBuildsCount += 1;
+        else if (entry.kind === 'construction_order_cancelled') cancelledBuildsCount += 1;
+      }
+    }
+
+    let wonAuctionsCount = 0;
+    let lostAuctionsCount = 0;
+    let sawYearBid = false;
+    for (const b of state.sealedBids) {
+      if (b.year !== annual.year || b.playerId !== viewerId) continue;
+      sawYearBid = true;
+      if (b.status === 'won_primary' || b.status === 'won_backup') wonAuctionsCount += 1;
+      else if (b.status === 'lost') lostAuctionsCount += 1;
+    }
+    if (!sawYearBid) {
+      for (const entry of state.ledger) {
+        if (entry.year !== annual.year || entry.playerId !== viewerId) continue;
+        if (entry.kind === 'auction_won') wonAuctionsCount += 1;
+        else if (entry.kind === 'auction_lost') lostAuctionsCount += 1;
+      }
+    }
+
+    return {
+      year: annual.year,
+      holdingsProfit,
+      bankInterestPaid: pDetail.interestDue,
+      wealthTaxPaid: pDetail.wealthTaxPaid,
+      insurancePayout: pDetail.insurancePayoutReceived,
+      cancelledInsuranceCount,
+      cancelledInsuranceRefund,
+      rescueBorrowed: pDetail.rescueBorrowed,
+      liquidationProceeds: pDetail.liquidationProceeds,
+      enteredChapter11: pDetail.enteredChapter11,
+      endingCash: pDetail.endingCash,
+      endingBankDebt: pDetail.endingBankDebt,
+      completedBuildsCount,
+      cancelledBuildsCount,
+      wonAuctionsCount,
+      lostAuctionsCount,
+      openingHeat: annual.openingHeat,
+      rawHeatBeforeReset,
+      closingHeat: annual.closingHeat,
+      recessionTriggered: annual.recessionTriggered,
+      nextMacroState: annual.nextMacroState,
+    };
+  }
+
+  private recordSettledYearIfCompleted(
+    settledHistory: Map<number, InternalSettledYearRecord>,
+    state: GameState,
+  ): void {
+    const market = state.lastMarketReport;
+    const annual = state.lastAnnualSettlement;
+    if (!market || !annual || market.year !== annual.year || market.year <= 0) return;
+    if (settledHistory.has(market.year)) return;
+
+    const playerHoldingsProfit: Record<PlayerId, number> = Object.create(null);
+    const playerTileProfits: Record<PlayerId, Record<number, number>> = Object.create(null);
+    for (const pid of state.playerOrder) {
+      playerHoldingsProfit[pid] = 0;
+      playerTileProfits[pid] = Object.create(null);
+    }
+
+    for (const tr of Object.values(market.tiles)) {
+      for (const [pid, delta] of Object.entries(tr.shareholderCashDeltas)) {
+        if (playerTileProfits[pid]) {
+          playerTileProfits[pid]![tr.tileIndex] =
+            (playerTileProfits[pid]![tr.tileIndex] ?? 0) + delta;
+          playerHoldingsProfit[pid] = (playerHoldingsProfit[pid] ?? 0) + delta;
+        }
+      }
+      if (tr.ceoFeeRecipient && tr.ceoFee > 0 && playerTileProfits[tr.ceoFeeRecipient]) {
+        playerTileProfits[tr.ceoFeeRecipient]![tr.tileIndex] =
+          (playerTileProfits[tr.ceoFeeRecipient]![tr.tileIndex] ?? 0) + tr.ceoFee;
+        playerHoldingsProfit[tr.ceoFeeRecipient] =
+          (playerHoldingsProfit[tr.ceoFeeRecipient] ?? 0) + tr.ceoFee;
+      }
+      if (
+        tr.ceoFeeRecipient &&
+        tr.ceoSalaryOnLossPayer &&
+        (tr.ceoSalaryOnLossAmount ?? 0) > 0
+      ) {
+        const amt = tr.ceoSalaryOnLossAmount!;
+        if (playerTileProfits[tr.ceoFeeRecipient]) {
+          playerTileProfits[tr.ceoFeeRecipient]![tr.tileIndex] =
+            (playerTileProfits[tr.ceoFeeRecipient]![tr.tileIndex] ?? 0) + amt;
+          playerHoldingsProfit[tr.ceoFeeRecipient] =
+            (playerHoldingsProfit[tr.ceoFeeRecipient] ?? 0) + amt;
+        }
+        if (playerTileProfits[tr.ceoSalaryOnLossPayer]) {
+          playerTileProfits[tr.ceoSalaryOnLossPayer]![tr.tileIndex] =
+            (playerTileProfits[tr.ceoSalaryOnLossPayer]![tr.tileIndex] ?? 0) - amt;
+          playerHoldingsProfit[tr.ceoSalaryOnLossPayer] =
+            (playerHoldingsProfit[tr.ceoSalaryOnLossPayer] ?? 0) - amt;
+        }
+      }
+    }
+
+    const rawHeatBeforeReset = this.extractAuthoritativeRawHeatForYear(state, market.year, annual);
+    const playerSettlementSummaries: Record<PlayerId, WebViewerSettlementSummary> = Object.create(null);
+    for (const pid of state.playerOrder) {
+      const summary = this.buildPerPlayerSettlementSummaryFromState(
+        state,
+        pid,
+        playerHoldingsProfit[pid] ?? 0,
+        rawHeatBeforeReset,
+      );
+      if (summary) {
+        playerSettlementSummaries[pid] = Object.freeze(summary);
+      }
+    }
+
+    // Bounded to at most totalYears settled records (upserted once per completed year,
+    // preserving settled per-viewer counts before advance_next_year clears current-year queues — W9-R2e).
+    settledHistory.set(market.year, {
+      year: market.year,
+      macroState: market.macroState,
+      activeEvent: market.activeEvent ?? null,
+      cityEconomicRevenue: market.cityEconomicRevenue,
+      cityDesignCapacity: market.cityDesignCapacity,
+      openingHeat: annual.openingHeat,
+      rawHeatBeforeReset,
+      closingHeat: annual.closingHeat,
+      recessionTriggered: annual.recessionTriggered,
+      nextMacroState: annual.nextMacroState,
+      districts: market.districts,
+      playerHoldingsProfit,
+      playerTileProfits,
+      playerSettlementSummaries,
+    });
+  }
+
+  private buildViewerAnnualHistory(
+    session: InternalWebSession,
+    viewerId: PlayerId,
+  ): readonly WebSettledYearHistoryEntry[] {
+    const entries = [...session.settledHistory.values()].sort((a, b) => a.year - b.year);
+    return entries.map((rec) => {
+      const ownTileProfits: Record<number, number> = Object.create(null);
+      const src = rec.playerTileProfits[viewerId];
+      if (src) {
+        for (const [k, v] of Object.entries(src)) {
+          ownTileProfits[Number(k)] = v;
+        }
+      }
+      return {
+        year: rec.year,
+        macroState: rec.macroState,
+        activeEvent: rec.activeEvent,
+        cityEconomicRevenue: rec.cityEconomicRevenue,
+        cityDesignCapacity: rec.cityDesignCapacity,
+        openingHeat: rec.openingHeat,
+        rawHeatBeforeReset: rec.rawHeatBeforeReset,
+        closingHeat: rec.closingHeat,
+        recessionTriggered: rec.recessionTriggered,
+        nextMacroState: rec.nextMacroState,
+        districts: rec.districts,
+        ownHoldingsProfit: rec.playerHoldingsProfit[viewerId] ?? 0,
+        ownTileProfits,
+      };
+    });
+  }
+
+  private buildViewerFinancials(
+    session: InternalWebSession,
+    viewerId: PlayerId,
+    viewerMaxDebt: number,
+  ): WebViewerFinancialSummary {
+    const state = session.state;
+    const config = state.config;
+    const player = getOwnValue(state.players, viewerId)!;
+    const baseRatePct = config.macro[state.macroState].baseRatePct;
+
+    let decreeRateDelta = 0;
+    for (const d of state.mayorDecrees) {
+      if (d.year === state.year && d.status === 'enacted' && d.decree.kind === 'rate_adjustment') {
+        decreeRateDelta += d.decree.deltaPct;
+      }
+    }
+    const eventRateDelta =
+      config.modules.eventsEnabled && state.activeEvent === 'bank_inspection' ? 2 : 0;
+    const rateAdjustmentPct = decreeRateDelta + eventRateDelta;
+    const effectiveBaseRatePct = Math.max(0, baseRatePct + rateAdjustmentPct);
+    const applyBankerDiscount = config.modules.rolesEnabled && player.role === 'banker';
+
+    const viewerBankRate = computeAnnualInterestRate(
+      player.creditScore,
+      state.macroState,
+      config,
+      { rateAdjustmentPct, applyBankerDiscount },
+    );
+    const estimatedBankInterest = computeBankInterestDue(
+      player.bankDebt,
+      player.creditScore,
+      state.macroState,
+      config,
+      { rateAdjustmentPct, applyBankerDiscount },
+    );
+    const unpledgedEquityE = computeUnpledgedEquityE(state, viewerId, config);
+    const borrowingHeadroom =
+      state.macroState === 'recession' ? 0 : Math.max(0, viewerMaxDebt - player.bankDebt);
+
+    const tilesWithAttraction = recomputeAllAttractions(state.tiles, config);
+    const latestSettled =
+      session.settledHistory.size > 0
+        ? [...session.settledHistory.values()].sort((a, b) => b.year - a.year)[0]!
+        : null;
+
+    let holdingsBookTotal = rational(0n, 1n);
+    const holdings: WebViewerHoldingEntry[] = [];
+    for (const tile of tilesWithAttraction) {
+      if (tile.kind === 'corner' || tile.totalShares <= 0) continue;
+      const shares = getPlayerShares(tile, viewerId);
+      const isActingCEO = tile.actingCEO === viewerId;
+      if (shares <= 0 && !isActingCEO) continue;
+      const book = computeTileBookValue(tile, config);
+      const bookValue = shares > 0 ? getPlayerTileBookValueRatio(tile, viewerId, book) : rational(0n, 1n);
+      holdingsBookTotal = addRational(holdingsBookTotal, bookValue);
+      const pledgedShares = getPledgedSharesOnTile(state, tile.index, viewerId);
+      let forcedLocked = 0;
+      for (const lot of state.antitrustForcedLots) {
+        if (
+          lot.tileIndex === tile.index &&
+          lot.defendantId === viewerId &&
+          lot.status === 'pending_auction'
+        ) {
+          forcedLocked += lot.sharesLocked;
+        }
+      }
+      const unrestrictedShares = Math.max(0, shares - pledgedShares - forcedLocked);
+      const tileProfitMap = latestSettled?.playerTileProfits[viewerId];
+      const lastYearProfit =
+        tileProfitMap && Object.hasOwn(tileProfitMap, tile.index)
+          ? tileProfitMap[tile.index]!
+          : null;
+      holdings.push({
+        tileIndex: tile.index,
+        shares,
+        totalShares: tile.totalShares,
+        pledgedShares,
+        unrestrictedShares,
+        bookValue,
+        isController: tile.ownerCEO === viewerId,
+        isActingCEO,
+        lastYearProfit,
+      });
+    }
+
+    return {
+      baseRatePct,
+      rateAdjustmentPct,
+      effectiveBaseRatePct,
+      viewerBankRate,
+      estimatedBankInterest,
+      unpledgedEquityE,
+      borrowingHeadroom,
+      holdingsBookTotal,
+      holdings,
+    };
+  }
+
+  /**
+   * Builds a strictly viewer-scoped summary of the most recent completed year settlement
+   * (W9-R7, W9-R2d, W9-R2e). Reads the immutable settled record captured at Step 10 (preserving
+   * won/lost/completed/cancelled order counts across advance_next_year, reconnect, and replay
+   * import), falling back to ledger-reconciled computation if not yet cached.
+   */
+  private buildViewerLastSettlementSummary(
+    session: InternalWebSession,
+    viewerId: PlayerId,
+  ): WebViewerSettlementSummary | null {
+    const state = session.state;
+    const annual = state.lastAnnualSettlement;
+    if (!annual || annual.year <= 0) return null;
+
+    const settledRec = session.settledHistory.get(annual.year);
+    const cached = settledRec?.playerSettlementSummaries?.[viewerId];
+    if (cached) {
+      return { ...cached };
+    }
+
+    const holdingsProfit =
+      settledRec?.playerHoldingsProfit[viewerId] ??
+      (state.lastMarketReport?.year === annual.year
+        ? (getOwnValue(state.lastMarketReport.playerCashDeltas, viewerId) ?? 0)
+        : 0);
+    const rawHeatBeforeReset =
+      settledRec?.rawHeatBeforeReset ??
+      this.extractAuthoritativeRawHeatForYear(state, annual.year, annual);
+
+    return this.buildPerPlayerSettlementSummaryFromState(
+      state,
+      viewerId,
+      holdingsProfit,
+      rawHeatBeforeReset,
+    );
+  }
+
+  getAvatarsForRoom(gameId: string): Readonly<Record<PlayerId, WebSeatAvatar>> {
+    const session = this.requireSession(gameId);
+    return this.buildAvatarMap(session);
+  }
+
+  /**
+   * Updates a room seat's presentation portrait (Wave 09 · 09.4).
+   * Strictly bounded, validated, metadata-stripped, stored outside GameState & ReplayBundle,
+   * restricted to own seat in multiplayer, and broadcast without incrementing session.revision.
+   */
+  setSeatAvatar(
+    gameId: string,
+    viewerId: PlayerId,
+    targetPlayerId: PlayerId,
+    avatarInput: unknown,
+    seatToken?: string,
+  ): {
+    readonly gameId: string;
+    readonly viewerId: PlayerId;
+    readonly targetPlayerId: PlayerId;
+    readonly avatar: WebSeatAvatar;
+    readonly avatars: Readonly<Record<PlayerId, WebSeatAvatar>>;
+  } {
+    const session = this.requireSession(gameId);
+    this.syncTimeline(session);
+    this.assertViewerAllowed(session, viewerId, seatToken);
+    if (session.mode === 'multiplayer' && targetPlayerId !== viewerId) {
+      throw new WebAccessError(
+        'CROSS_SEAT_AVATAR_FORBIDDEN',
+        `In multiplayer mode, "${viewerId}" may only update their own seat portrait`,
+        403,
+      );
+    }
+    const targetSeat = session.seats.get(targetPlayerId);
+    if (!targetSeat || !getOwnValue(session.state.players, targetPlayerId)) {
+      throw new RangeError(`Unknown player "${targetPlayerId}" in game "${gameId}"`);
+    }
+    const normalized = validateAndNormalizeAvatarInput(avatarInput);
+    if (normalized.kind === 'monogram') {
+      session.seatAvatars.delete(targetPlayerId);
+    } else {
+      session.seatAvatars.set(targetPlayerId, normalized);
+    }
+    this.markPresentationChanged(session);
+    return {
+      gameId: session.gameId,
+      viewerId,
+      targetPlayerId,
+      avatar: normalized,
+      avatars: this.buildAvatarMap(session),
+    };
   }
 
   private buildPublicSeatList(session: InternalWebSession): readonly WebSeatMeta[] {
@@ -498,6 +1060,7 @@ export class WebSessionStore {
 
     const players: Array<{ readonly id: PlayerId; readonly name: string }> = [];
     const seatMetaMap = new Map<PlayerId, WebSeatMeta>();
+    const seatAvatars = new Map<PlayerId, WebSeatAvatar>();
     const botRngs = new Map<PlayerId, RngState>();
 
     for (let i = 0; i < input.seats.length; i++) {
@@ -515,6 +1078,12 @@ export class WebSessionStore {
             ? raw.botStrategy
             : ALL_BOT_STRATEGIES[i % ALL_BOT_STRATEGIES.length]!
           : null;
+      if (raw.avatar !== undefined && raw.avatar !== null) {
+        const normalizedAvatar = validateAndNormalizeAvatarInput(raw.avatar);
+        if (normalizedAvatar.kind !== 'monogram') {
+          seatAvatars.set(id, normalizedAvatar);
+        }
+      }
       players.push({ id, name });
       seatMetaMap.set(id, {
         id,
@@ -578,6 +1147,8 @@ export class WebSessionStore {
         mode === 'multiplayer' ? false : (input.hotseatPrivacy ?? humanCount > 1),
       state,
       seats: seatMetaMap,
+      seatAvatars,
+      settledHistory: new Map(),
       seatTokens,
       seatLastSeenMs,
       seatStreamCounts,
@@ -616,7 +1187,7 @@ export class WebSessionStore {
    */
   joinRoom(
     roomCodeOrGameId: string,
-    input?: { readonly seatId?: PlayerId; readonly playerName?: string },
+    input?: { readonly seatId?: PlayerId; readonly playerName?: string; readonly avatar?: unknown },
   ): {
     readonly gameId: string;
     readonly roomCode: string;
@@ -677,6 +1248,10 @@ export class WebSessionStore {
       typeof input?.playerName === 'string' && input.playerName.trim().length > 0
         ? input.playerName.trim().slice(0, 32)
         : targetSeat.name;
+    const normalizedAvatar =
+      input?.avatar !== undefined && input.avatar !== null
+        ? validateAndNormalizeAvatarInput(input.avatar)
+        : null;
     const token = this.tokenGenerator();
     const now = this.nowFn();
 
@@ -685,6 +1260,13 @@ export class WebSessionStore {
       name: cleanName,
       claimed: true,
     });
+    if (normalizedAvatar !== null) {
+      if (normalizedAvatar.kind === 'monogram') {
+        session.seatAvatars.delete(targetSeat.id);
+      } else {
+        session.seatAvatars.set(targetSeat.id, normalizedAvatar);
+      }
+    }
     session.seatTokens.set(targetSeat.id, token);
     session.seatLastSeenMs.set(targetSeat.id, now);
     session.seatStreamCounts.set(targetSeat.id, 0);
@@ -1467,6 +2049,10 @@ export class WebSessionStore {
     const publicState = buildPublicState(session.state);
     const privateState = buildPlayerPrivateState(session.state, viewerId);
     const viewerMaxDebt = computePlayerMaxDebt(session.state, viewerId, session.state.config);
+    const viewerFinancials = this.buildViewerFinancials(session, viewerId, viewerMaxDebt);
+    const lastSettlementSummary = this.buildViewerLastSettlementSummary(session, viewerId);
+    const annualHistory = this.buildViewerAnnualHistory(session, viewerId);
+    const avatars = this.buildAvatarMap(session);
     const chatMessages = session.chatLog.filter(
       (m) => m.recipientId === null || m.senderId === viewerId || m.recipientId === viewerId,
     );
@@ -1480,8 +2066,12 @@ export class WebSessionStore {
       hotseatPrivacy: session.hotseatPrivacy,
       replayAvailable: session.state.phase === 'game_over',
       seats: this.buildPublicSeatList(session),
+      avatars,
       clock: this.computeClock(session),
       viewerMaxDebt,
+      viewerFinancials,
+      lastSettlementSummary,
+      annualHistory,
       publicState,
       privateState,
       chatMessages,
@@ -1663,6 +2253,7 @@ export class WebSessionStore {
     }
     assertStateInvariants(res.state);
     session.state = res.state;
+    this.recordSettledYearIfCompleted(session.settledHistory, session.state);
 
     // Reset stage clock ONLY on public turn/phase transitions (Year 0 land/role draft turn advance or
     // phase transitions). Private mayor actions or Phase 2 actions NEVER reset public clocks (W6-R3a, W6-R7).
@@ -1730,6 +2321,7 @@ export class WebSessionStore {
     if (!res.ok) return { ok: false, error: res.error };
     assertStateInvariants(res.state);
     session.state = res.state;
+    this.recordSettledYearIfCompleted(session.settledHistory, session.state);
     session.seats.set(targetPlayerId, { ...targetSeat, ready: false });
     this.markChanged(session);
     return { ok: true, payload: this.getViewerPayload(gameId, viewerId, seatToken) };
@@ -2252,6 +2844,7 @@ export class WebSessionStore {
       if (!res.ok) return { ok: false, error: res.error };
       assertStateInvariants(res.state);
       session.state = res.state;
+      this.recordSettledYearIfCompleted(session.settledHistory, session.state);
       this.clearReadyFlags(session);
       this.resetStageClock(session);
       return {
@@ -2275,6 +2868,7 @@ export class WebSessionStore {
     if (!res.ok) return { ok: false, error: res.error };
     assertStateInvariants(res.state);
     session.state = res.state;
+    this.recordSettledYearIfCompleted(session.settledHistory, session.state);
     this.clearReadyFlags(session);
     this.resetStageClock(session);
     return {
@@ -2364,6 +2958,11 @@ export class WebSessionStore {
         (d) => d.year === state.year && d.decree.kind !== 'embezzlement',
       ).length === 0;
 
+    const settledHistory = new Map<number, InternalSettledYearRecord>();
+    for (const snap of replayed.snapshots) {
+      this.recordSettledYearIfCompleted(settledHistory, snap);
+    }
+
     this.sessions.set(gameId, {
       gameId,
       mode: 'hotseat',
@@ -2372,6 +2971,8 @@ export class WebSessionStore {
       hotseatPrivacy: true,
       state,
       seats: seatMetaMap,
+      seatAvatars: new Map(),
+      settledHistory,
       seatTokens: new Map(),
       seatLastSeenMs: new Map(),
       seatStreamCounts: new Map(),
