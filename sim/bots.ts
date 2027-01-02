@@ -1,25 +1,31 @@
 import {
   COVERT_CONSTANTS,
   EVENT_CONSTANTS,
+  MUNICIPAL_TENDER_CONSTANTS,
   POLITICS_CONSTANTS,
+  applyCommand,
   ceilRatio,
   ceilRational,
   computeBookValue,
   floorRatio,
   floorRational,
+  getFreeCash,
   getInsurancePremium,
   getMinimumSealedBid,
   getOwnValue,
+  isTenderProgramYear,
   mulRational,
   nextInt,
   previewActions,
   rational,
+  reconstructHypotheticalState,
   toSafeNumber,
   usesWave07Year0Setup,
   type BuildingType,
   type DistrictId,
   type GameCommand,
   type GameConfig,
+  type MunicipalTenderPackageKey,
   type ObjectiveId,
   type PlayerId,
   type PlayerPrivateState,
@@ -28,7 +34,14 @@ import {
   type PublicTileState,
   type RoleId,
 } from '../engine/index.ts';
-import type { BotDecisionContext, BotPolicy, BotStepOutput, BotStrategyId } from './types.ts';
+import type {
+  BotDecisionContext,
+  BotPolicy,
+  BotStepOutput,
+  BotStrategyId,
+  BotTenderDecisionRecord,
+  TenderDecisionReason,
+} from './types.ts';
 
 interface StrategyProfile {
   readonly id: BotStrategyId;
@@ -1150,8 +1163,9 @@ function buildPolicy(profile: StrategyProfile): BotPolicy {
       const unownedTiles = pub.tiles.filter(
         (t) => (t.kind === 'buildable' || t.kind === 'hub') && !isPublicTileOwned(t),
       );
+      const noLateCutoffs = Boolean(ctx.botBehaviorFlags?.disableLateActionCutoffs);
       const wantsLandExpansion =
-        pub.year <= config.years.totalYears - 2 &&
+        (noLateCutoffs || pub.year <= config.years.totalYears - 2) &&
         ownedTotalPlots < maxDesiredPlots &&
         unownedTiles.some(
           (t) => freeCash >= getMinimumSealedBid(t.basePrice, config) + profile.minCashReserve,
@@ -1195,7 +1209,9 @@ function buildPolicy(profile: StrategyProfile): BotPolicy {
 
           if (tile.building === null) {
             const typesToTry: readonly BuildingType[] =
-              pub.year === config.years.totalYears ? ['I', 'R'] : ['R', 'I', 'C', 'P'];
+              !noLateCutoffs && pub.year === config.years.totalYears
+                ? ['I', 'R']
+                : ['R', 'I', 'C', 'P'];
             for (const bType of typesToTry) {
               const listCost = config.buildings[bType].listPrices[0]!;
               const cost = computePublicEffectiveBuildCost(listCost, bType, pub, pubPlayer.role);
@@ -1329,7 +1345,7 @@ function buildPolicy(profile: StrategyProfile): BotPolicy {
         if (candidates.length === 0) break;
         candidates.sort((a, b) => b.score - a.score || a.tileIndex - b.tileIndex);
         const best = candidates[0]!;
-        const minThreshold = pub.year === config.years.totalYears ? 10 : -35;
+        const minThreshold = !noLateCutoffs && pub.year === config.years.totalYears ? 10 : -35;
         if (best.score < minThreshold) break;
 
         commands.push(best.cmd);
@@ -1372,8 +1388,345 @@ function buildPolicy(profile: StrategyProfile): BotPolicy {
         }
       }
 
-      // 5) Sealed-bid land & hub expansion (Years 1–10) BEFORE discretionary covert spending.
-      if (ap >= 1 && pub.year <= config.years.totalYears - 2 && ownedTotalPlots < maxDesiredPlots) {
+      // 4b) Wave 10 Optional Municipal Service Tenders (Years 10–12, strictly authorized views).
+      // Skipped completely (with zero RNG calls) whenever the pilot is disabled or inactive.
+      let tenderDecision: BotTenderDecisionRecord | undefined;
+      if (
+        pub.municipalTenders !== null &&
+        pub.municipalTenders.status === 'active' &&
+        isTenderProgramYear(pub.year, config) &&
+        !pub.municipalTenders.resolvedYears.includes(pub.year)
+      ) {
+        const eligiblePkgs = pub.municipalTenders.packages.filter(
+          (p) =>
+            p.year === pub.year &&
+            p.status === 'open' &&
+            p.eligiblePlayerIds.includes(viewerId),
+        );
+        if (eligiblePkgs.length > 0) {
+          const priorApActionsThisTurn: string[] = [];
+          for (const c of commands) {
+            if (c.type === 'submit_construction') {
+              priorApActionsThisTurn.push(c.action);
+            } else if (c.type === 'submit_sealed_bid') {
+              priorApActionsThisTurn.push('sealed_bid');
+            } else if (c.type === 'submit_covert_action') {
+              priorApActionsThisTurn.push(`covert:${c.action.kind}`);
+            }
+          }
+
+          const hadPriorBuildOrUpgradeThisTurn = priorApActionsThisTurn.some(
+            (a) => a === 'build' || a === 'upgrade',
+          );
+          const hadPriorLandBidThisTurn = priorApActionsThisTurn.includes('sealed_bid');
+          const hadPriorOffensiveCovertThisTurn = priorApActionsThisTurn.some(
+            (a) =>
+              a === 'covert:antitrust' ||
+              a === 'covert:audit' ||
+              a === 'covert:no_confidence' ||
+              a === 'covert:strike',
+          );
+          const hadPriorNonDefensiveApThisTurn =
+            hadPriorBuildOrUpgradeThisTurn ||
+            hadPriorLandBidThisTurn ||
+            hadPriorOffensiveCovertThisTurn;
+
+          // Strictly authorized post-prior-commands snapshot (AC16-isolated; zero RNG / policy impact):
+          // measures ONLY remaining legal non-defensive 1-AP alternatives still executable immediately
+          // before the tender decision, separated cleanly from already-planned actions (W10-R2d).
+          let postPriorState = reconstructHypotheticalState(pub, priv, config);
+          for (const c of commands) {
+            const applied = applyCommand(postPriorState, c);
+            if (applied.ok) {
+              postPriorState = applied.state;
+            }
+          }
+          const postPriorViewer = getOwnValue(postPriorState.players, viewerId)!;
+          const apAtDecision = postPriorViewer.apRemaining;
+          const freeCashAtDecision = getFreeCash(postPriorViewer);
+
+          let hasLegalBuildOrUpgradeAlt = false;
+          let hasLegalLandBidAlt = false;
+          let hasLegalOffensiveCovertAlt = false;
+
+          if (apAtDecision >= 1) {
+            for (const tile of postPriorState.tiles) {
+              if (tile.kind !== 'buildable' || tile.actingCEO !== viewerId) continue;
+              if (tile.building === null) {
+                for (const bt of ['R', 'C', 'I', 'P'] as const) {
+                  if (
+                    applyCommand(postPriorState, {
+                      type: 'submit_construction',
+                      playerId: viewerId,
+                      tileIndex: tile.index,
+                      action: 'build',
+                      buildingType: bt,
+                    }).ok
+                  ) {
+                    hasLegalBuildOrUpgradeAlt = true;
+                    break;
+                  }
+                }
+              } else if (
+                applyCommand(postPriorState, {
+                  type: 'submit_construction',
+                  playerId: viewerId,
+                  tileIndex: tile.index,
+                  action: 'upgrade',
+                }).ok
+              ) {
+                hasLegalBuildOrUpgradeAlt = true;
+              }
+              if (hasLegalBuildOrUpgradeAlt) break;
+            }
+
+            for (const tile of postPriorState.tiles) {
+              if (tile.kind === 'corner' || tile.ownerCEO !== null || tile.bankShares !== 0) {
+                continue;
+              }
+              if (
+                applyCommand(postPriorState, {
+                  type: 'submit_sealed_bid',
+                  playerId: viewerId,
+                  primaryTile: tile.index,
+                  primaryBid: getMinimumSealedBid(tile.basePrice, config),
+                }).ok
+              ) {
+                hasLegalLandBidAlt = true;
+                break;
+              }
+            }
+
+            if (config.modules.politicsEnabled) {
+              for (const pid of postPriorState.playerOrder) {
+                if (pid === viewerId) continue;
+                if (
+                  applyCommand(postPriorState, {
+                    type: 'submit_covert_action',
+                    playerId: viewerId,
+                    action: { kind: 'antitrust', defendantId: pid },
+                  }).ok
+                ) {
+                  hasLegalOffensiveCovertAlt = true;
+                  break;
+                }
+              }
+              if (
+                !hasLegalOffensiveCovertAlt &&
+                applyCommand(postPriorState, {
+                  type: 'submit_covert_action',
+                  playerId: viewerId,
+                  action: { kind: 'audit' },
+                }).ok
+              ) {
+                hasLegalOffensiveCovertAlt = true;
+              }
+              if (
+                !hasLegalOffensiveCovertAlt &&
+                applyCommand(postPriorState, {
+                  type: 'submit_covert_action',
+                  playerId: viewerId,
+                  action: { kind: 'no_confidence' },
+                }).ok
+              ) {
+                hasLegalOffensiveCovertAlt = true;
+              }
+              if (!hasLegalOffensiveCovertAlt) {
+                for (const tile of postPriorState.tiles) {
+                  if (
+                    tile.kind !== 'buildable' ||
+                    tile.building === null ||
+                    tile.building.type === 'P' ||
+                    tile.ownerCEO === null ||
+                    tile.ownerCEO === viewerId
+                  ) {
+                    continue;
+                  }
+                  if (
+                    applyCommand(postPriorState, {
+                      type: 'submit_covert_action',
+                      playerId: viewerId,
+                      action: { kind: 'strike', tileIndex: tile.index },
+                    }).ok
+                  ) {
+                    hasLegalOffensiveCovertAlt = true;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+
+          const alreadySubmittedThisYear = (priv.ownMunicipalTenderBids ?? []).some(
+            (b) => b.year === pub.year,
+          );
+          let reason: TenderDecisionReason;
+          let submittedPackageKey: string | null = null;
+          let submittedQuote: number | null = null;
+          let bestCandidateExpectedNet: number | null = null;
+
+          if (alreadySubmittedThisYear) {
+            reason = 'blocked_already_submitted';
+          } else if (ap < 1) {
+            reason = 'blocked_no_ap_spent_elsewhere';
+          } else if (freeCash < MUNICIPAL_TENDER_CONSTANTS.serviceCost) {
+            reason = 'blocked_insufficient_cash';
+          } else {
+            const priorAwarded = pub.municipalTenders.packages.filter(
+              (p) => p.year < pub.year && p.status === 'awarded' && p.winningQuote !== null,
+            );
+            const avgPriorQuote =
+              priorAwarded.length > 0
+                ? Math.floor(
+                    priorAwarded.reduce((acc, p) => acc + (p.winningQuote ?? 0), 0) /
+                      priorAwarded.length,
+                  )
+                : null;
+            const tieIdx = Math.max(0, pub.tieOrder.indexOf(viewerId));
+            const tieBonus = Math.max(0, pub.playerOrder.length - 1 - tieIdx) * 0.03;
+
+            const shadeShiftByStrategy: Record<BotStrategyId, number> = {
+              adaptive: 0,
+              industrialist: -5,
+              merchant: -5,
+              credit_financier: -10,
+              civic_politician: -4,
+              conservative: 12,
+            };
+            const minReserveCash = profile.id === 'conservative' ? 220 : 60;
+            // Losing a tender refunds the $100 hold in full; only 1 AP (which often has low
+            // late-game opportunity cost after profitable builds) is spent. Set realistic
+            // strategy-differentiated EV hurdles so competitive multi-bidder markets emerge
+            // alongside genuine voluntary passes when margins are slim or cash is tight.
+            const minExpectedNet =
+              profile.id === 'conservative'
+                ? 14
+                : profile.id === 'civic_politician'
+                  ? 5
+                  : profile.id === 'credit_financier'
+                    ? 5
+                    : profile.id === 'adaptive'
+                      ? 7
+                      : 8;
+
+            let bestChoice: {
+              readonly key: MunicipalTenderPackageKey;
+              readonly quote: number;
+              readonly expectedNet: number;
+            } | null = null;
+
+            if (freeCash < MUNICIPAL_TENDER_CONSTANTS.serviceCost + minReserveCash) {
+              reason = 'voluntary_pass_cash_reserve';
+            } else {
+              for (const pkg of eligiblePkgs) {
+                const span = pkg.ceiling - MUNICIPAL_TENDER_CONSTANTS.minQuote;
+                if (span < 0) continue;
+                const nElig = Math.max(1, pkg.eligiblePlayerIds.length);
+                const jitterRoll = nextInt(rng, 31);
+                rng = jitterRoll.state;
+                const jitter = jitterRoll.value - 15;
+
+                let rawQuote: number;
+                if (nElig === 1) {
+                  rawQuote = pkg.ceiling - Math.max(0, Math.floor(jitter / 3));
+                } else {
+                  const baseFracPct = nElig === 2 ? 62 : nElig === 3 ? 48 : 38;
+                  const effPct = Math.max(
+                    15,
+                    Math.min(92, baseFracPct + shadeShiftByStrategy[profile.id]),
+                  );
+                  let baseQ =
+                    MUNICIPAL_TENDER_CONSTANTS.minQuote + floorRatio(span * effPct, 100);
+                  if (avgPriorQuote !== null) {
+                    baseQ = Math.floor((baseQ * 2 + avgPriorQuote) / 3);
+                  }
+                  rawQuote = baseQ + jitter;
+                }
+
+                const quote = Math.max(
+                  MUNICIPAL_TENDER_CONSTANTS.minQuote,
+                  Math.min(pkg.ceiling, rawQuote),
+                );
+                const margin = quote - MUNICIPAL_TENDER_CONSTANTS.serviceCost;
+                const relPos = span > 0 ? (pkg.ceiling - quote) / span : 0.5;
+                const pWin =
+                  nElig === 1
+                    ? 1
+                    : Math.min(0.92, Math.max(0.18, (1 / nElig) * (0.75 + relPos * 0.75) + tieBonus));
+                const expectedNet = margin * pWin;
+
+                if (bestChoice === null || expectedNet > bestChoice.expectedNet) {
+                  bestChoice = { key: pkg.key, quote, expectedNet };
+                }
+              }
+
+              bestCandidateExpectedNet =
+                bestChoice !== null ? +bestChoice.expectedNet.toFixed(2) : null;
+
+              if (
+                bestChoice !== null &&
+                bestChoice.quote - MUNICIPAL_TENDER_CONSTANTS.serviceCost >= 12 &&
+                bestChoice.expectedNet >= minExpectedNet
+              ) {
+                // Allow deliberate abstention when only 1 AP remains and margin is slim or strategy prefers passing.
+                const abstainRoll = nextInt(rng, 100);
+                rng = abstainRoll.state;
+                const slimMargin = bestChoice.quote - MUNICIPAL_TENDER_CONSTANTS.serviceCost < 28;
+                const conservativePass = profile.id === 'conservative' && abstainRoll.value < 22;
+                const shouldAbstain =
+                  (ap === 1 && slimMargin && abstainRoll.value < 35) || conservativePass;
+                if (!shouldAbstain) {
+                  commands.push({
+                    type: 'submit_municipal_tender',
+                    playerId: viewerId,
+                    packageKey: bestChoice.key,
+                    quote: bestChoice.quote,
+                  });
+                  freeCash -= MUNICIPAL_TENDER_CONSTANTS.serviceCost;
+                  ap -= 1;
+                  reason = 'submitted_bid';
+                  submittedPackageKey = bestChoice.key;
+                  submittedQuote = bestChoice.quote;
+                } else {
+                  reason = 'voluntary_pass_abstention_roll';
+                }
+              } else {
+                reason = 'voluntary_pass_low_ev';
+              }
+            }
+          }
+
+          tenderDecision = {
+            year: pub.year,
+            playerId: viewerId,
+            strategy: profile.id,
+            eligiblePackageCount: eligiblePkgs.length,
+            apRemainingAtDecision: apAtDecision,
+            freeCashAtDecision,
+            priorApActionsThisTurn,
+            hadPriorBuildOrUpgradeThisTurn,
+            hadPriorLandBidThisTurn,
+            hadPriorOffensiveCovertThisTurn,
+            hadPriorNonDefensiveApThisTurn,
+            hasLegalBuildOrUpgradeAlt,
+            hasLegalLandBidAlt,
+            hasLegalOffensiveCovertAlt,
+            hasAnyLegalNonDefensiveAlt:
+              hasLegalBuildOrUpgradeAlt || hasLegalLandBidAlt || hasLegalOffensiveCovertAlt,
+            reason,
+            submittedPackageKey,
+            submittedQuote,
+            bestCandidateExpectedNet,
+          };
+        }
+      }
+
+      // 5) Sealed-bid land & hub expansion (Years 1–10, or all years in sensitivity mode) BEFORE discretionary covert spending.
+      if (
+        ap >= 1 &&
+        (noLateCutoffs || pub.year <= config.years.totalYears - 2) &&
+        ownedTotalPlots < maxDesiredPlots
+      ) {
         if (unownedTiles.length > 0) {
           const rankedPlots: Array<{ readonly tile: PublicTileState; readonly score: number; readonly bidAmt: number }> = [];
           for (const tile of unownedTiles) {
@@ -1459,7 +1812,7 @@ function buildPolicy(profile: StrategyProfile): BotPolicy {
         // 6b) Internal security on viewer's highest-revenue unprotected building.
         if (
           ap >= 1 &&
-          pub.year < config.years.totalYears &&
+          (noLateCutoffs || pub.year < config.years.totalYears) &&
           freeCash >= COVERT_CONSTANTS.securityFee + profile.minCashReserve + 100
         ) {
           const protectedSet = new Set(priv.protectedTileIndices);
@@ -1552,7 +1905,7 @@ function buildPolicy(profile: StrategyProfile): BotPolicy {
         }
       }
 
-      return { commands, rng };
+      return { commands, rng, ...(tenderDecision ? { tenderDecision } : {}) };
     },
 
     chooseWave07BilateralActions(ctx: BotDecisionContext): BotStepOutput {

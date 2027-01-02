@@ -1,0 +1,1468 @@
+{
+  "generatedAt": "2027-01-02T02:37:31.668Z",
+  "gddVersion": "2.2.1",
+  "productionDefaults": {
+    "municipalTendersEnabled": false,
+    "infrastructureKingHubBaseFeePct": 8,
+    "industryListPrices": [
+      150,
+      250,
+      400
+    ]
+  },
+  "study1_municipalServiceTendersPilot": {
+    "standardBots": {
+      "off": {
+        "all": {
+          "games": 72,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 55.99,
+          "finalYearIdleApPct": 82.5,
+          "apByTypeLate": {
+            "build": 279,
+            "bid": 2,
+            "covert": 0,
+            "tender": 0,
+            "other": 1145,
+            "idle": 1814,
+            "total": 3240
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 0,
+          "eligibleWithAlternativeApPct": 0,
+          "voluntaryPassPct": 0,
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.597,
+          "meanStimulusY10to12": 69.806,
+          "leaderChangeAfterY8Pct": 30.56,
+          "medianTopTwoLegacyGap": 1126.5,
+          "meanTopTwoLegacyGap": 1410.375,
+          "meanBotElapsedMs": 1773.195
+        },
+        "p4": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 44.91,
+          "finalYearIdleApPct": 82.29,
+          "apByTypeLate": {
+            "build": 177,
+            "bid": 2,
+            "covert": 0,
+            "tender": 0,
+            "other": 297,
+            "idle": 388,
+            "total": 864
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 0,
+          "eligibleWithAlternativeApPct": 0,
+          "voluntaryPassPct": 0,
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.458,
+          "meanStimulusY10to12": 97.333,
+          "leaderChangeAfterY8Pct": 41.67,
+          "medianTopTwoLegacyGap": 875.5,
+          "meanTopTwoLegacyGap": 1316.5,
+          "meanBotElapsedMs": 1157.53
+        },
+        "p5": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 57.13,
+          "finalYearIdleApPct": 82.22,
+          "apByTypeLate": {
+            "build": 75,
+            "bid": 0,
+            "covert": 0,
+            "tender": 0,
+            "other": 388,
+            "idle": 617,
+            "total": 1080
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 0,
+          "eligibleWithAlternativeApPct": 0,
+          "voluntaryPassPct": 0,
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.708,
+          "meanStimulusY10to12": 112.083,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1227,
+          "meanTopTwoLegacyGap": 1482.667,
+          "meanBotElapsedMs": 2778.09
+        },
+        "p6": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 62.42,
+          "finalYearIdleApPct": 82.87,
+          "apByTypeLate": {
+            "build": 27,
+            "bid": 0,
+            "covert": 0,
+            "tender": 0,
+            "other": 460,
+            "idle": 809,
+            "total": 1296
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 0,
+          "eligibleWithAlternativeApPct": 0,
+          "voluntaryPassPct": 0,
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.625,
+          "meanStimulusY10to12": 0,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1145,
+          "meanTopTwoLegacyGap": 1431.958,
+          "meanBotElapsedMs": 1383.964
+        }
+      },
+      "on": {
+        "all": {
+          "games": 72,
+          "activeGames": 71,
+          "activeTwoPackageGames": 46,
+          "activeOnePackageGames": 25,
+          "inactiveInsufficientBudgetGames": 1,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 31.73,
+          "finalYearIdleApPct": 55.56,
+          "apByTypeLate": {
+            "build": 277,
+            "bid": 1,
+            "covert": 0,
+            "tender": 901,
+            "other": 1033,
+            "idle": 1028,
+            "total": 3240
+          },
+          "activeLateIdleApPct": 31.65,
+          "inactiveLateIdleApPct": 38.89,
+          "eligiblePlayerYears": 1068,
+          "eligibleWithAlternativeApPct": 81.46,
+          "voluntaryPassPct": 15.64,
+          "meanDistinctBiddersPerActiveGame": 4.676,
+          "meanDistinctBiddersPerActiveYear": 4.23,
+          "totalPackages": 351,
+          "awardedPackages": 330,
+          "unfilledPackages": 21,
+          "awardRatePct": 94.02,
+          "meanCompetingValidBidsPerAward": 2.73,
+          "contestedAwardPct": 83.33,
+          "meanNetCityPaymentsPerActiveGame": 642.042,
+          "meanUnusedReleasedPerActiveGame": 406.563,
+          "meanInitialReserveActive": 1048.606,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.197,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 60.56,
+          "meanDecreesY10to12": 1.583,
+          "meanStimulusY10to12": 55.986,
+          "leaderChangeAfterY8Pct": 29.17,
+          "medianTopTwoLegacyGap": 1075,
+          "meanTopTwoLegacyGap": 1286.917,
+          "meanBotElapsedMs": 1768.15
+        },
+        "p4": {
+          "games": 24,
+          "activeGames": 23,
+          "activeTwoPackageGames": 13,
+          "activeOnePackageGames": 10,
+          "inactiveInsufficientBudgetGames": 1,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 24.07,
+          "finalYearIdleApPct": 52.08,
+          "apByTypeLate": {
+            "build": 176,
+            "bid": 1,
+            "covert": 0,
+            "tender": 252,
+            "other": 227,
+            "idle": 208,
+            "total": 864
+          },
+          "activeLateIdleApPct": 23.43,
+          "inactiveLateIdleApPct": 38.89,
+          "eligiblePlayerYears": 276,
+          "eligibleWithAlternativeApPct": 81.88,
+          "voluntaryPassPct": 8.7,
+          "meanDistinctBiddersPerActiveGame": 3.913,
+          "meanDistinctBiddersPerActiveYear": 3.652,
+          "totalPackages": 108,
+          "awardedPackages": 100,
+          "unfilledPackages": 8,
+          "awardRatePct": 92.59,
+          "meanCompetingValidBidsPerAward": 2.52,
+          "contestedAwardPct": 74,
+          "meanNetCityPaymentsPerActiveGame": 611.739,
+          "meanUnusedReleasedPerActiveGame": 403.174,
+          "meanInitialReserveActive": 1014.913,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.217,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 73.91,
+          "meanDecreesY10to12": 1.458,
+          "meanStimulusY10to12": 72.333,
+          "leaderChangeAfterY8Pct": 41.67,
+          "medianTopTwoLegacyGap": 1028,
+          "meanTopTwoLegacyGap": 1335.25,
+          "meanBotElapsedMs": 1017.073
+        },
+        "p5": {
+          "games": 24,
+          "activeGames": 24,
+          "activeTwoPackageGames": 17,
+          "activeOnePackageGames": 7,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 32.69,
+          "finalYearIdleApPct": 58.89,
+          "apByTypeLate": {
+            "build": 74,
+            "bid": 0,
+            "covert": 0,
+            "tender": 301,
+            "other": 352,
+            "idle": 353,
+            "total": 1080
+          },
+          "activeLateIdleApPct": 32.69,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 360,
+          "eligibleWithAlternativeApPct": 79.44,
+          "voluntaryPassPct": 16.39,
+          "meanDistinctBiddersPerActiveGame": 4.583,
+          "meanDistinctBiddersPerActiveYear": 4.181,
+          "totalPackages": 123,
+          "awardedPackages": 114,
+          "unfilledPackages": 9,
+          "awardRatePct": 92.68,
+          "meanCompetingValidBidsPerAward": 2.64,
+          "contestedAwardPct": 84.21,
+          "meanNetCityPaymentsPerActiveGame": 659.25,
+          "meanUnusedReleasedPerActiveGame": 422,
+          "meanInitialReserveActive": 1081.25,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.417,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 75,
+          "meanDecreesY10to12": 1.625,
+          "meanStimulusY10to12": 95.625,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1087.5,
+          "meanTopTwoLegacyGap": 1384.375,
+          "meanBotElapsedMs": 2366.821
+        },
+        "p6": {
+          "games": 24,
+          "activeGames": 24,
+          "activeTwoPackageGames": 16,
+          "activeOnePackageGames": 8,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 36.03,
+          "finalYearIdleApPct": 55.09,
+          "apByTypeLate": {
+            "build": 27,
+            "bid": 0,
+            "covert": 0,
+            "tender": 348,
+            "other": 454,
+            "idle": 467,
+            "total": 1296
+          },
+          "activeLateIdleApPct": 36.03,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 432,
+          "eligibleWithAlternativeApPct": 82.87,
+          "voluntaryPassPct": 19.44,
+          "meanDistinctBiddersPerActiveGame": 5.5,
+          "meanDistinctBiddersPerActiveYear": 4.833,
+          "totalPackages": 120,
+          "awardedPackages": 116,
+          "unfilledPackages": 4,
+          "awardRatePct": 96.67,
+          "meanCompetingValidBidsPerAward": 3,
+          "contestedAwardPct": 90.52,
+          "meanNetCityPaymentsPerActiveGame": 653.875,
+          "meanUnusedReleasedPerActiveGame": 394.375,
+          "meanInitialReserveActive": 1048.25,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 1.958,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 33.33,
+          "meanDecreesY10to12": 1.667,
+          "meanStimulusY10to12": 0,
+          "leaderChangeAfterY8Pct": 20.83,
+          "medianTopTwoLegacyGap": 1132,
+          "meanTopTwoLegacyGap": 1141.125,
+          "meanBotElapsedMs": 1920.556
+        }
+      },
+      "pairedDelta": {
+        "lateIdleApDropPp": 24.26,
+        "finalYearIdleApDropPp": 26.94,
+        "winnerChangedPairs": 10,
+        "totalPairs": 72
+      }
+    },
+    "lateActionSensitivityBots": {
+      "off": {
+        "all": {
+          "games": 72,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 44.17,
+          "finalYearIdleApPct": 47.13,
+          "apByTypeLate": {
+            "build": 304,
+            "bid": 3,
+            "covert": 0,
+            "tender": 0,
+            "other": 1502,
+            "idle": 1431,
+            "total": 3240
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 0,
+          "eligibleWithAlternativeApPct": 0,
+          "voluntaryPassPct": 0,
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.597,
+          "meanStimulusY10to12": 69.806,
+          "leaderChangeAfterY8Pct": 30.56,
+          "medianTopTwoLegacyGap": 1248,
+          "meanTopTwoLegacyGap": 1355.583,
+          "meanBotElapsedMs": 1531.676
+        },
+        "p4": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 31.71,
+          "finalYearIdleApPct": 43.06,
+          "apByTypeLate": {
+            "build": 197,
+            "bid": 3,
+            "covert": 0,
+            "tender": 0,
+            "other": 390,
+            "idle": 274,
+            "total": 864
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 0,
+          "eligibleWithAlternativeApPct": 0,
+          "voluntaryPassPct": 0,
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.458,
+          "meanStimulusY10to12": 97.333,
+          "leaderChangeAfterY8Pct": 41.67,
+          "medianTopTwoLegacyGap": 788.5,
+          "meanTopTwoLegacyGap": 1271.917,
+          "meanBotElapsedMs": 1000.113
+        },
+        "p5": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 45.56,
+          "finalYearIdleApPct": 47.5,
+          "apByTypeLate": {
+            "build": 80,
+            "bid": 0,
+            "covert": 0,
+            "tender": 0,
+            "other": 508,
+            "idle": 492,
+            "total": 1080
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 0,
+          "eligibleWithAlternativeApPct": 0,
+          "voluntaryPassPct": 0,
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.708,
+          "meanStimulusY10to12": 112.083,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1289.5,
+          "meanTopTwoLegacyGap": 1456.292,
+          "meanBotElapsedMs": 2263.182
+        },
+        "p6": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 51.31,
+          "finalYearIdleApPct": 49.54,
+          "apByTypeLate": {
+            "build": 27,
+            "bid": 0,
+            "covert": 0,
+            "tender": 0,
+            "other": 604,
+            "idle": 665,
+            "total": 1296
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 0,
+          "eligibleWithAlternativeApPct": 0,
+          "voluntaryPassPct": 0,
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.625,
+          "meanStimulusY10to12": 0,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1263,
+          "meanTopTwoLegacyGap": 1338.542,
+          "meanBotElapsedMs": 1331.733
+        }
+      },
+      "on": {
+        "all": {
+          "games": 72,
+          "activeGames": 71,
+          "activeTwoPackageGames": 46,
+          "activeOnePackageGames": 25,
+          "inactiveInsufficientBudgetGames": 1,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 20.62,
+          "finalYearIdleApPct": 22.31,
+          "apByTypeLate": {
+            "build": 304,
+            "bid": 2,
+            "covert": 0,
+            "tender": 903,
+            "other": 1363,
+            "idle": 668,
+            "total": 3240
+          },
+          "activeLateIdleApPct": 20.57,
+          "inactiveLateIdleApPct": 25,
+          "eligiblePlayerYears": 1068,
+          "eligibleWithAlternativeApPct": 99.72,
+          "voluntaryPassPct": 15.45,
+          "meanDistinctBiddersPerActiveGame": 4.676,
+          "meanDistinctBiddersPerActiveYear": 4.239,
+          "totalPackages": 351,
+          "awardedPackages": 330,
+          "unfilledPackages": 21,
+          "awardRatePct": 94.02,
+          "meanCompetingValidBidsPerAward": 2.736,
+          "contestedAwardPct": 83.64,
+          "meanNetCityPaymentsPerActiveGame": 641.986,
+          "meanUnusedReleasedPerActiveGame": 406.62,
+          "meanInitialReserveActive": 1048.606,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.211,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 63.38,
+          "meanDecreesY10to12": 1.583,
+          "meanStimulusY10to12": 55.986,
+          "leaderChangeAfterY8Pct": 31.94,
+          "medianTopTwoLegacyGap": 1121.5,
+          "meanTopTwoLegacyGap": 1296.542,
+          "meanBotElapsedMs": 2426.858
+        },
+        "p4": {
+          "games": 24,
+          "activeGames": 23,
+          "activeTwoPackageGames": 13,
+          "activeOnePackageGames": 10,
+          "inactiveInsufficientBudgetGames": 1,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 12.27,
+          "finalYearIdleApPct": 17.01,
+          "apByTypeLate": {
+            "build": 198,
+            "bid": 2,
+            "covert": 0,
+            "tender": 253,
+            "other": 305,
+            "idle": 106,
+            "total": 864
+          },
+          "activeLateIdleApPct": 11.71,
+          "inactiveLateIdleApPct": 25,
+          "eligiblePlayerYears": 276,
+          "eligibleWithAlternativeApPct": 100,
+          "voluntaryPassPct": 8.33,
+          "meanDistinctBiddersPerActiveGame": 3.913,
+          "meanDistinctBiddersPerActiveYear": 3.667,
+          "totalPackages": 108,
+          "awardedPackages": 100,
+          "unfilledPackages": 8,
+          "awardRatePct": 92.59,
+          "meanCompetingValidBidsPerAward": 2.53,
+          "contestedAwardPct": 74,
+          "meanNetCityPaymentsPerActiveGame": 610.913,
+          "meanUnusedReleasedPerActiveGame": 404,
+          "meanInitialReserveActive": 1014.913,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.304,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 82.61,
+          "meanDecreesY10to12": 1.458,
+          "meanStimulusY10to12": 72.333,
+          "leaderChangeAfterY8Pct": 41.67,
+          "medianTopTwoLegacyGap": 1066,
+          "meanTopTwoLegacyGap": 1378.75,
+          "meanBotElapsedMs": 1070.641
+        },
+        "p5": {
+          "games": 24,
+          "activeGames": 24,
+          "activeTwoPackageGames": 17,
+          "activeOnePackageGames": 7,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 21.39,
+          "finalYearIdleApPct": 25,
+          "apByTypeLate": {
+            "build": 79,
+            "bid": 0,
+            "covert": 0,
+            "tender": 302,
+            "other": 468,
+            "idle": 231,
+            "total": 1080
+          },
+          "activeLateIdleApPct": 21.39,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 360,
+          "eligibleWithAlternativeApPct": 99.72,
+          "voluntaryPassPct": 16.11,
+          "meanDistinctBiddersPerActiveGame": 4.583,
+          "meanDistinctBiddersPerActiveYear": 4.194,
+          "totalPackages": 123,
+          "awardedPackages": 114,
+          "unfilledPackages": 9,
+          "awardRatePct": 92.68,
+          "meanCompetingValidBidsPerAward": 2.649,
+          "contestedAwardPct": 85.09,
+          "meanNetCityPaymentsPerActiveGame": 659.875,
+          "meanUnusedReleasedPerActiveGame": 421.375,
+          "meanInitialReserveActive": 1081.25,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.375,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 75,
+          "meanDecreesY10to12": 1.625,
+          "meanStimulusY10to12": 95.625,
+          "leaderChangeAfterY8Pct": 29.17,
+          "medianTopTwoLegacyGap": 1035.5,
+          "meanTopTwoLegacyGap": 1330.542,
+          "meanBotElapsedMs": 4422.683
+        },
+        "p6": {
+          "games": 24,
+          "activeGames": 24,
+          "activeTwoPackageGames": 16,
+          "activeOnePackageGames": 8,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 25.54,
+          "finalYearIdleApPct": 23.61,
+          "apByTypeLate": {
+            "build": 27,
+            "bid": 0,
+            "covert": 0,
+            "tender": 348,
+            "other": 590,
+            "idle": 331,
+            "total": 1296
+          },
+          "activeLateIdleApPct": 25.54,
+          "inactiveLateIdleApPct": 0,
+          "eligiblePlayerYears": 432,
+          "eligibleWithAlternativeApPct": 99.54,
+          "voluntaryPassPct": 19.44,
+          "meanDistinctBiddersPerActiveGame": 5.5,
+          "meanDistinctBiddersPerActiveYear": 4.833,
+          "totalPackages": 120,
+          "awardedPackages": 116,
+          "unfilledPackages": 4,
+          "awardRatePct": 96.67,
+          "meanCompetingValidBidsPerAward": 3,
+          "contestedAwardPct": 90.52,
+          "meanNetCityPaymentsPerActiveGame": 653.875,
+          "meanUnusedReleasedPerActiveGame": 394.375,
+          "meanInitialReserveActive": 1048.25,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 1.958,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 33.33,
+          "meanDecreesY10to12": 1.667,
+          "meanStimulusY10to12": 0,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1279,
+          "meanTopTwoLegacyGap": 1180.333,
+          "meanBotElapsedMs": 1787.251
+        }
+      },
+      "pairedDelta": {
+        "lateIdleApDropPp": 23.55,
+        "finalYearIdleApDropPp": 24.82,
+        "winnerChangedPairs": 8,
+        "totalPairs": 72
+      }
+    },
+    "ownerTargets": [
+      {
+        "id": "late_ap_idle_reduction",
+        "target": "Meaningfully reduce Year 10–12 idle AP without forcing mandatory AP spending",
+        "verdict": "met",
+        "evidence": "Standard bots idle AP 55.99% -> 31.73% (-24.26 pp); sensitivity bots 44.17% -> 20.62% (-23.55 pp); voluntary passes 15.64%."
+      },
+      {
+        "id": "competitive_multi_bidder_participation",
+        "target": "At least 2 competing valid bids per awarded package on average in active games",
+        "verdict": "met",
+        "evidence": "Mean competing valid bids per award = 2.73 (83.33% of awards have >=2 valid bids; 4.676 distinct bidders/game)."
+      },
+      {
+        "id": "budget_safety_zero_terminal_reserve",
+        "target": "At most half of reconciled Year 9 budget reserved, zero Year 12 leftover reserve, no decree starvation",
+        "verdict": "met",
+        "evidence": "Max Year 12 leftover reserve = $0; Y10–12 decrees/game 1.597 (OFF) vs 1.583 (ON); unused funds released = $406.563/active game."
+      },
+      {
+        "id": "no_runaway_concentration",
+        "target": "Awards distributed across multiple players rather than monopolized by one seat",
+        "verdict": "missed",
+        "evidence": "Mean max awards by one player = 2.197; share of active games where one player wins >=50% of awards = 60.56%."
+      },
+      {
+        "id": "late_game_agency_and_parity",
+        "target": "Preserve or improve late-game competitiveness (leader changes after Y8 & top-two Legacy gap)",
+        "verdict": "met",
+        "evidence": "Leader change after Y8: 30.56% (OFF) vs 29.17% (ON); median top-2 Legacy gap: $1126.5 (OFF) vs $1075 (ON)."
+      },
+      {
+        "id": "human_year10_12_turn_timing",
+        "target": "Human players complete Years 10–12 within target tabletop/web turn duration without fatigue",
+        "verdict": "unverified",
+        "evidence": "Bot timing measured (1773.195 ms OFF vs 1768.15 ms ON per 12-yr game); human session timing requires live human playtesting (see protocol)."
+      },
+      {
+        "id": "human_rule_comprehension",
+        "target": "Human players accurately understand frozen eligibility, $100 hold, and lowest-quote tie-break from UI alone",
+        "verdict": "unverified",
+        "evidence": "Automated UI/browser verification confirms bilingual text rendering and legal validation; live human comprehension requires structured human playtest observation."
+      }
+    ]
+  },
+  "study2_hubRate8vs7_controlledRotation": {
+    "tendersEnabled": false,
+    "productionDefaultHubRatePct": 8,
+    "controlledPairs": 54,
+    "winnerFlippedPairs": 3,
+    "medianTopTwoGap8Pct": 1092.5,
+    "medianTopTwoGap7Pct": 1148,
+    "kingAppearanceCount": 45,
+    "kingLegacyDelta7Minus8": {
+      "mean": -217.844,
+      "median": 0,
+      "positiveCount": 4,
+      "zeroCount": 21,
+      "negativeCount": 20
+    },
+    "roleConditionalWinRates": {
+      "hub8Pct": {
+        "banker": {
+          "appearances": 45,
+          "wins": 3,
+          "conditionalWinRatePct": 6.67,
+          "wilson95CiPct": [
+            2.29,
+            17.86
+          ],
+          "meanLegacyScore": 9462.2
+        },
+        "politician": {
+          "appearances": 45,
+          "wins": 12,
+          "conditionalWinRatePct": 26.67,
+          "wilson95CiPct": [
+            15.96,
+            41.04
+          ],
+          "meanLegacyScore": 10817.8
+        },
+        "builder": {
+          "appearances": 45,
+          "wins": 11,
+          "conditionalWinRatePct": 24.44,
+          "wilson95CiPct": [
+            14.24,
+            38.67
+          ],
+          "meanLegacyScore": 10533.8
+        },
+        "shark": {
+          "appearances": 45,
+          "wins": 7,
+          "conditionalWinRatePct": 15.56,
+          "wilson95CiPct": [
+            7.75,
+            28.78
+          ],
+          "meanLegacyScore": 10216.6
+        },
+        "media_mogul": {
+          "appearances": 45,
+          "wins": 5,
+          "conditionalWinRatePct": 11.11,
+          "wilson95CiPct": [
+            4.84,
+            23.5
+          ],
+          "meanLegacyScore": 9841.5
+        },
+        "infrastructure_king": {
+          "appearances": 45,
+          "wins": 16,
+          "conditionalWinRatePct": 35.56,
+          "wilson95CiPct": [
+            23.22,
+            50.16
+          ],
+          "meanLegacyScore": 11505.6
+        }
+      },
+      "hub7Pct": {
+        "banker": {
+          "appearances": 45,
+          "wins": 2,
+          "conditionalWinRatePct": 4.44,
+          "wilson95CiPct": [
+            1.23,
+            14.83
+          ],
+          "meanLegacyScore": 9313.3
+        },
+        "politician": {
+          "appearances": 45,
+          "wins": 14,
+          "conditionalWinRatePct": 31.11,
+          "wilson95CiPct": [
+            19.53,
+            45.66
+          ],
+          "meanLegacyScore": 10849.5
+        },
+        "builder": {
+          "appearances": 45,
+          "wins": 10,
+          "conditionalWinRatePct": 22.22,
+          "wilson95CiPct": [
+            12.54,
+            36.27
+          ],
+          "meanLegacyScore": 10356.8
+        },
+        "shark": {
+          "appearances": 45,
+          "wins": 7,
+          "conditionalWinRatePct": 15.56,
+          "wilson95CiPct": [
+            7.75,
+            28.78
+          ],
+          "meanLegacyScore": 10166.7
+        },
+        "media_mogul": {
+          "appearances": 45,
+          "wins": 5,
+          "conditionalWinRatePct": 11.11,
+          "wilson95CiPct": [
+            4.84,
+            23.5
+          ],
+          "meanLegacyScore": 9884.3
+        },
+        "infrastructure_king": {
+          "appearances": 45,
+          "wins": 16,
+          "conditionalWinRatePct": 35.56,
+          "wilson95CiPct": [
+            23.22,
+            50.16
+          ],
+          "meanLegacyScore": 11287.8
+        }
+      }
+    },
+    "kingByStrategyDistribution": {
+      "hub8Pct": {
+        "industrialist": {
+          "apps": 10,
+          "wins": 3
+        },
+        "credit_financier": {
+          "apps": 11,
+          "wins": 5
+        },
+        "conservative": {
+          "apps": 9,
+          "wins": 5
+        },
+        "merchant": {
+          "apps": 6,
+          "wins": 1
+        },
+        "civic_politician": {
+          "apps": 5,
+          "wins": 2
+        },
+        "adaptive": {
+          "apps": 4,
+          "wins": 0
+        }
+      },
+      "hub7Pct": {
+        "industrialist": {
+          "apps": 10,
+          "wins": 4
+        },
+        "credit_financier": {
+          "apps": 11,
+          "wins": 4
+        },
+        "conservative": {
+          "apps": 9,
+          "wins": 5
+        },
+        "merchant": {
+          "apps": 6,
+          "wins": 1
+        },
+        "civic_politician": {
+          "apps": 5,
+          "wins": 2
+        },
+        "adaptive": {
+          "apps": 4,
+          "wins": 0
+        }
+      }
+    }
+  },
+  "study3_industrySingleFactorAndHeat60to64Insurance": {
+    "tendersEnabled": false,
+    "hubRatePct": 8,
+    "productionDefaultsUnchanged": true,
+    "industrySingleFactorSensitivity": [
+      {
+        "id": "baseline",
+        "description": "GDD v2.2.1 defaults (I list [150,250,400], maint [30,65,120], cap [140,270,440], labor [2,4,7])",
+        "deterministicMatrix": {
+          "upgradeCostI1toI2": 100,
+          "upgradeCostI2toI3": 150,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i2Solo": {
+            "profitP": 305,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 370,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i3Solo": {
+            "profitP": 382,
+            "preFeeRevenue": 445,
+            "postFeeRevenue": 502,
+            "laborFactorPct": 100,
+            "sellThroughPct": 80
+          },
+          "i2UpgradeProfitDelta": 127,
+          "i2PaybackYears": 0.79,
+          "i3UpgradeProfitDelta": 77,
+          "i3PaybackYears": 1.95,
+          "i2With1CompetingI1": {
+            "profitP": 264,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 329,
+            "laborFactorPct": 100,
+            "sellThroughPct": 88.9
+          },
+          "i2With2CompetingI1": {
+            "profitP": 213,
+            "preFeeRevenue": 248,
+            "postFeeRevenue": 278,
+            "laborFactorPct": 100,
+            "sellThroughPct": 66.7
+          },
+          "i2CompetingWithNeighborQ1HubStore": {
+            "profitP": 296,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 361,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 5,
+          "endingI3Count": 75,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 0,
+          "industrialistWinRatePct": 0
+        }
+      },
+      {
+        "id": "i2_price_220",
+        "description": "Single-factor: I2 listPrice 250 -> 220 (upgrade cost $70)",
+        "deterministicMatrix": {
+          "upgradeCostI1toI2": 70,
+          "upgradeCostI2toI3": 180,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i2Solo": {
+            "profitP": 305,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 370,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i3Solo": {
+            "profitP": 382,
+            "preFeeRevenue": 445,
+            "postFeeRevenue": 502,
+            "laborFactorPct": 100,
+            "sellThroughPct": 80
+          },
+          "i2UpgradeProfitDelta": 127,
+          "i2PaybackYears": 0.55,
+          "i3UpgradeProfitDelta": 77,
+          "i3PaybackYears": 2.34,
+          "i2With1CompetingI1": {
+            "profitP": 264,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 329,
+            "laborFactorPct": 100,
+            "sellThroughPct": 88.9
+          },
+          "i2With2CompetingI1": {
+            "profitP": 213,
+            "preFeeRevenue": 248,
+            "postFeeRevenue": 278,
+            "laborFactorPct": 100,
+            "sellThroughPct": 66.7
+          },
+          "i2CompetingWithNeighborQ1HubStore": {
+            "profitP": 296,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 361,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 5,
+          "endingI3Count": 73,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 0,
+          "industrialistWinRatePct": 0
+        }
+      },
+      {
+        "id": "i3_price_350",
+        "description": "Single-factor: I3 listPrice 400 -> 350 (upgrade cost $100)",
+        "deterministicMatrix": {
+          "upgradeCostI1toI2": 100,
+          "upgradeCostI2toI3": 100,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i2Solo": {
+            "profitP": 305,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 370,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i3Solo": {
+            "profitP": 382,
+            "preFeeRevenue": 445,
+            "postFeeRevenue": 502,
+            "laborFactorPct": 100,
+            "sellThroughPct": 80
+          },
+          "i2UpgradeProfitDelta": 127,
+          "i2PaybackYears": 0.79,
+          "i3UpgradeProfitDelta": 77,
+          "i3PaybackYears": 1.3,
+          "i2With1CompetingI1": {
+            "profitP": 264,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 329,
+            "laborFactorPct": 100,
+            "sellThroughPct": 88.9
+          },
+          "i2With2CompetingI1": {
+            "profitP": 213,
+            "preFeeRevenue": 248,
+            "postFeeRevenue": 278,
+            "laborFactorPct": 100,
+            "sellThroughPct": 66.7
+          },
+          "i2CompetingWithNeighborQ1HubStore": {
+            "profitP": 296,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 361,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 1,
+          "endingI3Count": 76,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 0,
+          "industrialistWinRatePct": 0
+        }
+      },
+      {
+        "id": "i2_i3_maint_lower",
+        "description": "Single-factor: I maintenance [30,65,120] -> [30,55,100]",
+        "deterministicMatrix": {
+          "upgradeCostI1toI2": 100,
+          "upgradeCostI2toI3": 150,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i2Solo": {
+            "profitP": 315,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 370,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i3Solo": {
+            "profitP": 402,
+            "preFeeRevenue": 445,
+            "postFeeRevenue": 502,
+            "laborFactorPct": 100,
+            "sellThroughPct": 80
+          },
+          "i2UpgradeProfitDelta": 137,
+          "i2PaybackYears": 0.73,
+          "i3UpgradeProfitDelta": 87,
+          "i3PaybackYears": 1.72,
+          "i2With1CompetingI1": {
+            "profitP": 274,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 329,
+            "laborFactorPct": 100,
+            "sellThroughPct": 88.9
+          },
+          "i2With2CompetingI1": {
+            "profitP": 223,
+            "preFeeRevenue": 248,
+            "postFeeRevenue": 278,
+            "laborFactorPct": 100,
+            "sellThroughPct": 66.7
+          },
+          "i2CompetingWithNeighborQ1HubStore": {
+            "profitP": 306,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 361,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 1,
+          "endingI3Count": 79,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 2,
+          "industrialistWinRatePct": 22.22
+        }
+      },
+      {
+        "id": "i2_i3_cap_higher",
+        "description": "Single-factor: I baseCap [140,270,440] -> [140,300,500]",
+        "deterministicMatrix": {
+          "upgradeCostI1toI2": 100,
+          "upgradeCostI2toI3": 150,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i2Solo": {
+            "profitP": 340,
+            "preFeeRevenue": 345,
+            "postFeeRevenue": 405,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i3Solo": {
+            "profitP": 443,
+            "preFeeRevenue": 506,
+            "postFeeRevenue": 563,
+            "laborFactorPct": 100,
+            "sellThroughPct": 80
+          },
+          "i2UpgradeProfitDelta": 162,
+          "i2PaybackYears": 0.62,
+          "i3UpgradeProfitDelta": 103,
+          "i3PaybackYears": 1.46,
+          "i2With1CompetingI1": {
+            "profitP": 297,
+            "preFeeRevenue": 322,
+            "postFeeRevenue": 362,
+            "laborFactorPct": 100,
+            "sellThroughPct": 88.9
+          },
+          "i2With2CompetingI1": {
+            "profitP": 241,
+            "preFeeRevenue": 276,
+            "postFeeRevenue": 306,
+            "laborFactorPct": 100,
+            "sellThroughPct": 66.7
+          },
+          "i2CompetingWithNeighborQ1HubStore": {
+            "profitP": 331,
+            "preFeeRevenue": 345,
+            "postFeeRevenue": 396,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 1,
+          "endingI3Count": 75,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 2,
+          "industrialistWinRatePct": 22.22
+        }
+      },
+      {
+        "id": "i2_i3_labor_lower",
+        "description": "Single-factor: I laborNeed [2,4,7] -> [2,3,6]",
+        "deterministicMatrix": {
+          "upgradeCostI1toI2": 100,
+          "upgradeCostI2toI3": 150,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i2Solo": {
+            "profitP": 305,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 370,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          },
+          "i3Solo": {
+            "profitP": 382,
+            "preFeeRevenue": 445,
+            "postFeeRevenue": 502,
+            "laborFactorPct": 100,
+            "sellThroughPct": 80
+          },
+          "i2UpgradeProfitDelta": 127,
+          "i2PaybackYears": 0.79,
+          "i3UpgradeProfitDelta": 77,
+          "i3PaybackYears": 1.95,
+          "i2With1CompetingI1": {
+            "profitP": 264,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 329,
+            "laborFactorPct": 100,
+            "sellThroughPct": 88.9
+          },
+          "i2With2CompetingI1": {
+            "profitP": 213,
+            "preFeeRevenue": 248,
+            "postFeeRevenue": 278,
+            "laborFactorPct": 100,
+            "sellThroughPct": 66.7
+          },
+          "i2CompetingWithNeighborQ1HubStore": {
+            "profitP": 296,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 361,
+            "laborFactorPct": 100,
+            "sellThroughPct": 100
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 1,
+          "endingI3Count": 80,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 2,
+          "industrialistWinRatePct": 22.22
+        }
+      }
+    ],
+    "heat60to64InsuranceCases": {
+      "thresholdComparison": [
+        {
+          "openingHeat": 60,
+          "premiumPaid": 160,
+          "y1ClosingHeat": 60,
+          "y1RecessionTriggered": false,
+          "y2ClosingHeat": 52,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netReturn": -160,
+          "roiPct": -100
+        },
+        {
+          "openingHeat": 62,
+          "premiumPaid": 160,
+          "y1ClosingHeat": 62,
+          "y1RecessionTriggered": false,
+          "y2ClosingHeat": 54,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netReturn": -160,
+          "roiPct": -100
+        },
+        {
+          "openingHeat": 64,
+          "premiumPaid": 160,
+          "y1ClosingHeat": 64,
+          "y1RecessionTriggered": false,
+          "y2ClosingHeat": 56,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netReturn": -160,
+          "roiPct": -100
+        },
+        {
+          "openingHeat": 65,
+          "premiumPaid": 240,
+          "y1ClosingHeat": 65,
+          "y1RecessionTriggered": false,
+          "y2ClosingHeat": 57,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netReturn": -240,
+          "roiPct": -100
+        }
+      ],
+      "empirical72GameBaselineByHeatBucket": [
+        {
+          "bucket": "H<50 ($100)",
+          "count": 0,
+          "paidCount": 0,
+          "expiredCount": 0,
+          "cancelledCount": 0,
+          "paidRatePct": 0,
+          "totalNetCash": 0,
+          "meanNetCashPerPolicy": 0
+        },
+        {
+          "bucket": "H50-59 ($160)",
+          "count": 0,
+          "paidCount": 0,
+          "expiredCount": 0,
+          "cancelledCount": 0,
+          "paidRatePct": 0,
+          "totalNetCash": 0,
+          "meanNetCashPerPolicy": 0
+        },
+        {
+          "bucket": "H60-64 ($160)",
+          "count": 0,
+          "paidCount": 0,
+          "expiredCount": 0,
+          "cancelledCount": 0,
+          "paidRatePct": 0,
+          "totalNetCash": 0,
+          "meanNetCashPerPolicy": 0
+        },
+        {
+          "bucket": "H65-74 ($240)",
+          "count": 47,
+          "paidCount": 18,
+          "expiredCount": 26,
+          "cancelledCount": 0,
+          "paidRatePct": 38.3,
+          "totalNetCash": -1704,
+          "meanNetCashPerPolicy": -36.255
+        },
+        {
+          "bucket": "H75-84 ($340)",
+          "count": 466,
+          "paidCount": 272,
+          "expiredCount": 191,
+          "cancelledCount": 0,
+          "paidRatePct": 58.37,
+          "totalNetCash": -21624,
+          "meanNetCashPerPolicy": -46.403
+        }
+      ]
+    }
+  }
+}

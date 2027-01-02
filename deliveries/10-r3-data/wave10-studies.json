@@ -1,0 +1,3909 @@
+{
+  "generatedAt": "2027-01-02T05:32:02.051Z",
+  "gddVersion": "2.2.1",
+  "productionDefaults": {
+    "municipalTendersEnabled": false,
+    "infrastructureKingHubBaseFeePct": 8,
+    "industryListPrices": [
+      150,
+      250,
+      400
+    ]
+  },
+  "study1_municipalServiceTendersPilot": {
+    "meaningfulChoiceDefinition": "In Years 10–12, a meaningful non-defensive choice is either (a) a legal, unblocked Phase 2 opportunity to enter or deliberately pass a municipal service tender (1 AP, $100 deposit, frozen eligibility), or (b) executing a non-defensive AP action (build, upgrade, land bid, liquidation bid, or offensive covert action: strike/audit/antitrust/no-confidence). Defensive security-only AP spending is explicitly excluded from non-defensive choices and reported separately.",
+    "standardBots": {
+      "off": {
+        "all": {
+          "games": 72,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 55.99,
+          "finalYearIdleApPct": 82.5,
+          "apByTypeLate": {
+            "build": 279,
+            "bid": 2,
+            "liquidationBid": 6,
+            "covertSecurity": 710,
+            "covertOffensive": 429,
+            "covertTotal": 1139,
+            "tender": 0,
+            "other": 0,
+            "refunded": 0,
+            "idle": 1814,
+            "total": 3240
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 360,
+            "activeSeats": 0,
+            "inactiveSeats": 360,
+            "seatsWithFrozenEligibility": 0,
+            "seatsWithFrozenEligibilityPct": 0,
+            "seatsWithLegalTenderOpportunity": 0,
+            "seatsWithLegalTenderOpportunityPct": 0,
+            "seatsWithAtLeastOneTenderBid": 0,
+            "seatsWithAtLeastOneTenderBidPct": 0,
+            "seatsWithAtLeastOneDeliberatePass": 0,
+            "seatsWithAtLeastOneDeliberatePassPct": 0,
+            "seatsWithAtLeastOneLegalTenderDecision": 0,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 0
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 0,
+            "legalOpportunityPlayerYears": 0,
+            "submittedBid": 0,
+            "submittedBidPctOfEligible": 0,
+            "submittedBidPctOfLegalOpportunity": 0,
+            "deliberatePassesTotal": 0,
+            "deliberatePassPctOfEligible": 0,
+            "deliberatePassPctOfLegalOpportunity": 0,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 0,
+            "voluntaryPassAbstentionRoll": 0,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 0,
+            "eligibleWithAnyNonDefensiveAltPct": 0,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 0,
+            "eligibleWithBuildOrUpgradeAlt": 0,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 0,
+            "eligibleWithOnlySecuritySpentBesidesTender": 0,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 0
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 0,
+            "eligibleWithAnyPriorNonDefensivePct": 0,
+            "eligibleWithPriorBuildOrUpgrade": 0,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwards": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.597,
+          "meanStimulusY10to12": 69.806,
+          "leaderChangeAfterY8Pct": 30.56,
+          "medianTopTwoLegacyGap": 1126.5,
+          "meanTopTwoLegacyGap": 1410.375,
+          "meanBotElapsedMs": 1238.63
+        },
+        "p4": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 44.91,
+          "finalYearIdleApPct": 82.29,
+          "apByTypeLate": {
+            "build": 177,
+            "bid": 2,
+            "liquidationBid": 6,
+            "covertSecurity": 186,
+            "covertOffensive": 105,
+            "covertTotal": 291,
+            "tender": 0,
+            "other": 0,
+            "refunded": 0,
+            "idle": 388,
+            "total": 864
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 96,
+            "activeSeats": 0,
+            "inactiveSeats": 96,
+            "seatsWithFrozenEligibility": 0,
+            "seatsWithFrozenEligibilityPct": 0,
+            "seatsWithLegalTenderOpportunity": 0,
+            "seatsWithLegalTenderOpportunityPct": 0,
+            "seatsWithAtLeastOneTenderBid": 0,
+            "seatsWithAtLeastOneTenderBidPct": 0,
+            "seatsWithAtLeastOneDeliberatePass": 0,
+            "seatsWithAtLeastOneDeliberatePassPct": 0,
+            "seatsWithAtLeastOneLegalTenderDecision": 0,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 0
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 0,
+            "legalOpportunityPlayerYears": 0,
+            "submittedBid": 0,
+            "submittedBidPctOfEligible": 0,
+            "submittedBidPctOfLegalOpportunity": 0,
+            "deliberatePassesTotal": 0,
+            "deliberatePassPctOfEligible": 0,
+            "deliberatePassPctOfLegalOpportunity": 0,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 0,
+            "voluntaryPassAbstentionRoll": 0,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 0,
+            "eligibleWithAnyNonDefensiveAltPct": 0,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 0,
+            "eligibleWithBuildOrUpgradeAlt": 0,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 0,
+            "eligibleWithOnlySecuritySpentBesidesTender": 0,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 0
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 0,
+            "eligibleWithAnyPriorNonDefensivePct": 0,
+            "eligibleWithPriorBuildOrUpgrade": 0,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwards": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.458,
+          "meanStimulusY10to12": 97.333,
+          "leaderChangeAfterY8Pct": 41.67,
+          "medianTopTwoLegacyGap": 875.5,
+          "meanTopTwoLegacyGap": 1316.5,
+          "meanBotElapsedMs": 804.496
+        },
+        "p5": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 57.13,
+          "finalYearIdleApPct": 82.22,
+          "apByTypeLate": {
+            "build": 75,
+            "bid": 0,
+            "liquidationBid": 0,
+            "covertSecurity": 239,
+            "covertOffensive": 149,
+            "covertTotal": 388,
+            "tender": 0,
+            "other": 0,
+            "refunded": 0,
+            "idle": 617,
+            "total": 1080
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 120,
+            "activeSeats": 0,
+            "inactiveSeats": 120,
+            "seatsWithFrozenEligibility": 0,
+            "seatsWithFrozenEligibilityPct": 0,
+            "seatsWithLegalTenderOpportunity": 0,
+            "seatsWithLegalTenderOpportunityPct": 0,
+            "seatsWithAtLeastOneTenderBid": 0,
+            "seatsWithAtLeastOneTenderBidPct": 0,
+            "seatsWithAtLeastOneDeliberatePass": 0,
+            "seatsWithAtLeastOneDeliberatePassPct": 0,
+            "seatsWithAtLeastOneLegalTenderDecision": 0,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 0
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 0,
+            "legalOpportunityPlayerYears": 0,
+            "submittedBid": 0,
+            "submittedBidPctOfEligible": 0,
+            "submittedBidPctOfLegalOpportunity": 0,
+            "deliberatePassesTotal": 0,
+            "deliberatePassPctOfEligible": 0,
+            "deliberatePassPctOfLegalOpportunity": 0,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 0,
+            "voluntaryPassAbstentionRoll": 0,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 0,
+            "eligibleWithAnyNonDefensiveAltPct": 0,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 0,
+            "eligibleWithBuildOrUpgradeAlt": 0,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 0,
+            "eligibleWithOnlySecuritySpentBesidesTender": 0,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 0
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 0,
+            "eligibleWithAnyPriorNonDefensivePct": 0,
+            "eligibleWithPriorBuildOrUpgrade": 0,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwards": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.708,
+          "meanStimulusY10to12": 112.083,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1227,
+          "meanTopTwoLegacyGap": 1482.667,
+          "meanBotElapsedMs": 1377.879
+        },
+        "p6": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 62.42,
+          "finalYearIdleApPct": 82.87,
+          "apByTypeLate": {
+            "build": 27,
+            "bid": 0,
+            "liquidationBid": 0,
+            "covertSecurity": 285,
+            "covertOffensive": 175,
+            "covertTotal": 460,
+            "tender": 0,
+            "other": 0,
+            "refunded": 0,
+            "idle": 809,
+            "total": 1296
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 144,
+            "activeSeats": 0,
+            "inactiveSeats": 144,
+            "seatsWithFrozenEligibility": 0,
+            "seatsWithFrozenEligibilityPct": 0,
+            "seatsWithLegalTenderOpportunity": 0,
+            "seatsWithLegalTenderOpportunityPct": 0,
+            "seatsWithAtLeastOneTenderBid": 0,
+            "seatsWithAtLeastOneTenderBidPct": 0,
+            "seatsWithAtLeastOneDeliberatePass": 0,
+            "seatsWithAtLeastOneDeliberatePassPct": 0,
+            "seatsWithAtLeastOneLegalTenderDecision": 0,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 0
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 0,
+            "legalOpportunityPlayerYears": 0,
+            "submittedBid": 0,
+            "submittedBidPctOfEligible": 0,
+            "submittedBidPctOfLegalOpportunity": 0,
+            "deliberatePassesTotal": 0,
+            "deliberatePassPctOfEligible": 0,
+            "deliberatePassPctOfLegalOpportunity": 0,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 0,
+            "voluntaryPassAbstentionRoll": 0,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 0,
+            "eligibleWithAnyNonDefensiveAltPct": 0,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 0,
+            "eligibleWithBuildOrUpgradeAlt": 0,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 0,
+            "eligibleWithOnlySecuritySpentBesidesTender": 0,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 0
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 0,
+            "eligibleWithAnyPriorNonDefensivePct": 0,
+            "eligibleWithPriorBuildOrUpgrade": 0,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwards": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.625,
+          "meanStimulusY10to12": 0,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1145,
+          "meanTopTwoLegacyGap": 1431.958,
+          "meanBotElapsedMs": 1533.515
+        }
+      },
+      "on": {
+        "all": {
+          "games": 72,
+          "activeGames": 71,
+          "activeTwoPackageGames": 46,
+          "activeOnePackageGames": 25,
+          "inactiveInsufficientBudgetGames": 1,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 31.73,
+          "finalYearIdleApPct": 55.56,
+          "apByTypeLate": {
+            "build": 277,
+            "bid": 1,
+            "liquidationBid": 6,
+            "covertSecurity": 633,
+            "covertOffensive": 394,
+            "covertTotal": 1027,
+            "tender": 901,
+            "other": 0,
+            "refunded": 0,
+            "idle": 1028,
+            "total": 3240
+          },
+          "activeLateIdleApPct": 31.65,
+          "inactiveLateIdleApPct": 38.89,
+          "seatCoverageAllSeats": {
+            "totalSeats": 360,
+            "activeSeats": 356,
+            "inactiveSeats": 4,
+            "seatsWithFrozenEligibility": 356,
+            "seatsWithFrozenEligibilityPct": 98.89,
+            "seatsWithLegalTenderOpportunity": 356,
+            "seatsWithLegalTenderOpportunityPct": 98.89,
+            "seatsWithAtLeastOneTenderBid": 332,
+            "seatsWithAtLeastOneTenderBidPct": 92.22,
+            "seatsWithAtLeastOneDeliberatePass": 92,
+            "seatsWithAtLeastOneDeliberatePassPct": 25.56,
+            "seatsWithAtLeastOneLegalTenderDecision": 356,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 98.89,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoice": 324,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoicePct": 90,
+            "meanAdditionalActualNonDefChoicesPerSeat": 2.397
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 1068,
+            "legalOpportunityPlayerYears": 1067,
+            "submittedBid": 901,
+            "submittedBidPctOfEligible": 84.36,
+            "submittedBidPctOfLegalOpportunity": 84.44,
+            "deliberatePassesTotal": 166,
+            "deliberatePassPctOfEligible": 15.54,
+            "deliberatePassPctOfLegalOpportunity": 15.56,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 148,
+            "voluntaryPassAbstentionRoll": 18,
+            "blockedOrUnavailableTotal": 1,
+            "blockedPctOfEligible": 0.09,
+            "blockedNoApSpentElsewhere": 1,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 1067,
+            "eligibleWithAnyNonDefensiveAltPct": 99.91,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 100,
+            "eligibleWithBuildOrUpgradeAlt": 155,
+            "eligibleWithLandBidAlt": 148,
+            "eligibleWithOffensiveCovertAlt": 1067,
+            "eligibleWithOnlySecuritySpentBesidesTender": 324,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 30.34
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 200,
+            "eligibleWithAnyPriorNonDefensivePct": 18.73,
+            "eligibleWithPriorBuildOrUpgrade": 199,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 1
+          },
+          "meanDistinctBiddersPerActiveGame": 4.676,
+          "meanDistinctBiddersPerActiveYear": 4.23,
+          "totalPackages": 351,
+          "awardedPackages": 330,
+          "unfilledPackages": 21,
+          "awardRatePct": 94.02,
+          "meanCompetingValidBidsPerAward": 2.73,
+          "contestedAwards": 275,
+          "contestedAwardPct": 83.33,
+          "meanNetCityPaymentsPerActiveGame": 642.042,
+          "meanUnusedReleasedPerActiveGame": 406.563,
+          "meanInitialReserveActive": 1048.606,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.197,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 60.56,
+          "meanDecreesY10to12": 1.583,
+          "meanStimulusY10to12": 55.986,
+          "leaderChangeAfterY8Pct": 29.17,
+          "medianTopTwoLegacyGap": 1075,
+          "meanTopTwoLegacyGap": 1286.917,
+          "meanBotElapsedMs": 1325.521
+        },
+        "p4": {
+          "games": 24,
+          "activeGames": 23,
+          "activeTwoPackageGames": 13,
+          "activeOnePackageGames": 10,
+          "inactiveInsufficientBudgetGames": 1,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 24.07,
+          "finalYearIdleApPct": 52.08,
+          "apByTypeLate": {
+            "build": 176,
+            "bid": 1,
+            "liquidationBid": 6,
+            "covertSecurity": 133,
+            "covertOffensive": 88,
+            "covertTotal": 221,
+            "tender": 252,
+            "other": 0,
+            "refunded": 0,
+            "idle": 208,
+            "total": 864
+          },
+          "activeLateIdleApPct": 23.43,
+          "inactiveLateIdleApPct": 38.89,
+          "seatCoverageAllSeats": {
+            "totalSeats": 96,
+            "activeSeats": 92,
+            "inactiveSeats": 4,
+            "seatsWithFrozenEligibility": 92,
+            "seatsWithFrozenEligibilityPct": 95.83,
+            "seatsWithLegalTenderOpportunity": 92,
+            "seatsWithLegalTenderOpportunityPct": 95.83,
+            "seatsWithAtLeastOneTenderBid": 90,
+            "seatsWithAtLeastOneTenderBidPct": 93.75,
+            "seatsWithAtLeastOneDeliberatePass": 15,
+            "seatsWithAtLeastOneDeliberatePassPct": 15.63,
+            "seatsWithAtLeastOneLegalTenderDecision": 92,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 95.83,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoice": 88,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoicePct": 91.67,
+            "meanAdditionalActualNonDefChoicesPerSeat": 2.427
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 276,
+            "legalOpportunityPlayerYears": 275,
+            "submittedBid": 252,
+            "submittedBidPctOfEligible": 91.3,
+            "submittedBidPctOfLegalOpportunity": 91.64,
+            "deliberatePassesTotal": 23,
+            "deliberatePassPctOfEligible": 8.33,
+            "deliberatePassPctOfLegalOpportunity": 8.36,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 19,
+            "voluntaryPassAbstentionRoll": 4,
+            "blockedOrUnavailableTotal": 1,
+            "blockedPctOfEligible": 0.36,
+            "blockedNoApSpentElsewhere": 1,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 275,
+            "eligibleWithAnyNonDefensiveAltPct": 99.64,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 100,
+            "eligibleWithBuildOrUpgradeAlt": 74,
+            "eligibleWithLandBidAlt": 148,
+            "eligibleWithOffensiveCovertAlt": 275,
+            "eligibleWithOnlySecuritySpentBesidesTender": 41,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 14.86
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 115,
+            "eligibleWithAnyPriorNonDefensivePct": 41.67,
+            "eligibleWithPriorBuildOrUpgrade": 114,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 1
+          },
+          "meanDistinctBiddersPerActiveGame": 3.913,
+          "meanDistinctBiddersPerActiveYear": 3.652,
+          "totalPackages": 108,
+          "awardedPackages": 100,
+          "unfilledPackages": 8,
+          "awardRatePct": 92.59,
+          "meanCompetingValidBidsPerAward": 2.52,
+          "contestedAwards": 74,
+          "contestedAwardPct": 74,
+          "meanNetCityPaymentsPerActiveGame": 611.739,
+          "meanUnusedReleasedPerActiveGame": 403.174,
+          "meanInitialReserveActive": 1014.913,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.217,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 73.91,
+          "meanDecreesY10to12": 1.458,
+          "meanStimulusY10to12": 72.333,
+          "leaderChangeAfterY8Pct": 41.67,
+          "medianTopTwoLegacyGap": 1028,
+          "meanTopTwoLegacyGap": 1335.25,
+          "meanBotElapsedMs": 767.286
+        },
+        "p5": {
+          "games": 24,
+          "activeGames": 24,
+          "activeTwoPackageGames": 17,
+          "activeOnePackageGames": 7,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 32.69,
+          "finalYearIdleApPct": 58.89,
+          "apByTypeLate": {
+            "build": 74,
+            "bid": 0,
+            "liquidationBid": 0,
+            "covertSecurity": 220,
+            "covertOffensive": 132,
+            "covertTotal": 352,
+            "tender": 301,
+            "other": 0,
+            "refunded": 0,
+            "idle": 353,
+            "total": 1080
+          },
+          "activeLateIdleApPct": 32.69,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 120,
+            "activeSeats": 120,
+            "inactiveSeats": 0,
+            "seatsWithFrozenEligibility": 120,
+            "seatsWithFrozenEligibilityPct": 100,
+            "seatsWithLegalTenderOpportunity": 120,
+            "seatsWithLegalTenderOpportunityPct": 100,
+            "seatsWithAtLeastOneTenderBid": 110,
+            "seatsWithAtLeastOneTenderBidPct": 91.67,
+            "seatsWithAtLeastOneDeliberatePass": 30,
+            "seatsWithAtLeastOneDeliberatePassPct": 25,
+            "seatsWithAtLeastOneLegalTenderDecision": 120,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 100,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoice": 107,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoicePct": 89.17,
+            "meanAdditionalActualNonDefChoicesPerSeat": 2.358
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 360,
+            "legalOpportunityPlayerYears": 360,
+            "submittedBid": 301,
+            "submittedBidPctOfEligible": 83.61,
+            "submittedBidPctOfLegalOpportunity": 83.61,
+            "deliberatePassesTotal": 59,
+            "deliberatePassPctOfEligible": 16.39,
+            "deliberatePassPctOfLegalOpportunity": 16.39,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 54,
+            "voluntaryPassAbstentionRoll": 5,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 360,
+            "eligibleWithAnyNonDefensiveAltPct": 100,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 100,
+            "eligibleWithBuildOrUpgradeAlt": 57,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 360,
+            "eligibleWithOnlySecuritySpentBesidesTender": 109,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 30.28
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 61,
+            "eligibleWithAnyPriorNonDefensivePct": 16.94,
+            "eligibleWithPriorBuildOrUpgrade": 61,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 4.583,
+          "meanDistinctBiddersPerActiveYear": 4.181,
+          "totalPackages": 123,
+          "awardedPackages": 114,
+          "unfilledPackages": 9,
+          "awardRatePct": 92.68,
+          "meanCompetingValidBidsPerAward": 2.64,
+          "contestedAwards": 96,
+          "contestedAwardPct": 84.21,
+          "meanNetCityPaymentsPerActiveGame": 659.25,
+          "meanUnusedReleasedPerActiveGame": 422,
+          "meanInitialReserveActive": 1081.25,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.417,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 75,
+          "meanDecreesY10to12": 1.625,
+          "meanStimulusY10to12": 95.625,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1087.5,
+          "meanTopTwoLegacyGap": 1384.375,
+          "meanBotElapsedMs": 1500.839
+        },
+        "p6": {
+          "games": 24,
+          "activeGames": 24,
+          "activeTwoPackageGames": 16,
+          "activeOnePackageGames": 8,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 36.03,
+          "finalYearIdleApPct": 55.09,
+          "apByTypeLate": {
+            "build": 27,
+            "bid": 0,
+            "liquidationBid": 0,
+            "covertSecurity": 280,
+            "covertOffensive": 174,
+            "covertTotal": 454,
+            "tender": 348,
+            "other": 0,
+            "refunded": 0,
+            "idle": 467,
+            "total": 1296
+          },
+          "activeLateIdleApPct": 36.03,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 144,
+            "activeSeats": 144,
+            "inactiveSeats": 0,
+            "seatsWithFrozenEligibility": 144,
+            "seatsWithFrozenEligibilityPct": 100,
+            "seatsWithLegalTenderOpportunity": 144,
+            "seatsWithLegalTenderOpportunityPct": 100,
+            "seatsWithAtLeastOneTenderBid": 132,
+            "seatsWithAtLeastOneTenderBidPct": 91.67,
+            "seatsWithAtLeastOneDeliberatePass": 47,
+            "seatsWithAtLeastOneDeliberatePassPct": 32.64,
+            "seatsWithAtLeastOneLegalTenderDecision": 144,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 100,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoice": 129,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoicePct": 89.58,
+            "meanAdditionalActualNonDefChoicesPerSeat": 2.41
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 432,
+            "legalOpportunityPlayerYears": 432,
+            "submittedBid": 348,
+            "submittedBidPctOfEligible": 80.56,
+            "submittedBidPctOfLegalOpportunity": 80.56,
+            "deliberatePassesTotal": 84,
+            "deliberatePassPctOfEligible": 19.44,
+            "deliberatePassPctOfLegalOpportunity": 19.44,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 75,
+            "voluntaryPassAbstentionRoll": 9,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 432,
+            "eligibleWithAnyNonDefensiveAltPct": 100,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 100,
+            "eligibleWithBuildOrUpgradeAlt": 24,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 432,
+            "eligibleWithOnlySecuritySpentBesidesTender": 174,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 40.28
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 24,
+            "eligibleWithAnyPriorNonDefensivePct": 5.56,
+            "eligibleWithPriorBuildOrUpgrade": 24,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 5.5,
+          "meanDistinctBiddersPerActiveYear": 4.833,
+          "totalPackages": 120,
+          "awardedPackages": 116,
+          "unfilledPackages": 4,
+          "awardRatePct": 96.67,
+          "meanCompetingValidBidsPerAward": 3,
+          "contestedAwards": 105,
+          "contestedAwardPct": 90.52,
+          "meanNetCityPaymentsPerActiveGame": 653.875,
+          "meanUnusedReleasedPerActiveGame": 394.375,
+          "meanInitialReserveActive": 1048.25,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 1.958,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 33.33,
+          "meanDecreesY10to12": 1.667,
+          "meanStimulusY10to12": 0,
+          "leaderChangeAfterY8Pct": 20.83,
+          "medianTopTwoLegacyGap": 1132,
+          "meanTopTwoLegacyGap": 1141.125,
+          "meanBotElapsedMs": 1708.437
+        }
+      },
+      "pairedDelta": {
+        "lateIdleApDropPp": 24.26,
+        "finalYearIdleApDropPp": 26.94,
+        "winnerChangedPairs": 10,
+        "totalPairs": 72
+      }
+    },
+    "lateActionSensitivityBots": {
+      "off": {
+        "all": {
+          "games": 72,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 44.17,
+          "finalYearIdleApPct": 47.13,
+          "apByTypeLate": {
+            "build": 304,
+            "bid": 3,
+            "liquidationBid": 6,
+            "covertSecurity": 1067,
+            "covertOffensive": 429,
+            "covertTotal": 1496,
+            "tender": 0,
+            "other": 0,
+            "refunded": 0,
+            "idle": 1431,
+            "total": 3240
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 360,
+            "activeSeats": 0,
+            "inactiveSeats": 360,
+            "seatsWithFrozenEligibility": 0,
+            "seatsWithFrozenEligibilityPct": 0,
+            "seatsWithLegalTenderOpportunity": 0,
+            "seatsWithLegalTenderOpportunityPct": 0,
+            "seatsWithAtLeastOneTenderBid": 0,
+            "seatsWithAtLeastOneTenderBidPct": 0,
+            "seatsWithAtLeastOneDeliberatePass": 0,
+            "seatsWithAtLeastOneDeliberatePassPct": 0,
+            "seatsWithAtLeastOneLegalTenderDecision": 0,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 0
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 0,
+            "legalOpportunityPlayerYears": 0,
+            "submittedBid": 0,
+            "submittedBidPctOfEligible": 0,
+            "submittedBidPctOfLegalOpportunity": 0,
+            "deliberatePassesTotal": 0,
+            "deliberatePassPctOfEligible": 0,
+            "deliberatePassPctOfLegalOpportunity": 0,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 0,
+            "voluntaryPassAbstentionRoll": 0,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 0,
+            "eligibleWithAnyNonDefensiveAltPct": 0,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 0,
+            "eligibleWithBuildOrUpgradeAlt": 0,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 0,
+            "eligibleWithOnlySecuritySpentBesidesTender": 0,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 0
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 0,
+            "eligibleWithAnyPriorNonDefensivePct": 0,
+            "eligibleWithPriorBuildOrUpgrade": 0,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwards": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.597,
+          "meanStimulusY10to12": 69.806,
+          "leaderChangeAfterY8Pct": 30.56,
+          "medianTopTwoLegacyGap": 1248,
+          "meanTopTwoLegacyGap": 1355.583,
+          "meanBotElapsedMs": 1298.946
+        },
+        "p4": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 31.71,
+          "finalYearIdleApPct": 43.06,
+          "apByTypeLate": {
+            "build": 197,
+            "bid": 3,
+            "liquidationBid": 6,
+            "covertSecurity": 280,
+            "covertOffensive": 104,
+            "covertTotal": 384,
+            "tender": 0,
+            "other": 0,
+            "refunded": 0,
+            "idle": 274,
+            "total": 864
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 96,
+            "activeSeats": 0,
+            "inactiveSeats": 96,
+            "seatsWithFrozenEligibility": 0,
+            "seatsWithFrozenEligibilityPct": 0,
+            "seatsWithLegalTenderOpportunity": 0,
+            "seatsWithLegalTenderOpportunityPct": 0,
+            "seatsWithAtLeastOneTenderBid": 0,
+            "seatsWithAtLeastOneTenderBidPct": 0,
+            "seatsWithAtLeastOneDeliberatePass": 0,
+            "seatsWithAtLeastOneDeliberatePassPct": 0,
+            "seatsWithAtLeastOneLegalTenderDecision": 0,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 0
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 0,
+            "legalOpportunityPlayerYears": 0,
+            "submittedBid": 0,
+            "submittedBidPctOfEligible": 0,
+            "submittedBidPctOfLegalOpportunity": 0,
+            "deliberatePassesTotal": 0,
+            "deliberatePassPctOfEligible": 0,
+            "deliberatePassPctOfLegalOpportunity": 0,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 0,
+            "voluntaryPassAbstentionRoll": 0,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 0,
+            "eligibleWithAnyNonDefensiveAltPct": 0,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 0,
+            "eligibleWithBuildOrUpgradeAlt": 0,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 0,
+            "eligibleWithOnlySecuritySpentBesidesTender": 0,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 0
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 0,
+            "eligibleWithAnyPriorNonDefensivePct": 0,
+            "eligibleWithPriorBuildOrUpgrade": 0,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwards": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.458,
+          "meanStimulusY10to12": 97.333,
+          "leaderChangeAfterY8Pct": 41.67,
+          "medianTopTwoLegacyGap": 788.5,
+          "meanTopTwoLegacyGap": 1271.917,
+          "meanBotElapsedMs": 846.674
+        },
+        "p5": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 45.56,
+          "finalYearIdleApPct": 47.5,
+          "apByTypeLate": {
+            "build": 80,
+            "bid": 0,
+            "liquidationBid": 0,
+            "covertSecurity": 358,
+            "covertOffensive": 150,
+            "covertTotal": 508,
+            "tender": 0,
+            "other": 0,
+            "refunded": 0,
+            "idle": 492,
+            "total": 1080
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 120,
+            "activeSeats": 0,
+            "inactiveSeats": 120,
+            "seatsWithFrozenEligibility": 0,
+            "seatsWithFrozenEligibilityPct": 0,
+            "seatsWithLegalTenderOpportunity": 0,
+            "seatsWithLegalTenderOpportunityPct": 0,
+            "seatsWithAtLeastOneTenderBid": 0,
+            "seatsWithAtLeastOneTenderBidPct": 0,
+            "seatsWithAtLeastOneDeliberatePass": 0,
+            "seatsWithAtLeastOneDeliberatePassPct": 0,
+            "seatsWithAtLeastOneLegalTenderDecision": 0,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 0
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 0,
+            "legalOpportunityPlayerYears": 0,
+            "submittedBid": 0,
+            "submittedBidPctOfEligible": 0,
+            "submittedBidPctOfLegalOpportunity": 0,
+            "deliberatePassesTotal": 0,
+            "deliberatePassPctOfEligible": 0,
+            "deliberatePassPctOfLegalOpportunity": 0,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 0,
+            "voluntaryPassAbstentionRoll": 0,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 0,
+            "eligibleWithAnyNonDefensiveAltPct": 0,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 0,
+            "eligibleWithBuildOrUpgradeAlt": 0,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 0,
+            "eligibleWithOnlySecuritySpentBesidesTender": 0,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 0
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 0,
+            "eligibleWithAnyPriorNonDefensivePct": 0,
+            "eligibleWithPriorBuildOrUpgrade": 0,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwards": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.708,
+          "meanStimulusY10to12": 112.083,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1289.5,
+          "meanTopTwoLegacyGap": 1456.292,
+          "meanBotElapsedMs": 1502.31
+        },
+        "p6": {
+          "games": 24,
+          "activeGames": 0,
+          "activeTwoPackageGames": 0,
+          "activeOnePackageGames": 0,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 51.31,
+          "finalYearIdleApPct": 49.54,
+          "apByTypeLate": {
+            "build": 27,
+            "bid": 0,
+            "liquidationBid": 0,
+            "covertSecurity": 429,
+            "covertOffensive": 175,
+            "covertTotal": 604,
+            "tender": 0,
+            "other": 0,
+            "refunded": 0,
+            "idle": 665,
+            "total": 1296
+          },
+          "activeLateIdleApPct": 0,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 144,
+            "activeSeats": 0,
+            "inactiveSeats": 144,
+            "seatsWithFrozenEligibility": 0,
+            "seatsWithFrozenEligibilityPct": 0,
+            "seatsWithLegalTenderOpportunity": 0,
+            "seatsWithLegalTenderOpportunityPct": 0,
+            "seatsWithAtLeastOneTenderBid": 0,
+            "seatsWithAtLeastOneTenderBidPct": 0,
+            "seatsWithAtLeastOneDeliberatePass": 0,
+            "seatsWithAtLeastOneDeliberatePassPct": 0,
+            "seatsWithAtLeastOneLegalTenderDecision": 0,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 0
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 0,
+            "legalOpportunityPlayerYears": 0,
+            "submittedBid": 0,
+            "submittedBidPctOfEligible": 0,
+            "submittedBidPctOfLegalOpportunity": 0,
+            "deliberatePassesTotal": 0,
+            "deliberatePassPctOfEligible": 0,
+            "deliberatePassPctOfLegalOpportunity": 0,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 0,
+            "voluntaryPassAbstentionRoll": 0,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 0,
+            "eligibleWithAnyNonDefensiveAltPct": 0,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 0,
+            "eligibleWithBuildOrUpgradeAlt": 0,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 0,
+            "eligibleWithOnlySecuritySpentBesidesTender": 0,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 0
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 0,
+            "eligibleWithAnyPriorNonDefensivePct": 0,
+            "eligibleWithPriorBuildOrUpgrade": 0,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 0,
+          "meanDistinctBiddersPerActiveYear": 0,
+          "totalPackages": 0,
+          "awardedPackages": 0,
+          "unfilledPackages": 0,
+          "awardRatePct": 0,
+          "meanCompetingValidBidsPerAward": 0,
+          "contestedAwards": 0,
+          "contestedAwardPct": 0,
+          "meanNetCityPaymentsPerActiveGame": 0,
+          "meanUnusedReleasedPerActiveGame": 0,
+          "meanInitialReserveActive": 0,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 0,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 0,
+          "meanDecreesY10to12": 1.625,
+          "meanStimulusY10to12": 0,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1263,
+          "meanTopTwoLegacyGap": 1338.542,
+          "meanBotElapsedMs": 1547.855
+        }
+      },
+      "on": {
+        "all": {
+          "games": 72,
+          "activeGames": 71,
+          "activeTwoPackageGames": 46,
+          "activeOnePackageGames": 25,
+          "inactiveInsufficientBudgetGames": 1,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 20.62,
+          "finalYearIdleApPct": 22.31,
+          "apByTypeLate": {
+            "build": 304,
+            "bid": 2,
+            "liquidationBid": 6,
+            "covertSecurity": 978,
+            "covertOffensive": 379,
+            "covertTotal": 1357,
+            "tender": 903,
+            "other": 0,
+            "refunded": 0,
+            "idle": 668,
+            "total": 3240
+          },
+          "activeLateIdleApPct": 20.57,
+          "inactiveLateIdleApPct": 25,
+          "seatCoverageAllSeats": {
+            "totalSeats": 360,
+            "activeSeats": 356,
+            "inactiveSeats": 4,
+            "seatsWithFrozenEligibility": 356,
+            "seatsWithFrozenEligibilityPct": 98.89,
+            "seatsWithLegalTenderOpportunity": 356,
+            "seatsWithLegalTenderOpportunityPct": 98.89,
+            "seatsWithAtLeastOneTenderBid": 332,
+            "seatsWithAtLeastOneTenderBidPct": 92.22,
+            "seatsWithAtLeastOneDeliberatePass": 91,
+            "seatsWithAtLeastOneDeliberatePassPct": 25.28,
+            "seatsWithAtLeastOneLegalTenderDecision": 356,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 98.89,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoice": 324,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoicePct": 90,
+            "meanAdditionalActualNonDefChoicesPerSeat": 2.367
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 1068,
+            "legalOpportunityPlayerYears": 1067,
+            "submittedBid": 903,
+            "submittedBidPctOfEligible": 84.55,
+            "submittedBidPctOfLegalOpportunity": 84.63,
+            "deliberatePassesTotal": 164,
+            "deliberatePassPctOfEligible": 15.36,
+            "deliberatePassPctOfLegalOpportunity": 15.37,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 147,
+            "voluntaryPassAbstentionRoll": 17,
+            "blockedOrUnavailableTotal": 1,
+            "blockedPctOfEligible": 0.09,
+            "blockedNoApSpentElsewhere": 1,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 1067,
+            "eligibleWithAnyNonDefensiveAltPct": 99.91,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 100,
+            "eligibleWithBuildOrUpgradeAlt": 135,
+            "eligibleWithLandBidAlt": 148,
+            "eligibleWithOffensiveCovertAlt": 1067,
+            "eligibleWithOnlySecuritySpentBesidesTender": 507,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 47.47
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 220,
+            "eligibleWithAnyPriorNonDefensivePct": 20.6,
+            "eligibleWithPriorBuildOrUpgrade": 219,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 1
+          },
+          "meanDistinctBiddersPerActiveGame": 4.676,
+          "meanDistinctBiddersPerActiveYear": 4.239,
+          "totalPackages": 351,
+          "awardedPackages": 330,
+          "unfilledPackages": 21,
+          "awardRatePct": 94.02,
+          "meanCompetingValidBidsPerAward": 2.736,
+          "contestedAwards": 276,
+          "contestedAwardPct": 83.64,
+          "meanNetCityPaymentsPerActiveGame": 641.986,
+          "meanUnusedReleasedPerActiveGame": 406.62,
+          "meanInitialReserveActive": 1048.606,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.211,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 63.38,
+          "meanDecreesY10to12": 1.583,
+          "meanStimulusY10to12": 55.986,
+          "leaderChangeAfterY8Pct": 31.94,
+          "medianTopTwoLegacyGap": 1121.5,
+          "meanTopTwoLegacyGap": 1296.542,
+          "meanBotElapsedMs": 1312.922
+        },
+        "p4": {
+          "games": 24,
+          "activeGames": 23,
+          "activeTwoPackageGames": 13,
+          "activeOnePackageGames": 10,
+          "inactiveInsufficientBudgetGames": 1,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 12.27,
+          "finalYearIdleApPct": 17.01,
+          "apByTypeLate": {
+            "build": 198,
+            "bid": 2,
+            "liquidationBid": 6,
+            "covertSecurity": 215,
+            "covertOffensive": 84,
+            "covertTotal": 299,
+            "tender": 253,
+            "other": 0,
+            "refunded": 0,
+            "idle": 106,
+            "total": 864
+          },
+          "activeLateIdleApPct": 11.71,
+          "inactiveLateIdleApPct": 25,
+          "seatCoverageAllSeats": {
+            "totalSeats": 96,
+            "activeSeats": 92,
+            "inactiveSeats": 4,
+            "seatsWithFrozenEligibility": 92,
+            "seatsWithFrozenEligibilityPct": 95.83,
+            "seatsWithLegalTenderOpportunity": 92,
+            "seatsWithLegalTenderOpportunityPct": 95.83,
+            "seatsWithAtLeastOneTenderBid": 90,
+            "seatsWithAtLeastOneTenderBidPct": 93.75,
+            "seatsWithAtLeastOneDeliberatePass": 14,
+            "seatsWithAtLeastOneDeliberatePassPct": 14.58,
+            "seatsWithAtLeastOneLegalTenderDecision": 92,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 95.83,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoice": 88,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoicePct": 91.67,
+            "meanAdditionalActualNonDefChoicesPerSeat": 2.427
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 276,
+            "legalOpportunityPlayerYears": 275,
+            "submittedBid": 253,
+            "submittedBidPctOfEligible": 91.67,
+            "submittedBidPctOfLegalOpportunity": 92,
+            "deliberatePassesTotal": 22,
+            "deliberatePassPctOfEligible": 7.97,
+            "deliberatePassPctOfLegalOpportunity": 8,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 18,
+            "voluntaryPassAbstentionRoll": 4,
+            "blockedOrUnavailableTotal": 1,
+            "blockedPctOfEligible": 0.36,
+            "blockedNoApSpentElsewhere": 1,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 275,
+            "eligibleWithAnyNonDefensiveAltPct": 99.64,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 100,
+            "eligibleWithBuildOrUpgradeAlt": 58,
+            "eligibleWithLandBidAlt": 148,
+            "eligibleWithOffensiveCovertAlt": 275,
+            "eligibleWithOnlySecuritySpentBesidesTender": 81,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 29.35
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 130,
+            "eligibleWithAnyPriorNonDefensivePct": 47.1,
+            "eligibleWithPriorBuildOrUpgrade": 129,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 1
+          },
+          "meanDistinctBiddersPerActiveGame": 3.913,
+          "meanDistinctBiddersPerActiveYear": 3.667,
+          "totalPackages": 108,
+          "awardedPackages": 100,
+          "unfilledPackages": 8,
+          "awardRatePct": 92.59,
+          "meanCompetingValidBidsPerAward": 2.53,
+          "contestedAwards": 74,
+          "contestedAwardPct": 74,
+          "meanNetCityPaymentsPerActiveGame": 610.913,
+          "meanUnusedReleasedPerActiveGame": 404,
+          "meanInitialReserveActive": 1014.913,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.304,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 82.61,
+          "meanDecreesY10to12": 1.458,
+          "meanStimulusY10to12": 72.333,
+          "leaderChangeAfterY8Pct": 41.67,
+          "medianTopTwoLegacyGap": 1066,
+          "meanTopTwoLegacyGap": 1378.75,
+          "meanBotElapsedMs": 806.456
+        },
+        "p5": {
+          "games": 24,
+          "activeGames": 24,
+          "activeTwoPackageGames": 17,
+          "activeOnePackageGames": 7,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 21.39,
+          "finalYearIdleApPct": 25,
+          "apByTypeLate": {
+            "build": 79,
+            "bid": 0,
+            "liquidationBid": 0,
+            "covertSecurity": 339,
+            "covertOffensive": 129,
+            "covertTotal": 468,
+            "tender": 302,
+            "other": 0,
+            "refunded": 0,
+            "idle": 231,
+            "total": 1080
+          },
+          "activeLateIdleApPct": 21.39,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 120,
+            "activeSeats": 120,
+            "inactiveSeats": 0,
+            "seatsWithFrozenEligibility": 120,
+            "seatsWithFrozenEligibilityPct": 100,
+            "seatsWithLegalTenderOpportunity": 120,
+            "seatsWithLegalTenderOpportunityPct": 100,
+            "seatsWithAtLeastOneTenderBid": 110,
+            "seatsWithAtLeastOneTenderBidPct": 91.67,
+            "seatsWithAtLeastOneDeliberatePass": 30,
+            "seatsWithAtLeastOneDeliberatePassPct": 25,
+            "seatsWithAtLeastOneLegalTenderDecision": 120,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 100,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoice": 107,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoicePct": 89.17,
+            "meanAdditionalActualNonDefChoicesPerSeat": 2.333
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 360,
+            "legalOpportunityPlayerYears": 360,
+            "submittedBid": 302,
+            "submittedBidPctOfEligible": 83.89,
+            "submittedBidPctOfLegalOpportunity": 83.89,
+            "deliberatePassesTotal": 58,
+            "deliberatePassPctOfEligible": 16.11,
+            "deliberatePassPctOfLegalOpportunity": 16.11,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 54,
+            "voluntaryPassAbstentionRoll": 4,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 360,
+            "eligibleWithAnyNonDefensiveAltPct": 100,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 100,
+            "eligibleWithBuildOrUpgradeAlt": 53,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 360,
+            "eligibleWithOnlySecuritySpentBesidesTender": 180,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 50
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 66,
+            "eligibleWithAnyPriorNonDefensivePct": 18.33,
+            "eligibleWithPriorBuildOrUpgrade": 66,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 4.583,
+          "meanDistinctBiddersPerActiveYear": 4.194,
+          "totalPackages": 123,
+          "awardedPackages": 114,
+          "unfilledPackages": 9,
+          "awardRatePct": 92.68,
+          "meanCompetingValidBidsPerAward": 2.649,
+          "contestedAwards": 97,
+          "contestedAwardPct": 85.09,
+          "meanNetCityPaymentsPerActiveGame": 659.875,
+          "meanUnusedReleasedPerActiveGame": 421.375,
+          "meanInitialReserveActive": 1081.25,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 2.375,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 75,
+          "meanDecreesY10to12": 1.625,
+          "meanStimulusY10to12": 95.625,
+          "leaderChangeAfterY8Pct": 29.17,
+          "medianTopTwoLegacyGap": 1035.5,
+          "meanTopTwoLegacyGap": 1330.542,
+          "meanBotElapsedMs": 1496.229
+        },
+        "p6": {
+          "games": 24,
+          "activeGames": 24,
+          "activeTwoPackageGames": 16,
+          "activeOnePackageGames": 8,
+          "inactiveInsufficientBudgetGames": 0,
+          "inactiveNoReconciliationGames": 0,
+          "lateIdleApPct": 25.54,
+          "finalYearIdleApPct": 23.61,
+          "apByTypeLate": {
+            "build": 27,
+            "bid": 0,
+            "liquidationBid": 0,
+            "covertSecurity": 424,
+            "covertOffensive": 166,
+            "covertTotal": 590,
+            "tender": 348,
+            "other": 0,
+            "refunded": 0,
+            "idle": 331,
+            "total": 1296
+          },
+          "activeLateIdleApPct": 25.54,
+          "inactiveLateIdleApPct": 0,
+          "seatCoverageAllSeats": {
+            "totalSeats": 144,
+            "activeSeats": 144,
+            "inactiveSeats": 0,
+            "seatsWithFrozenEligibility": 144,
+            "seatsWithFrozenEligibilityPct": 100,
+            "seatsWithLegalTenderOpportunity": 144,
+            "seatsWithLegalTenderOpportunityPct": 100,
+            "seatsWithAtLeastOneTenderBid": 132,
+            "seatsWithAtLeastOneTenderBidPct": 91.67,
+            "seatsWithAtLeastOneDeliberatePass": 47,
+            "seatsWithAtLeastOneDeliberatePassPct": 32.64,
+            "seatsWithAtLeastOneLegalTenderDecision": 144,
+            "seatsWithAtLeastOneLegalTenderDecisionPct": 100,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoice": 129,
+            "matchedSeatsGainingAtLeastOneActualNonDefChoicePct": 89.58,
+            "meanAdditionalActualNonDefChoicesPerSeat": 2.354
+          },
+          "decisionPointBreakdown": {
+            "eligiblePlayerYears": 432,
+            "legalOpportunityPlayerYears": 432,
+            "submittedBid": 348,
+            "submittedBidPctOfEligible": 80.56,
+            "submittedBidPctOfLegalOpportunity": 80.56,
+            "deliberatePassesTotal": 84,
+            "deliberatePassPctOfEligible": 19.44,
+            "deliberatePassPctOfLegalOpportunity": 19.44,
+            "voluntaryPassCashReserve": 0,
+            "voluntaryPassLowEv": 75,
+            "voluntaryPassAbstentionRoll": 9,
+            "blockedOrUnavailableTotal": 0,
+            "blockedPctOfEligible": 0,
+            "blockedNoApSpentElsewhere": 0,
+            "blockedInsufficientCash": 0,
+            "blockedAlreadySubmitted": 0,
+            "unclassified": 0
+          },
+          "legalAlternativesAtDecision": {
+            "eligibleWithAnyNonDefensiveAlt": 432,
+            "eligibleWithAnyNonDefensiveAltPct": 100,
+            "eligibleWithAnyNonDefensiveAltPctOfLegalOpportunity": 100,
+            "eligibleWithBuildOrUpgradeAlt": 24,
+            "eligibleWithLandBidAlt": 0,
+            "eligibleWithOffensiveCovertAlt": 432,
+            "eligibleWithOnlySecuritySpentBesidesTender": 246,
+            "eligibleWithOnlySecuritySpentBesidesTenderPct": 56.94
+          },
+          "priorNonDefensiveActionsBeforeTender": {
+            "eligibleWithAnyPriorNonDefensive": 24,
+            "eligibleWithAnyPriorNonDefensivePct": 5.56,
+            "eligibleWithPriorBuildOrUpgrade": 24,
+            "eligibleWithPriorLandBid": 0,
+            "eligibleWithPriorOffensiveCovert": 0
+          },
+          "meanDistinctBiddersPerActiveGame": 5.5,
+          "meanDistinctBiddersPerActiveYear": 4.833,
+          "totalPackages": 120,
+          "awardedPackages": 116,
+          "unfilledPackages": 4,
+          "awardRatePct": 96.67,
+          "meanCompetingValidBidsPerAward": 3,
+          "contestedAwards": 105,
+          "contestedAwardPct": 90.52,
+          "meanNetCityPaymentsPerActiveGame": 653.875,
+          "meanUnusedReleasedPerActiveGame": 394.375,
+          "meanInitialReserveActive": 1048.25,
+          "maxRemainingReserveAtYear12": 0,
+          "maxAwardsSinglePlayerMean": 1.958,
+          "gamesWithSinglePlayerHalfPlusAwardsPct": 33.33,
+          "meanDecreesY10to12": 1.667,
+          "meanStimulusY10to12": 0,
+          "leaderChangeAfterY8Pct": 25,
+          "medianTopTwoLegacyGap": 1279,
+          "meanTopTwoLegacyGap": 1180.333,
+          "meanBotElapsedMs": 1636.081
+        }
+      },
+      "pairedDelta": {
+        "lateIdleApDropPp": 23.55,
+        "finalYearIdleApDropPp": 24.82,
+        "winnerChangedPairs": 8,
+        "totalPairs": 72
+      }
+    },
+    "ownerTargets": [
+      {
+        "id": "additional_meaningful_non_defensive_choice_per_player",
+        "target": "At least 1 additional meaningful non-defensive choice per player across Years 10–12 (distinguishing opportunity, actual use, deliberate passes, blocked cases, and matched all-seat coverage)",
+        "numerator": 324,
+        "denominator": 360,
+        "observedMeanPerSeat": 2.397,
+        "observedSeatCoveragePct": 90,
+        "verdict": "met",
+        "evidence": "Across all 360 seats (incl. 4 inactive 4P seats): mean +2.397 actual non-defensive AP choices/seat; 324/360 (90%) matched seats gained >=1 actual choice; 332/360 (92.22%) submitted >=1 tender bid; 1067/1068 eligible player-years were legal unblocked opportunities (901 bids, 166 deliberate passes, 1 blocked). Sensitivity bots: mean +2.367/seat."
+      },
+      {
+        "id": "contested_awarded_packages_gt_50pct",
+        "target": "More than 50% of awarded packages contested by at least 2 valid bidders",
+        "numerator": 275,
+        "denominator": 330,
+        "observedPct": 83.33,
+        "verdict": "met",
+        "evidence": "275/330 (83.33%) awarded packages had >=2 valid bids across 71 active games (0 awards in 1 inactive 4P game; 4P 74/100 = 74%, 5P 96/114 = 84.21%, 6P 105/116 = 90.52%; mean 2.73 valid bids/award)."
+      },
+      {
+        "id": "additional_late_turn_time_le_10pct",
+        "target": "At most 10% additional late-turn human time across Years 10–12",
+        "numerator": null,
+        "denominator": null,
+        "observedPct": null,
+        "verdict": "unverified",
+        "evidence": "Matched human playtest timings are not yet collected (see Human Playtest Protocol). Bot execution runtime reported separately in supplementaryDiagnostics (1238.63 ms OFF vs 1325.521 ms ON per 12-yr game)."
+      },
+      {
+        "id": "median_winning_margin_widening_le_5pct",
+        "target": "At most 5% wider median winning margins (top-two Legacy gap)",
+        "numerator": 1075,
+        "denominator": 1126.5,
+        "observedDeltaPct": -4.57,
+        "perSizeDeltaPct": {
+          "p4": 17.42,
+          "p5": -11.37,
+          "p6": -1.14
+        },
+        "verdict": "met",
+        "evidence": "Overall 72 pairs: median top-2 Legacy gap $1126.5 (OFF) -> $1075 (ON) (-4.57%, narrowed). Caveat by table size: 4P (24 pairs) $875.5 -> $1028 (+17.42%); 5P (24 pairs) -11.37%; 6P (24 pairs) -1.14%. Sensitivity arm (72 pairs): $1248 -> $1121.5."
+      }
+    ],
+    "supplementaryDiagnostics": [
+      {
+        "id": "late_idle_ap_reduction",
+        "metric": "Year 10–12 idle AP share",
+        "verdict": "met",
+        "evidence": "Standard bots 55.99% -> 31.73% (-24.26 pp); sensitivity bots 44.17% -> 20.62% (-23.55 pp)."
+      },
+      {
+        "id": "budget_safety_zero_terminal_reserve",
+        "metric": "At most 50% of reconciled Year 9 budget reserved, $0 Year 12 leftover reserve, no decree starvation",
+        "verdict": "met",
+        "evidence": "Max Year 12 leftover reserve = $0; Y10–12 enacted decrees 1.597 (OFF) vs 1.583 (ON); exact reserve reconciliation ($642.042 paid + $406.563 released = $1048.606)."
+      },
+      {
+        "id": "single_seat_award_concentration_guardrail",
+        "metric": "Active games where one player wins >= 50% of awarded packages (diagnostic threshold <= 40%)",
+        "verdict": "missed",
+        "evidence": "60.56% of 71 active games (4P 73.91%, 5P 75%, 6P 33.33%; mean max awards/player = 2.197). Structural note: in 25/71 one-package games, 2 of 3 awards equals 66.7%."
+      },
+      {
+        "id": "leader_change_after_y8",
+        "metric": "Share of games where Year 8 NetWorth leader does not win Year 12 Legacy",
+        "verdict": "informational",
+        "evidence": "Standard bots 30.56% (OFF) vs 29.17% (ON); sensitivity bots 30.56% vs 31.94%."
+      },
+      {
+        "id": "bot_runtime_overhead_not_human_time",
+        "metric": "Simulated 12-year bot execution elapsed ms (distinct from human turn duration)",
+        "verdict": "informational",
+        "evidence": "Standard bots 1238.63 ms (OFF) vs 1325.521 ms (ON); sensitivity bots 1298.946 ms (OFF) vs 1312.922 ms (ON)."
+      },
+      {
+        "id": "human_rule_and_clarity_comprehension",
+        "metric": "Live human recognition of campaign tier, expiring policy, pending plaintiff vote, after-tax shortfall, and tender rules",
+        "verdict": "unverified",
+        "evidence": "Requires structured live human playtesting (see repeatable protocol in delivery report)."
+      }
+    ]
+  },
+  "study2_hubRate8vs7_controlledRotation": {
+    "tendersEnabled": false,
+    "productionDefaultHubRatePct": 8,
+    "controlledPairs": 54,
+    "winnerFlippedPairs": 3,
+    "medianTopTwoGap8Pct": 1092.5,
+    "medianTopTwoGap7Pct": 1148,
+    "kingAppearanceCount": 45,
+    "kingLegacyDelta7Minus8": {
+      "mean": -217.844,
+      "median": 0,
+      "positiveCount": 4,
+      "zeroCount": 21,
+      "negativeCount": 20
+    },
+    "roleConditionalWinRates": {
+      "hub8Pct": {
+        "banker": {
+          "appearances": 45,
+          "wins": 3,
+          "conditionalWinRatePct": 6.67,
+          "wilson95CiPct": [
+            2.29,
+            17.86
+          ],
+          "meanLegacyScore": 9462.2
+        },
+        "politician": {
+          "appearances": 45,
+          "wins": 12,
+          "conditionalWinRatePct": 26.67,
+          "wilson95CiPct": [
+            15.96,
+            41.04
+          ],
+          "meanLegacyScore": 10817.8
+        },
+        "builder": {
+          "appearances": 45,
+          "wins": 11,
+          "conditionalWinRatePct": 24.44,
+          "wilson95CiPct": [
+            14.24,
+            38.67
+          ],
+          "meanLegacyScore": 10533.8
+        },
+        "shark": {
+          "appearances": 45,
+          "wins": 7,
+          "conditionalWinRatePct": 15.56,
+          "wilson95CiPct": [
+            7.75,
+            28.78
+          ],
+          "meanLegacyScore": 10216.6
+        },
+        "media_mogul": {
+          "appearances": 45,
+          "wins": 5,
+          "conditionalWinRatePct": 11.11,
+          "wilson95CiPct": [
+            4.84,
+            23.5
+          ],
+          "meanLegacyScore": 9841.5
+        },
+        "infrastructure_king": {
+          "appearances": 45,
+          "wins": 16,
+          "conditionalWinRatePct": 35.56,
+          "wilson95CiPct": [
+            23.22,
+            50.16
+          ],
+          "meanLegacyScore": 11505.6
+        }
+      },
+      "hub7Pct": {
+        "banker": {
+          "appearances": 45,
+          "wins": 2,
+          "conditionalWinRatePct": 4.44,
+          "wilson95CiPct": [
+            1.23,
+            14.83
+          ],
+          "meanLegacyScore": 9313.3
+        },
+        "politician": {
+          "appearances": 45,
+          "wins": 14,
+          "conditionalWinRatePct": 31.11,
+          "wilson95CiPct": [
+            19.53,
+            45.66
+          ],
+          "meanLegacyScore": 10849.5
+        },
+        "builder": {
+          "appearances": 45,
+          "wins": 10,
+          "conditionalWinRatePct": 22.22,
+          "wilson95CiPct": [
+            12.54,
+            36.27
+          ],
+          "meanLegacyScore": 10356.8
+        },
+        "shark": {
+          "appearances": 45,
+          "wins": 7,
+          "conditionalWinRatePct": 15.56,
+          "wilson95CiPct": [
+            7.75,
+            28.78
+          ],
+          "meanLegacyScore": 10166.7
+        },
+        "media_mogul": {
+          "appearances": 45,
+          "wins": 5,
+          "conditionalWinRatePct": 11.11,
+          "wilson95CiPct": [
+            4.84,
+            23.5
+          ],
+          "meanLegacyScore": 9884.3
+        },
+        "infrastructure_king": {
+          "appearances": 45,
+          "wins": 16,
+          "conditionalWinRatePct": 35.56,
+          "wilson95CiPct": [
+            23.22,
+            50.16
+          ],
+          "meanLegacyScore": 11287.8
+        }
+      }
+    },
+    "kingByStrategyDistribution": {
+      "hub8Pct": {
+        "industrialist": {
+          "apps": 10,
+          "wins": 3
+        },
+        "credit_financier": {
+          "apps": 11,
+          "wins": 5
+        },
+        "conservative": {
+          "apps": 9,
+          "wins": 5
+        },
+        "merchant": {
+          "apps": 6,
+          "wins": 1
+        },
+        "civic_politician": {
+          "apps": 5,
+          "wins": 2
+        },
+        "adaptive": {
+          "apps": 4,
+          "wins": 0
+        }
+      },
+      "hub7Pct": {
+        "industrialist": {
+          "apps": 10,
+          "wins": 4
+        },
+        "credit_financier": {
+          "apps": 11,
+          "wins": 4
+        },
+        "conservative": {
+          "apps": 9,
+          "wins": 5
+        },
+        "merchant": {
+          "apps": 6,
+          "wins": 1
+        },
+        "civic_politician": {
+          "apps": 5,
+          "wins": 2
+        },
+        "adaptive": {
+          "apps": 4,
+          "wins": 0
+        }
+      }
+    }
+  },
+  "study3_industrySingleFactorAndHeat60to64Insurance": {
+    "tendersEnabled": false,
+    "hubRatePct": 8,
+    "productionDefaultsUnchanged": true,
+    "industrySingleFactorSensitivity": [
+      {
+        "id": "baseline",
+        "description": "GDD v2.2.1 defaults (I list [150,250,400], maint [30,65,120], cap [140,270,440], labor [2,4,7])",
+        "deterministicMatrix": {
+          "configuredC2GoodsNeed": 4,
+          "upgradeCostI1toI2": 100,
+          "upgradeCostI2toI3": 150,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2Solo": {
+            "profitP": 305,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 370,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3Solo": {
+            "profitP": 382,
+            "preFeeRevenue": 445,
+            "postFeeRevenue": 502,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 80,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2UpgradeProfitDelta": 127,
+          "i2PaybackYears": 0.79,
+          "i3UpgradeProfitDelta": 77,
+          "i3PaybackYears": 1.95,
+          "i2With1CompetingI1": {
+            "profitP": 264,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 329,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 88.9,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2With2CompetingI1": {
+            "profitP": 213,
+            "preFeeRevenue": 248,
+            "postFeeRevenue": 278,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 66.7,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI1": {
+            "profitP": 313,
+            "preFeeRevenue": 389,
+            "postFeeRevenue": 433,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 61.5,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI2": {
+            "profitP": 251,
+            "preFeeRevenue": 335,
+            "postFeeRevenue": 371,
+            "q2": {
+              "laborFactorPct": 90.9,
+              "sellThroughPct": 55,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I3": {
+            "profitP": 222,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 342,
+            "q2": {
+              "laborFactorPct": 57.1,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I2I2": {
+            "profitP": 119,
+            "preFeeRevenue": 155,
+            "postFeeRevenue": 184,
+            "q2": {
+              "laborFactorPct": 50,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "neighborIsolatedFactorial": {
+            "q1Store_disconnected": {
+              "profitP": 264,
+              "preFeeRevenue": 289,
+              "postFeeRevenue": 329,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 4,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              }
+            },
+            "q1Store_connected": {
+              "profitP": 296,
+              "preFeeRevenue": 310,
+              "postFeeRevenue": 361,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 100,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 69
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 1.25,
+                "npcGoodsToStores": 2.75,
+                "hubActive": true,
+                "hubTotalRevenue": 21
+              }
+            },
+            "noQ1Store_connected": {
+              "profitP": 264,
+              "preFeeRevenue": 289,
+              "postFeeRevenue": 329,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 66
+              },
+              "q1": {
+                "hasStore": false,
+                "storeProfitP": null,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 0,
+                "hubActive": true,
+                "hubTotalRevenue": 0
+              }
+            },
+            "pureConnectivityDeltaOnQ2FactoryProfit": 32,
+            "pureConnectivityDeltaOnQ1StoreProfit": 0,
+            "pureNeighborDemandDeltaGivenConnected": 32
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 5,
+          "endingI3Count": 75,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 0,
+          "industrialistWinRatePct": 0
+        }
+      },
+      {
+        "id": "i2_price_220",
+        "description": "Single-factor: I2 listPrice 250 -> 220 (upgrade cost $70)",
+        "deterministicMatrix": {
+          "configuredC2GoodsNeed": 4,
+          "upgradeCostI1toI2": 70,
+          "upgradeCostI2toI3": 180,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2Solo": {
+            "profitP": 305,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 370,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3Solo": {
+            "profitP": 382,
+            "preFeeRevenue": 445,
+            "postFeeRevenue": 502,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 80,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2UpgradeProfitDelta": 127,
+          "i2PaybackYears": 0.55,
+          "i3UpgradeProfitDelta": 77,
+          "i3PaybackYears": 2.34,
+          "i2With1CompetingI1": {
+            "profitP": 264,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 329,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 88.9,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2With2CompetingI1": {
+            "profitP": 213,
+            "preFeeRevenue": 248,
+            "postFeeRevenue": 278,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 66.7,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI1": {
+            "profitP": 313,
+            "preFeeRevenue": 389,
+            "postFeeRevenue": 433,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 61.5,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI2": {
+            "profitP": 251,
+            "preFeeRevenue": 335,
+            "postFeeRevenue": 371,
+            "q2": {
+              "laborFactorPct": 90.9,
+              "sellThroughPct": 55,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I3": {
+            "profitP": 222,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 342,
+            "q2": {
+              "laborFactorPct": 57.1,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I2I2": {
+            "profitP": 119,
+            "preFeeRevenue": 155,
+            "postFeeRevenue": 184,
+            "q2": {
+              "laborFactorPct": 50,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "neighborIsolatedFactorial": {
+            "q1Store_disconnected": {
+              "profitP": 264,
+              "preFeeRevenue": 289,
+              "postFeeRevenue": 329,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 4,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              }
+            },
+            "q1Store_connected": {
+              "profitP": 296,
+              "preFeeRevenue": 310,
+              "postFeeRevenue": 361,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 100,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 69
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 1.25,
+                "npcGoodsToStores": 2.75,
+                "hubActive": true,
+                "hubTotalRevenue": 21
+              }
+            },
+            "noQ1Store_connected": {
+              "profitP": 264,
+              "preFeeRevenue": 289,
+              "postFeeRevenue": 329,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 66
+              },
+              "q1": {
+                "hasStore": false,
+                "storeProfitP": null,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 0,
+                "hubActive": true,
+                "hubTotalRevenue": 0
+              }
+            },
+            "pureConnectivityDeltaOnQ2FactoryProfit": 32,
+            "pureConnectivityDeltaOnQ1StoreProfit": 0,
+            "pureNeighborDemandDeltaGivenConnected": 32
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 5,
+          "endingI3Count": 73,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 0,
+          "industrialistWinRatePct": 0
+        }
+      },
+      {
+        "id": "i3_price_350",
+        "description": "Single-factor: I3 listPrice 400 -> 350 (upgrade cost $100)",
+        "deterministicMatrix": {
+          "configuredC2GoodsNeed": 4,
+          "upgradeCostI1toI2": 100,
+          "upgradeCostI2toI3": 100,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2Solo": {
+            "profitP": 305,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 370,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3Solo": {
+            "profitP": 382,
+            "preFeeRevenue": 445,
+            "postFeeRevenue": 502,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 80,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2UpgradeProfitDelta": 127,
+          "i2PaybackYears": 0.79,
+          "i3UpgradeProfitDelta": 77,
+          "i3PaybackYears": 1.3,
+          "i2With1CompetingI1": {
+            "profitP": 264,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 329,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 88.9,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2With2CompetingI1": {
+            "profitP": 213,
+            "preFeeRevenue": 248,
+            "postFeeRevenue": 278,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 66.7,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI1": {
+            "profitP": 313,
+            "preFeeRevenue": 389,
+            "postFeeRevenue": 433,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 61.5,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI2": {
+            "profitP": 251,
+            "preFeeRevenue": 335,
+            "postFeeRevenue": 371,
+            "q2": {
+              "laborFactorPct": 90.9,
+              "sellThroughPct": 55,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I3": {
+            "profitP": 222,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 342,
+            "q2": {
+              "laborFactorPct": 57.1,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I2I2": {
+            "profitP": 119,
+            "preFeeRevenue": 155,
+            "postFeeRevenue": 184,
+            "q2": {
+              "laborFactorPct": 50,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "neighborIsolatedFactorial": {
+            "q1Store_disconnected": {
+              "profitP": 264,
+              "preFeeRevenue": 289,
+              "postFeeRevenue": 329,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 4,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              }
+            },
+            "q1Store_connected": {
+              "profitP": 296,
+              "preFeeRevenue": 310,
+              "postFeeRevenue": 361,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 100,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 69
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 1.25,
+                "npcGoodsToStores": 2.75,
+                "hubActive": true,
+                "hubTotalRevenue": 21
+              }
+            },
+            "noQ1Store_connected": {
+              "profitP": 264,
+              "preFeeRevenue": 289,
+              "postFeeRevenue": 329,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 66
+              },
+              "q1": {
+                "hasStore": false,
+                "storeProfitP": null,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 0,
+                "hubActive": true,
+                "hubTotalRevenue": 0
+              }
+            },
+            "pureConnectivityDeltaOnQ2FactoryProfit": 32,
+            "pureConnectivityDeltaOnQ1StoreProfit": 0,
+            "pureNeighborDemandDeltaGivenConnected": 32
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 1,
+          "endingI3Count": 76,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 0,
+          "industrialistWinRatePct": 0
+        }
+      },
+      {
+        "id": "i2_i3_maint_lower",
+        "description": "Single-factor: I maintenance [30,65,120] -> [30,55,100]",
+        "deterministicMatrix": {
+          "configuredC2GoodsNeed": 4,
+          "upgradeCostI1toI2": 100,
+          "upgradeCostI2toI3": 150,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2Solo": {
+            "profitP": 315,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 370,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3Solo": {
+            "profitP": 402,
+            "preFeeRevenue": 445,
+            "postFeeRevenue": 502,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 80,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2UpgradeProfitDelta": 137,
+          "i2PaybackYears": 0.73,
+          "i3UpgradeProfitDelta": 87,
+          "i3PaybackYears": 1.72,
+          "i2With1CompetingI1": {
+            "profitP": 274,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 329,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 88.9,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2With2CompetingI1": {
+            "profitP": 223,
+            "preFeeRevenue": 248,
+            "postFeeRevenue": 278,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 66.7,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI1": {
+            "profitP": 333,
+            "preFeeRevenue": 389,
+            "postFeeRevenue": 433,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 61.5,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI2": {
+            "profitP": 271,
+            "preFeeRevenue": 335,
+            "postFeeRevenue": 371,
+            "q2": {
+              "laborFactorPct": 90.9,
+              "sellThroughPct": 55,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I3": {
+            "profitP": 242,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 342,
+            "q2": {
+              "laborFactorPct": 57.1,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I2I2": {
+            "profitP": 129,
+            "preFeeRevenue": 155,
+            "postFeeRevenue": 184,
+            "q2": {
+              "laborFactorPct": 50,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "neighborIsolatedFactorial": {
+            "q1Store_disconnected": {
+              "profitP": 274,
+              "preFeeRevenue": 289,
+              "postFeeRevenue": 329,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 4,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              }
+            },
+            "q1Store_connected": {
+              "profitP": 306,
+              "preFeeRevenue": 310,
+              "postFeeRevenue": 361,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 100,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 69
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 1.25,
+                "npcGoodsToStores": 2.75,
+                "hubActive": true,
+                "hubTotalRevenue": 21
+              }
+            },
+            "noQ1Store_connected": {
+              "profitP": 274,
+              "preFeeRevenue": 289,
+              "postFeeRevenue": 329,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 66
+              },
+              "q1": {
+                "hasStore": false,
+                "storeProfitP": null,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 0,
+                "hubActive": true,
+                "hubTotalRevenue": 0
+              }
+            },
+            "pureConnectivityDeltaOnQ2FactoryProfit": 32,
+            "pureConnectivityDeltaOnQ1StoreProfit": 0,
+            "pureNeighborDemandDeltaGivenConnected": 32
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 1,
+          "endingI3Count": 79,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 2,
+          "industrialistWinRatePct": 22.22
+        }
+      },
+      {
+        "id": "i2_i3_cap_higher",
+        "description": "Single-factor: I baseCap [140,270,440] -> [140,300,500]",
+        "deterministicMatrix": {
+          "configuredC2GoodsNeed": 4,
+          "upgradeCostI1toI2": 100,
+          "upgradeCostI2toI3": 150,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2Solo": {
+            "profitP": 340,
+            "preFeeRevenue": 345,
+            "postFeeRevenue": 405,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3Solo": {
+            "profitP": 443,
+            "preFeeRevenue": 506,
+            "postFeeRevenue": 563,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 80,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2UpgradeProfitDelta": 162,
+          "i2PaybackYears": 0.62,
+          "i3UpgradeProfitDelta": 103,
+          "i3PaybackYears": 1.46,
+          "i2With1CompetingI1": {
+            "profitP": 297,
+            "preFeeRevenue": 322,
+            "postFeeRevenue": 362,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 88.9,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2With2CompetingI1": {
+            "profitP": 241,
+            "preFeeRevenue": 276,
+            "postFeeRevenue": 306,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 66.7,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI1": {
+            "profitP": 366,
+            "preFeeRevenue": 442,
+            "postFeeRevenue": 486,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 61.5,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI2": {
+            "profitP": 297,
+            "preFeeRevenue": 381,
+            "postFeeRevenue": 417,
+            "q2": {
+              "laborFactorPct": 90.9,
+              "sellThroughPct": 55,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I3": {
+            "profitP": 261,
+            "preFeeRevenue": 328,
+            "postFeeRevenue": 381,
+            "q2": {
+              "laborFactorPct": 57.1,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I2I2": {
+            "profitP": 136,
+            "preFeeRevenue": 172,
+            "postFeeRevenue": 201,
+            "q2": {
+              "laborFactorPct": 50,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "neighborIsolatedFactorial": {
+            "q1Store_disconnected": {
+              "profitP": 297,
+              "preFeeRevenue": 322,
+              "postFeeRevenue": 362,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 4,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              }
+            },
+            "q1Store_connected": {
+              "profitP": 331,
+              "preFeeRevenue": 345,
+              "postFeeRevenue": 396,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 100,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 72
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 1.25,
+                "npcGoodsToStores": 2.75,
+                "hubActive": true,
+                "hubTotalRevenue": 21
+              }
+            },
+            "noQ1Store_connected": {
+              "profitP": 297,
+              "preFeeRevenue": 322,
+              "postFeeRevenue": 362,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 67
+              },
+              "q1": {
+                "hasStore": false,
+                "storeProfitP": null,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 0,
+                "hubActive": true,
+                "hubTotalRevenue": 0
+              }
+            },
+            "pureConnectivityDeltaOnQ2FactoryProfit": 34,
+            "pureConnectivityDeltaOnQ1StoreProfit": 0,
+            "pureNeighborDemandDeltaGivenConnected": 34
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 1,
+          "endingI3Count": 75,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 2,
+          "industrialistWinRatePct": 22.22
+        }
+      },
+      {
+        "id": "i2_i3_labor_lower",
+        "description": "Single-factor: I laborNeed [2,4,7] -> [2,3,6]",
+        "deterministicMatrix": {
+          "configuredC2GoodsNeed": 4,
+          "upgradeCostI1toI2": 100,
+          "upgradeCostI2toI3": 150,
+          "i1Solo": {
+            "profitP": 178,
+            "preFeeRevenue": 161,
+            "postFeeRevenue": 208,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2Solo": {
+            "profitP": 305,
+            "preFeeRevenue": 310,
+            "postFeeRevenue": 370,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3Solo": {
+            "profitP": 382,
+            "preFeeRevenue": 445,
+            "postFeeRevenue": 502,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 80,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2UpgradeProfitDelta": 127,
+          "i2PaybackYears": 0.79,
+          "i3UpgradeProfitDelta": 77,
+          "i3PaybackYears": 1.95,
+          "i2With1CompetingI1": {
+            "profitP": 264,
+            "preFeeRevenue": 289,
+            "postFeeRevenue": 329,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 88.9,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i2With2CompetingI1": {
+            "profitP": 213,
+            "preFeeRevenue": 248,
+            "postFeeRevenue": 278,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 66.7,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI1": {
+            "profitP": 313,
+            "preFeeRevenue": 389,
+            "postFeeRevenue": 433,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 61.5,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "i3With1CompetingI2": {
+            "profitP": 270,
+            "preFeeRevenue": 354,
+            "postFeeRevenue": 390,
+            "q2": {
+              "laborFactorPct": 100,
+              "sellThroughPct": 50,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I3": {
+            "profitP": 270,
+            "preFeeRevenue": 337,
+            "postFeeRevenue": 390,
+            "q2": {
+              "laborFactorPct": 66.7,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "laborScarce_NoR_I2I2": {
+            "profitP": 171,
+            "preFeeRevenue": 207,
+            "postFeeRevenue": 236,
+            "q2": {
+              "laborFactorPct": 66.7,
+              "sellThroughPct": 100,
+              "goodsFactorPct": 100,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            },
+            "q1": {
+              "hasStore": false,
+              "storeProfitP": null,
+              "laborFactorPct": 100,
+              "goodsFactorPct": 100,
+              "goodsImported": 0,
+              "npcGoodsToStores": 0,
+              "hubActive": false,
+              "hubTotalRevenue": 0
+            }
+          },
+          "neighborIsolatedFactorial": {
+            "q1Store_disconnected": {
+              "profitP": 264,
+              "preFeeRevenue": 289,
+              "postFeeRevenue": 329,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 4,
+                "hubActive": false,
+                "hubTotalRevenue": 0
+              }
+            },
+            "q1Store_connected": {
+              "profitP": 296,
+              "preFeeRevenue": 310,
+              "postFeeRevenue": 361,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 100,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 69
+              },
+              "q1": {
+                "hasStore": true,
+                "storeProfitP": 227,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 1.25,
+                "npcGoodsToStores": 2.75,
+                "hubActive": true,
+                "hubTotalRevenue": 21
+              }
+            },
+            "noQ1Store_connected": {
+              "profitP": 264,
+              "preFeeRevenue": 289,
+              "postFeeRevenue": 329,
+              "q2": {
+                "laborFactorPct": 100,
+                "sellThroughPct": 88.9,
+                "goodsFactorPct": 100,
+                "hubActive": true,
+                "hubTotalRevenue": 66
+              },
+              "q1": {
+                "hasStore": false,
+                "storeProfitP": null,
+                "laborFactorPct": 100,
+                "goodsFactorPct": 100,
+                "goodsImported": 0,
+                "npcGoodsToStores": 0,
+                "hubActive": true,
+                "hubTotalRevenue": 0
+              }
+            },
+            "pureConnectivityDeltaOnQ2FactoryProfit": 32,
+            "pureConnectivityDeltaOnQ1StoreProfit": 0,
+            "pureNeighborDemandDeltaGivenConnected": 32
+          }
+        },
+        "liveGameSample12": {
+          "endingI1Count": 0,
+          "endingI2Count": 1,
+          "endingI3Count": 80,
+          "i2PlusShareOfFactoriesPct": 100,
+          "industrialistAppearances": 9,
+          "industrialistWins": 2,
+          "industrialistWinRatePct": 22.22
+        }
+      }
+    ],
+    "heat60to64InsuranceCases": {
+      "passiveBaseline": [
+        {
+          "scenario": "passive",
+          "openingHeat": 60,
+          "openingBankDebtSum": 0,
+          "premiumPaid": 160,
+          "constructionSpendB": 0,
+          "netVoluntaryDebtL": 0,
+          "acceptedLoansY1": 0,
+          "rejectedLoansY1": [],
+          "rawHeatY1": 52,
+          "y1ClosingHeat": 52,
+          "y1RecessionTriggered": false,
+          "acceptedLoansY2": 0,
+          "rejectedLoansY2Count": 0,
+          "rejectedLoansY2Codes": [],
+          "y2ClosingHeat": 44,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netInsuranceCash": -160,
+          "roiPct": -100
+        },
+        {
+          "scenario": "passive",
+          "openingHeat": 62,
+          "openingBankDebtSum": 0,
+          "premiumPaid": 160,
+          "constructionSpendB": 0,
+          "netVoluntaryDebtL": 0,
+          "acceptedLoansY1": 0,
+          "rejectedLoansY1": [],
+          "rawHeatY1": 54,
+          "y1ClosingHeat": 54,
+          "y1RecessionTriggered": false,
+          "acceptedLoansY2": 0,
+          "rejectedLoansY2Count": 0,
+          "rejectedLoansY2Codes": [],
+          "y2ClosingHeat": 46,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netInsuranceCash": -160,
+          "roiPct": -100
+        },
+        {
+          "scenario": "passive",
+          "openingHeat": 64,
+          "openingBankDebtSum": 0,
+          "premiumPaid": 160,
+          "constructionSpendB": 0,
+          "netVoluntaryDebtL": 0,
+          "acceptedLoansY1": 0,
+          "rejectedLoansY1": [],
+          "rawHeatY1": 56,
+          "y1ClosingHeat": 56,
+          "y1RecessionTriggered": false,
+          "acceptedLoansY2": 0,
+          "rejectedLoansY2Count": 0,
+          "rejectedLoansY2Codes": [],
+          "y2ClosingHeat": 48,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netInsuranceCash": -160,
+          "roiPct": -100
+        },
+        {
+          "scenario": "passive",
+          "openingHeat": 65,
+          "openingBankDebtSum": 0,
+          "premiumPaid": 240,
+          "constructionSpendB": 0,
+          "netVoluntaryDebtL": 0,
+          "acceptedLoansY1": 0,
+          "rejectedLoansY1": [],
+          "rawHeatY1": 57,
+          "y1ClosingHeat": 57,
+          "y1RecessionTriggered": false,
+          "acceptedLoansY2": 0,
+          "rejectedLoansY2Count": 0,
+          "rejectedLoansY2Codes": [],
+          "y2ClosingHeat": 49,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netInsuranceCash": -240,
+          "roiPct": -100
+        }
+      ],
+      "highDebtStressL3600": [
+        {
+          "scenario": "stress_L3600",
+          "openingHeat": 60,
+          "openingBankDebtSum": 0,
+          "premiumPaid": 160,
+          "constructionSpendB": 0,
+          "netVoluntaryDebtL": 3600,
+          "acceptedLoansY1": 4,
+          "rejectedLoansY1": [],
+          "rawHeatY1": 85,
+          "y1ClosingHeat": 85,
+          "y1RecessionTriggered": false,
+          "acceptedLoansY2": 0,
+          "rejectedLoansY2Count": 4,
+          "rejectedLoansY2Codes": [
+            "EXCEEDS_CREDIT_LIMIT"
+          ],
+          "y2ClosingHeat": 77,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netInsuranceCash": -160,
+          "roiPct": -100
+        },
+        {
+          "scenario": "stress_L3600",
+          "openingHeat": 62,
+          "openingBankDebtSum": 0,
+          "premiumPaid": 160,
+          "constructionSpendB": 0,
+          "netVoluntaryDebtL": 3600,
+          "acceptedLoansY1": 4,
+          "rejectedLoansY1": [],
+          "rawHeatY1": 87,
+          "y1ClosingHeat": 87,
+          "y1RecessionTriggered": false,
+          "acceptedLoansY2": 0,
+          "rejectedLoansY2Count": 4,
+          "rejectedLoansY2Codes": [
+            "EXCEEDS_CREDIT_LIMIT"
+          ],
+          "y2ClosingHeat": 79,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netInsuranceCash": -160,
+          "roiPct": -100
+        },
+        {
+          "scenario": "stress_L3600",
+          "openingHeat": 64,
+          "openingBankDebtSum": 0,
+          "premiumPaid": 160,
+          "constructionSpendB": 0,
+          "netVoluntaryDebtL": 3600,
+          "acceptedLoansY1": 4,
+          "rejectedLoansY1": [],
+          "rawHeatY1": 89,
+          "y1ClosingHeat": 89,
+          "y1RecessionTriggered": false,
+          "acceptedLoansY2": 0,
+          "rejectedLoansY2Count": 4,
+          "rejectedLoansY2Codes": [
+            "EXCEEDS_CREDIT_LIMIT"
+          ],
+          "y2ClosingHeat": 81,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "expired",
+          "netInsuranceCash": -160,
+          "roiPct": -100
+        },
+        {
+          "scenario": "stress_L3600",
+          "openingHeat": 65,
+          "openingBankDebtSum": 0,
+          "premiumPaid": 240,
+          "constructionSpendB": 0,
+          "netVoluntaryDebtL": 3600,
+          "acceptedLoansY1": 4,
+          "rejectedLoansY1": [],
+          "rawHeatY1": 90,
+          "y1ClosingHeat": 15,
+          "y1RecessionTriggered": true,
+          "acceptedLoansY2": 0,
+          "rejectedLoansY2Count": 0,
+          "rejectedLoansY2Codes": [],
+          "y2ClosingHeat": null,
+          "y2RecessionTriggered": false,
+          "policyFinalStatus": "paid",
+          "netInsuranceCash": 260,
+          "roiPct": 108.3
+        }
+      ],
+      "boundaryCrossoverH64Build300": {
+        "scenario": "stress_L3600_build300",
+        "openingHeat": 64,
+        "openingBankDebtSum": 0,
+        "premiumPaid": 160,
+        "constructionSpendB": 300,
+        "netVoluntaryDebtL": 3600,
+        "acceptedLoansY1": 4,
+        "rejectedLoansY1": [],
+        "rawHeatY1": 92,
+        "y1ClosingHeat": 15,
+        "y1RecessionTriggered": true,
+        "acceptedLoansY2": 0,
+        "rejectedLoansY2Count": 0,
+        "rejectedLoansY2Codes": [],
+        "y2ClosingHeat": null,
+        "y2RecessionTriggered": false,
+        "policyFinalStatus": "paid",
+        "netInsuranceCash": 340,
+        "roiPct": 212.5
+      },
+      "botInsuranceHeatThresholdsNote": "All six default bot profiles in sim/bots.ts enforce insuranceHeatMin > 64 (conservative: 66, adaptive: 70, merchant: 72, industrialist/credit_financier/civic_politician: 74). Zero empirical bot purchases in H60–64 therefore reflect bot threshold policy and cannot establish human demand or adverse-selection frequency.",
+      "botInsuranceHeatMinByStrategy": {
+        "conservative": 66,
+        "adaptive": 70,
+        "merchant": 72,
+        "industrialist": 74,
+        "credit_financier": 74,
+        "civic_politician": 74
+      },
+      "empirical72GameBaselineByHeatBucket": [
+        {
+          "bucket": "H<50 ($100)",
+          "count": 0,
+          "paidCount": 0,
+          "expiredCount": 0,
+          "cancelledCount": 0,
+          "paidRatePct": 0,
+          "totalNetCash": 0,
+          "meanNetCashPerPolicy": 0
+        },
+        {
+          "bucket": "H50-59 ($160)",
+          "count": 0,
+          "paidCount": 0,
+          "expiredCount": 0,
+          "cancelledCount": 0,
+          "paidRatePct": 0,
+          "totalNetCash": 0,
+          "meanNetCashPerPolicy": 0
+        },
+        {
+          "bucket": "H60-64 ($160)",
+          "count": 0,
+          "paidCount": 0,
+          "expiredCount": 0,
+          "cancelledCount": 0,
+          "paidRatePct": 0,
+          "totalNetCash": 0,
+          "meanNetCashPerPolicy": 0
+        },
+        {
+          "bucket": "H65-74 ($240)",
+          "count": 47,
+          "paidCount": 18,
+          "expiredCount": 26,
+          "cancelledCount": 0,
+          "paidRatePct": 38.3,
+          "totalNetCash": -1704,
+          "meanNetCashPerPolicy": -36.255
+        },
+        {
+          "bucket": "H75-84 ($340)",
+          "count": 466,
+          "paidCount": 272,
+          "expiredCount": 191,
+          "cancelledCount": 0,
+          "paidRatePct": 58.37,
+          "totalNetCash": -21624,
+          "meanNetCashPerPolicy": -46.403
+        }
+      ]
+    }
+  }
+}

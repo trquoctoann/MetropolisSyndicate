@@ -20,6 +20,80 @@ export const HEAT_CONSTANTS = Object.freeze({
 });
 
 /**
+ * Shared exact spend + net voluntary debt Heat points for non-recession years:
+ * floor(6 * max(0, totalSpendAndDebt) / (160 * playerCount)).
+ */
+export function computeSpendDebtHeatPoints(
+  totalSpendAndDebt: number,
+  playerCount: number,
+): number {
+  const safeSpend = Math.max(0, Math.trunc(totalSpendAndDebt));
+  const safePlayers = Math.max(1, Math.trunc(playerCount));
+  return toSafeNumber(
+    (BigInt(HEAT_CONSTANTS.spendDebtMult) * BigInt(safeSpend)) /
+      (BigInt(HEAT_CONSTANTS.spendDebtPerPlayerDiv) * BigInt(safePlayers)),
+    'spendDebtHeatDelta',
+  );
+}
+
+/**
+ * Shared threshold calculation for the smallest integer total qualifying spend S
+ * that reaches the next integer Heat point above currentPoints in non-recession years.
+ */
+export function computeNextSpendHeatThreshold(
+  totalSpendAndDebt: number,
+  playerCount: number,
+): {
+  readonly currentPoints: number;
+  readonly nextStepTotalSpend: number;
+  readonly additionalSpendNeeded: number;
+} {
+  const safeSpend = Math.max(0, Math.trunc(totalSpendAndDebt));
+  const safePlayers = Math.max(1, Math.trunc(playerCount));
+  const currentPoints = computeSpendDebtHeatPoints(safeSpend, safePlayers);
+  const heatDiv = BigInt(HEAT_CONSTANTS.spendDebtPerPlayerDiv) * BigInt(safePlayers);
+  const heatMult = BigInt(HEAT_CONSTANTS.spendDebtMult);
+  const nextStepTotalSpend = toSafeNumber(
+    (BigInt(currentPoints + 1) * heatDiv + heatMult - 1n) / heatMult,
+    'nextHeatStepTotalSpend',
+  );
+  return {
+    currentPoints,
+    nextStepTotalSpend,
+    additionalSpendNeeded: Math.max(0, nextStepTotalSpend - safeSpend),
+  };
+}
+
+/**
+ * Shared Recession recovery projection matching Step 10a exactly (GDD Section 5 & 9.10a).
+ */
+export function computeRecessionRecoveryProjection(
+  openingHeat: number,
+  qualifyingStimulus: boolean,
+): {
+  readonly baseGain: number;
+  readonly stimulusGain: number;
+  readonly totalGain: number;
+  readonly projectedHeat: number;
+  readonly exitsRecession: boolean;
+  readonly nextMacroState: MacroState;
+} {
+  const baseGain = HEAT_CONSTANTS.recessionAnnualRecovery;
+  const stimulusGain = qualifyingStimulus ? HEAT_CONSTANTS.recessionStimulusRecovery : 0;
+  const totalGain = baseGain + stimulusGain;
+  const projectedHeat = Math.min(HEAT_CONSTANTS.maxHeat, openingHeat + totalGain);
+  const exitsRecession = projectedHeat >= HEAT_CONSTANTS.recessionExitHeat;
+  return {
+    baseGain,
+    stimulusGain,
+    totalGain,
+    projectedHeat,
+    exitsRecession,
+    nextMacroState: deriveMacroState(projectedHeat, !exitsRecession),
+  };
+}
+
+/**
  * Exact Heat contribution from DesignUtil per GDD Section 5 (AC08, AC19, AC20):
  * floor(max(0, 140 * X - 91 * D) / (5 * D)) for positive D, and 0 for D = 0.
  * Scales X and D to a common denominator using exact bigint arithmetic so X/D = 24/35 yields 1.
@@ -112,28 +186,24 @@ export function computeNextHeatAndMacroState(
   input: HeatTransitionInput,
 ): HeatTransitionResult {
   if (input.wasRecession) {
-    const gain =
-      HEAT_CONSTANTS.recessionAnnualRecovery +
-      (input.qualifyingStimulusInRecession ? HEAT_CONSTANTS.recessionStimulusRecovery : 0);
-    const rawNextHeat = Math.min(HEAT_CONSTANTS.maxHeat, input.openingHeat + gain);
-    const exited = rawNextHeat >= HEAT_CONSTANTS.recessionExitHeat;
-    const nextIsRecession = !exited;
+    const rec = computeRecessionRecoveryProjection(
+      input.openingHeat,
+      input.qualifyingStimulusInRecession === true,
+    );
     return {
       spendDebtHeatDelta: 0,
       utilizationHeatDelta: 0,
-      rawNextHeat,
-      closingHeat: rawNextHeat,
+      rawNextHeat: rec.projectedHeat,
+      closingHeat: rec.projectedHeat,
       recessionTriggered: false,
-      nextIsRecession,
-      nextMacroState: deriveMacroState(rawNextHeat, nextIsRecession),
+      nextIsRecession: !rec.exitsRecession,
+      nextMacroState: rec.nextMacroState,
     };
   }
 
-  const spendDebtHeatDelta = toSafeNumber(
-    (BigInt(HEAT_CONSTANTS.spendDebtMult) *
-      BigInt(input.constructionSpendB + input.netVoluntaryDebtL)) /
-      (BigInt(HEAT_CONSTANTS.spendDebtPerPlayerDiv) * BigInt(input.playerCount)),
-    'spendDebtHeatDelta',
+  const spendDebtHeatDelta = computeSpendDebtHeatPoints(
+    input.constructionSpendB + input.netVoluntaryDebtL,
+    input.playerCount,
   );
   const utilizationHeatDelta = computeUtilizationHeat(
     rational(input.cityEconomicRevenue, 1),

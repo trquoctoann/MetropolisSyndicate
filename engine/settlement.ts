@@ -25,6 +25,12 @@ import { settleStep8P2PLoans } from './p2p.ts';
 import { closeActiveTerm, reconcileCityBudgetOnce } from './politics.ts';
 import { computeFinalScoring } from './scoring.ts';
 import {
+  getTenderFundingYear,
+  initializeMunicipalTendersAtFundingClose,
+  openNextYearMunicipalTenderPackages,
+} from './tenders.ts';
+import { isMunicipalTendersEnabled } from './config.ts';
+import {
   getAvailableUnpledgedShares,
   getOwnValue,
   getPlayerShares,
@@ -686,6 +692,23 @@ export function resolveYearEnd(
     });
     next = termClosed.state;
     entries.push(...termClosed.entries);
+  }
+
+  // Wave 10 optional municipal service tenders (disabled by default):
+  // - End of Year 9 (after Step 11 scheduled reconciliation): read reconciled public budget B once
+  //   and freeze Year 10 eligibility from Year 9 closing ownership.
+  // - End of Years 10 & 11: freeze next year's package eligibility from closing ownership.
+  if (isMunicipalTendersEnabled(config)) {
+    const fundingYear = getTenderFundingYear(config);
+    if (next.year === fundingYear) {
+      const funded = initializeMunicipalTendersAtFundingClose(next, config);
+      next = funded.state;
+      entries.push(...funded.entries);
+    } else if (next.year > fundingYear && next.year < config.years.totalYears) {
+      const opened = openNextYearMunicipalTenderPackages(next, next.year + 1, config);
+      next = opened.state;
+      entries.push(...opened.entries);
+    }
   }
 
   // Step 12: Decrement durations for players who did NOT enter Chapter 11 this year, and expire policies.

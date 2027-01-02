@@ -169,6 +169,7 @@ export interface GameConfig {
     readonly politicsEnabled: boolean;
     readonly insuranceEnabled: boolean;
     readonly eventsEnabled: boolean;
+    readonly municipalTendersEnabled?: boolean;
   };
   readonly players: {
     readonly minPlayers: number;
@@ -320,7 +321,8 @@ export interface EscrowHold {
     | 'construction_coinvest'
     | 'covert_action'
     | 'election_campaign'
-    | 'wager_stake';
+    | 'wager_stake'
+    | 'municipal_tender';
   readonly orderId: string;
   readonly year: number;
 }
@@ -808,6 +810,54 @@ export interface CovertOrder {
     | 'skipped_no_mayor';
 }
 
+export type MunicipalTenderPackageKey = 'city' | 'A' | 'B';
+
+export type MunicipalTenderProgramStatus =
+  | 'pending_funding'
+  | 'inactive_no_reconciliation'
+  | 'inactive_insufficient_budget'
+  | 'active';
+
+export interface MunicipalTenderPackage {
+  readonly year: number;
+  readonly key: MunicipalTenderPackageKey;
+  readonly districts: readonly DistrictId[];
+  readonly ceiling: number;
+  readonly eligiblePlayerIds: readonly PlayerId[];
+  readonly eligibleTilesByPlayer: Readonly<Record<PlayerId, readonly number[]>>;
+  readonly status: 'open' | 'awarded' | 'unfilled';
+  readonly winnerId: PlayerId | null;
+  readonly winningQuote: number | null;
+  readonly validBidCount: number;
+  readonly unusedReleased: number;
+}
+
+export interface MunicipalTenderBid {
+  readonly id: string;
+  readonly year: number;
+  readonly playerId: PlayerId;
+  readonly packageKey: MunicipalTenderPackageKey;
+  readonly quote: number;
+  readonly depositLocked: number;
+  readonly holdId: string;
+  readonly status: 'pending' | 'won' | 'lost';
+  readonly payoutReceived: number;
+  readonly netProfit: number;
+}
+
+export interface MunicipalTenderState {
+  readonly status: MunicipalTenderProgramStatus;
+  readonly fundedYear: number | null;
+  readonly reconciledBudgetBase: number | null;
+  readonly packagesPerYear: 0 | 1 | 2;
+  readonly ceiling: number;
+  readonly initialReserve: number;
+  readonly remainingReserve: number;
+  readonly packages: readonly MunicipalTenderPackage[];
+  readonly bids: readonly MunicipalTenderBid[];
+  readonly resolvedYears: readonly number[];
+}
+
 export interface AntitrustForcedLot {
   readonly id: string;
   readonly filedYear: number;
@@ -976,7 +1026,15 @@ export type LedgerEntryKind =
   | 'supply_contract_settled'
   | 'player_disconnected'
   | 'player_reconnected'
-  | 'adaptive_takeover_activated';
+  | 'adaptive_takeover_activated'
+  | 'municipal_tender_program_initialized'
+  | 'municipal_tender_reserve_funded'
+  | 'municipal_tender_packages_opened'
+  | 'municipal_tender_submitted'
+  | 'municipal_tender_awarded'
+  | 'municipal_tender_lost'
+  | 'municipal_tender_unfilled'
+  | 'municipal_tender_reserve_released';
 
 export interface MarketModifiers {
   readonly climateSummitActive?: boolean;
@@ -1278,6 +1336,7 @@ export interface GameState {
   readonly sealedBids: readonly SealedBidOrder[];
   readonly liquidationBids: readonly LiquidationBidOrder[];
   readonly constructionOrders: readonly ConstructionOrder[];
+  readonly municipalTenders?: MunicipalTenderState | null;
   readonly lastMarketReport: MarketSettlementReport | null;
   readonly lastYearEndAntitrust: AntitrustAssessment | null;
   readonly lastAnnualSettlement: AnnualSettlementReport | null;
@@ -1345,6 +1404,12 @@ export type GameCommand =
       readonly tileIndex: number;
       readonly lotId?: string;
       readonly bidAmount: number;
+    }
+  | {
+      readonly type: 'submit_municipal_tender';
+      readonly playerId: PlayerId;
+      readonly packageKey: MunicipalTenderPackageKey;
+      readonly quote: number;
     }
   | {
       readonly type: 'close_liquidation_auctions';

@@ -20,20 +20,32 @@ export const WAVE01_CONFIG_SCHEMA_VERSION = '1.0.0';
 export const SUPPORTED_CONFIG_SCHEMA_VERSION = '1.1.0';
 export const WAVE07_CONFIG_SCHEMA_VERSION = '1.2.0';
 export const WAVE08_CONFIG_SCHEMA_VERSION = '1.3.0';
+export const WAVE10_CONFIG_SCHEMA_VERSION = '1.4.0';
 
 export function usesWave07Year0Setup(config: Pick<GameConfig, 'schemaVersion'>): boolean {
   return (
     config.schemaVersion === WAVE07_CONFIG_SCHEMA_VERSION ||
-    config.schemaVersion === WAVE08_CONFIG_SCHEMA_VERSION
+    config.schemaVersion === WAVE08_CONFIG_SCHEMA_VERSION ||
+    config.schemaVersion === WAVE10_CONFIG_SCHEMA_VERSION
   );
+}
+
+/**
+ * Returns whether the optional Wave 10 experimental municipal service tenders pilot
+ * is explicitly enabled for this configuration (always false by default).
+ */
+export function isMunicipalTendersEnabled(
+  config: Pick<GameConfig, 'modules'>,
+): boolean {
+  return config.modules.municipalTendersEnabled === true;
 }
 
 /**
  * Resolves the effective CEO delegation succession mode for a bound GameConfig.
  * Project-owner-approved Wave 08 Option A (`auto_terminate`) is the default for
- * schemaVersion 1.3.0 (`buildWave08Config`), while previously accepted Wave 01–07
- * schemas (`1.0.0`, `1.1.0`, `1.2.0`) default to `preserve` unless explicitly overridden
- * via `rules.ceoDelegationOnOwnerChange`.
+ * schemaVersion 1.3.0+ (`buildWave08Config`, `buildWave10Config`), while previously
+ * accepted Wave 01–07 schemas (`1.0.0`, `1.1.0`, `1.2.0`) default to `preserve`
+ * unless explicitly overridden via `rules.ceoDelegationOnOwnerChange`.
  */
 export function getCeoDelegationSuccessionMode(
   config: Pick<GameConfig, 'schemaVersion' | 'rules'>,
@@ -41,7 +53,8 @@ export function getCeoDelegationSuccessionMode(
   if (config.rules.ceoDelegationOnOwnerChange !== undefined) {
     return config.rules.ceoDelegationOnOwnerChange;
   }
-  return config.schemaVersion === WAVE08_CONFIG_SCHEMA_VERSION
+  return config.schemaVersion === WAVE08_CONFIG_SCHEMA_VERSION ||
+    config.schemaVersion === WAVE10_CONFIG_SCHEMA_VERSION
     ? 'auto_terminate'
     : 'preserve';
 }
@@ -346,12 +359,26 @@ function validateWave01ConfigCore(
   };
 
   const modulesRaw = expectRecord(root.modules, 'modules');
+  const municipalTendersEnabled =
+    modulesRaw.municipalTendersEnabled !== undefined
+      ? expectBoolean(modulesRaw.municipalTendersEnabled, 'modules.municipalTendersEnabled')
+      : undefined;
+  if (municipalTendersEnabled === true && schemaVersion !== WAVE10_CONFIG_SCHEMA_VERSION) {
+    throw new ConfigValidationError(
+      `modules.municipalTendersEnabled=true requires schemaVersion "${WAVE10_CONFIG_SCHEMA_VERSION}", got "${schemaVersion}"`,
+    );
+  }
   const modules = {
     rolesEnabled: expectBoolean(modulesRaw.rolesEnabled, 'modules.rolesEnabled'),
     objectivesEnabled: expectBoolean(modulesRaw.objectivesEnabled, 'modules.objectivesEnabled'),
     politicsEnabled: expectBoolean(modulesRaw.politicsEnabled, 'modules.politicsEnabled'),
     insuranceEnabled: expectBoolean(modulesRaw.insuranceEnabled, 'modules.insuranceEnabled'),
     eventsEnabled: expectBoolean(modulesRaw.eventsEnabled, 'modules.eventsEnabled'),
+    ...(municipalTendersEnabled !== undefined
+      ? { municipalTendersEnabled }
+      : schemaVersion === WAVE10_CONFIG_SCHEMA_VERSION
+        ? { municipalTendersEnabled: false }
+        : {}),
   };
 
   const playersRaw = expectRecord(root.players, 'players');
@@ -643,6 +670,7 @@ export function validateConfig(raw: unknown): GameConfig {
     SUPPORTED_CONFIG_SCHEMA_VERSION,
     WAVE07_CONFIG_SCHEMA_VERSION,
     WAVE08_CONFIG_SCHEMA_VERSION,
+    WAVE10_CONFIG_SCHEMA_VERSION,
   ]);
 
   const macroRaw = expectRecord(root.macro, 'macro');
@@ -750,6 +778,34 @@ export function buildWave08Config(overrides?: {
     politicsEnabled: true,
     insuranceEnabled: true,
     eventsEnabled: true,
+    ...(overrides?.modules ?? {}),
+  };
+  return deepFreeze(validateConfig(raw));
+}
+
+/**
+ * Builds a validated Wave 10 GameConfig (schemaVersion "1.4.0") preserving all accepted
+ * GDD v2.2.1 parameters and Wave 08 Option A rules while exposing the optional experimental
+ * `modules.municipalTendersEnabled` flag (OFF by default).
+ */
+export function buildWave10Config(overrides?: {
+  readonly rules?: Partial<GameConfig['rules']>;
+  readonly modules?: Partial<GameConfig['modules']>;
+}): GameConfig {
+  const raw = JSON.parse(JSON.stringify(DEFAULT_CONFIG)) as Record<string, unknown>;
+  raw.schemaVersion = WAVE10_CONFIG_SCHEMA_VERSION;
+  raw.rules = {
+    ...DEFAULT_CONFIG.rules,
+    ceoDelegationOnOwnerChange: 'auto_terminate',
+    ...(overrides?.rules ?? {}),
+  };
+  raw.modules = {
+    rolesEnabled: true,
+    objectivesEnabled: true,
+    politicsEnabled: true,
+    insuranceEnabled: true,
+    eventsEnabled: true,
+    municipalTendersEnabled: false,
     ...(overrides?.modules ?? {}),
   };
   return deepFreeze(validateConfig(raw));

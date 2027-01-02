@@ -13,6 +13,7 @@ import {
   toSafeNumber,
 } from './math.ts';
 import { finalizePhase2PoliticsBeforeLock } from './politics.ts';
+import { resolveMunicipalTendersAtLock } from './tenders.ts';
 import {
   compareAuctionTieBreak,
   getOwnValue,
@@ -1335,6 +1336,7 @@ export function resolveLiquidationAuctions(
 export function resolveSealedAuction(
   state: GameState,
   providedConfig?: GameConfig,
+  internalOptions?: { readonly skipMunicipalTenders?: boolean },
 ): CommandResult {
   const bound = resolveBoundConfig(state, providedConfig);
   if (!bound.ok) {
@@ -1371,6 +1373,14 @@ export function resolveSealedAuction(
   const locked = lockPhase2BankingAndInsurance(next, config);
   next = locked.state;
   entries.push(...locked.entries);
+
+  // Wave 10 experimental municipal service tenders: resolve once at Phase 2 lock before market
+  // without reordering political closure, liquidation auctions, debt capture, or insurance checks.
+  if (!internalOptions?.skipMunicipalTenders) {
+    const tenderRes = resolveMunicipalTendersAtLock(next, config);
+    next = tenderRes.state;
+    entries.push(...tenderRes.entries);
+  }
 
   const bidMap = new Map<string, SealedBidOrder>(
     next.sealedBids.map((b) => [b.id, b]),

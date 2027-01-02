@@ -14,9 +14,11 @@
     "example:wave04": "node node/wave04-fullgame-example.ts",
     "example:wave07": "node node/wave07-full-example.ts",
     "example:wave08": "node node/wave08-option-a-example.ts",
+    "example:wave10": "node node/wave10-example.ts",
     "sim:wave05": "node node/wave05-simulator.ts",
+    "study:wave10": "node node/wave10-studies.ts",
     "web": "node node/web-server.ts",
-    "check:release": "npm run typecheck && npm run check:web && npm test && npm run example && npm run example:wave02 && npm run example:wave03 && npm run example:wave04 && npm run example:wave07 && npm run example:wave08 && node --test docs/reference/boundaries.reference.ts docs/reference/options.reference.ts"
+    "check:release": "npm run typecheck && npm run check:web && npm test && npm run example && npm run example:wave02 && npm run example:wave03 && npm run example:wave04 && npm run example:wave07 && npm run example:wave08 && npm run example:wave10 && node --test docs/reference/boundaries.reference.ts docs/reference/options.reference.ts"
   },
   "engines": {
     "node": ">=26.0.0"

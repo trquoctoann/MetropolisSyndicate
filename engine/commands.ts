@@ -80,6 +80,7 @@ import {
 } from './politics.ts';
 import { resolveYearEnd } from './settlement.ts';
 import { getOwnValue } from './shares.ts';
+import { submitMunicipalTender } from './tenders.ts';
 import {
   appendLedger,
   disconnectPlayer,
@@ -137,6 +138,7 @@ const PHASE2_ACTION_COMMAND_TYPES: ReadonlySet<GameCommand['type']> = new Set<Ga
   'approve_co_investment',
   'submit_sealed_bid',
   'submit_liquidation_bid',
+  'submit_municipal_tender',
   'close_liquidation_auctions',
   'submit_construction',
   'vote_demolish',
@@ -2076,6 +2078,49 @@ export function validateAndCloneCommand(
       };
     }
 
+    case 'submit_municipal_tender': {
+      const extra = findUnexpectedKey(raw, ['type', 'playerId', 'packageKey', 'quote']);
+      if (extra !== null) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `Unexpected field "${extra}" on ${type}` },
+        };
+      }
+      if (!isNonEmptyString(raw.playerId)) {
+        return {
+          ok: false,
+          error: { code: 'INVALID_COMMAND', message: `${type}.playerId must be a non-empty string` },
+        };
+      }
+      if (raw.packageKey !== 'city' && raw.packageKey !== 'A' && raw.packageKey !== 'B') {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_TENDER_PACKAGE',
+            message: `${type}.packageKey must be "city", "A", or "B"`,
+          },
+        };
+      }
+      if (!isSafeInt(raw.quote)) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_TENDER_QUOTE',
+            message: `${type}.quote must be a safe integer`,
+          },
+        };
+      }
+      return {
+        ok: true,
+        command: {
+          type,
+          playerId: raw.playerId,
+          packageKey: raw.packageKey,
+          quote: normInt(raw.quote),
+        },
+      };
+    }
+
     case 'close_liquidation_auctions':
     case 'resolve_election':
     case 'close_veto_window':
@@ -2354,6 +2399,8 @@ function executeCommandRaw(
       return submitSealedBid(state, command);
     case 'submit_liquidation_bid':
       return submitLiquidationBid(state, command);
+    case 'submit_municipal_tender':
+      return submitMunicipalTender(state, command);
     case 'close_liquidation_auctions':
       return resolveLiquidationAuctions(state);
     case 'submit_construction':

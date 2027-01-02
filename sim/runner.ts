@@ -32,6 +32,7 @@ import {
   type BatchSimulationOptions,
   type BatchSimulationReport,
   type BotStrategyId,
+  type BotTenderDecisionRecord,
   type ComebackStats,
   type Debt400PlayerYearSample,
   type Debt400Stats,
@@ -237,6 +238,7 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
   let antitrustQualifyingByDistrictPlayerYears = 0;
   const fileableQualifyingSlots: Array<{ readonly year: number; readonly playerId: PlayerId }> = [];
   const debtSamples: Debt400PlayerYearSample[] = [];
+  const tenderDecisions: BotTenderDecisionRecord[] = [];
 
   // Years 1..totalYears loop.
   const disconnectSchedule = options.disconnectSchedule ?? [];
@@ -363,8 +365,12 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
         publicState: negPub,
         privateState: buildPlayerPrivateState(state, pid),
         rng: rngByPlayer.get(pid)!,
+        ...(options.botBehaviorFlags ? { botBehaviorFlags: options.botBehaviorFlags } : {}),
       });
       rngByPlayer.set(pid, out.rng);
+      if (out.tenderDecision) {
+        tenderDecisions.push(out.tenderDecision);
+      }
       let publicStateChanged = false;
       for (const cmd of out.commands) {
         const ok = dispatch(cmd);
@@ -734,6 +740,7 @@ export function runSimulatedGame(options: RunSimulatedGameOptions): SimulatedGam
     antitrustLotsSoldToPlayers,
     antitrustLotsBoughtByBank,
     debtSamples,
+    tenderDecisions,
     replayVerified,
   };
 

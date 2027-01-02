@@ -249,6 +249,15 @@ function defaultCovertForm() {
   };
 }
 
+function defaultTenderForm() {
+  return {
+    packageKey: '',
+    quote: '',
+    initializedForKey: '',
+    userEditedQuote: false,
+  };
+}
+
 const appState = {
   setupSeatCount: 4,
   setupSeats: [
@@ -323,6 +332,9 @@ const appState = {
   electionForm: defaultElectionForm(),
   decreeForm: defaultDecreeForm(),
   covertForm: defaultCovertForm(),
+  tenderForm: defaultTenderForm(),
+  tenderSubmitting: false,
+  tenderSubmitSeq: 0,
 };
 
 function isBidSubmitting() {
@@ -378,6 +390,8 @@ function clearSubmissionLocks() {
   appState.constructionSubmitSeq += 1;
   appState.constructionSubmission = null;
   appState.buildSubmitting = false;
+  appState.tenderSubmitSeq += 1;
+  appState.tenderSubmitting = false;
 }
 
 /**
@@ -396,6 +410,7 @@ function resetPhaseTransientForms() {
   appState.electionForm = defaultElectionForm();
   appState.decreeForm = defaultDecreeForm();
   appState.covertForm = defaultCovertForm();
+  appState.tenderForm = defaultTenderForm();
 }
 
 /**
@@ -635,8 +650,10 @@ function clearPrivateDeskDom() {
     'viewer-private-strip',
     'selected-tile-card',
     'tile-actions-card',
+    'municipal-tenders-card',
     'liquidation-card',
     'autofund-card',
+    'negotiation-suggestion-panel',
     'direct-trade-panel',
     'conditional-contract-panel',
     'p2p-loan-panel',
@@ -1171,15 +1188,18 @@ function syncContractFieldToState(id, value, checked = false) {
   } else if (id === 'trade-role') {
     appState.tradeForm.role = value;
     retireDrawerPreviewIfAffected('propose_trade');
+    updateTradeInsuranceClarityLive();
   } else if (id === 'trade-tile') {
     const parsed = parseStrictInteger(value);
     appState.tradeForm.tileIndex = parsed.ok ? parsed.value : null;
     appState.tradeForm.tileCleared = !parsed.ok;
     retireDrawerPreviewIfAffected('propose_trade');
+    updateTradeInsuranceClarityLive();
   } else if (id === 'trade-shares') {
     const parsed = parseStrictInteger(value, { min: 1 });
     appState.tradeForm.shareAmount = parsed.ok ? parsed.value : value;
     retireDrawerPreviewIfAffected('propose_trade');
+    updateTradeInsuranceClarityLive();
   } else if (id === 'trade-price') {
     const parsed = parseStrictInteger(value, { min: 0 });
     appState.tradeForm.cashPrice = parsed.ok ? parsed.value : value;
@@ -1319,6 +1339,14 @@ function syncContractFieldToState(id, value, checked = false) {
     }
   } else if (id === 'bank-amount') {
     appState.bankForm.amount = value;
+    updateBankClarityLive();
+  } else if (id === 'tender-package') {
+    appState.tenderForm.packageKey = value;
+    updateTenderLivePreview();
+  } else if (id === 'tender-quote') {
+    appState.tenderForm.quote = value;
+    appState.tenderForm.userEditedQuote = true;
+    updateTenderLivePreview();
   } else if (id === 'input-primary-bid') {
     const tileIdx = appState.selectedTileIndex;
     const tile = appState.view?.publicState?.tiles?.[tileIdx];
@@ -1400,12 +1428,16 @@ function syncContractFieldToState(id, value, checked = false) {
     appState.electionForm.candidateId = value;
   } else if (id === 'election-spend') {
     appState.electionForm.campaignSpend = value;
+    updateElectionClarityLive();
   } else if (id === 'decree-kind') {
     appState.decreeForm.kind = value;
+    updateDecreeDraftClarityLive();
   } else if (id === 'decree-target') {
     appState.decreeForm.target = value;
+    updateDecreeDraftClarityLive();
   } else if (id === 'decree-amount') {
     appState.decreeForm.amount = value;
+    updateDecreeDraftClarityLive();
   } else if (id === 'covert-kind') {
     appState.covertForm.kind = value;
   } else if (id === 'covert-target') {
@@ -1953,6 +1985,12 @@ function renderActiveSessionsList(games = appState.activeSessionsCache) {
     listEl.innerHTML = `<p class="muted">${escapeHtml(L('lobbyNoSessions', null, 'No active games yet. Start a practice table or create a custom room.'))}</p>`;
     return;
   }
+  const prevSelectedByGameId = new Map();
+  for (const sel of listEl.querySelectorAll('.session-seat-select[data-game-id]')) {
+    if (sel.dataset.gameId && sel.value) {
+      prevSelectedByGameId.set(sel.dataset.gameId, sel.value);
+    }
+  }
   const trPhase = (ph) => globalThis.MetropolisI18n?.translateGamePhase?.(ph) ?? ph;
   listEl.innerHTML = games
     .map((g) => {
@@ -1971,11 +2009,14 @@ function renderActiveSessionsList(games = appState.activeSessionsCache) {
           openHumans.length > 0
             ? L('lobbyJoinOpenSeats', { n: openHumans.length }, `Join (${openHumans.length} open)`)
             : L('lobbyRoomFull', null, 'Room Full');
+        const tendersBadge = g.municipalTendersEnabled
+          ? ` <span class="mono-tag">${escapeHtml(L('lobbyTendersTag', null, 'Tenders Pilot'))}</span>`
+          : '';
         return `
       <div class="session-item">
         <div>
           <strong class="mono">${escapeHtml(roomLabel)}</strong>
-          <span class="mono-tag">${escapeHtml(g.gameId)}</span>
+          <span class="mono-tag">${escapeHtml(g.gameId)}</span>${tendersBadge}
           <div class="muted small">${escapeHtml(metaLine)}</div>
         </div>
         <div class="session-join-controls">
@@ -1990,16 +2031,20 @@ function renderActiveSessionsList(games = appState.activeSessionsCache) {
         g.phase !== 'game_over' && g.seats.some((s) => s.kind === 'human')
           ? g.seats.filter((s) => s.kind === 'human')
           : g.seats;
+      const prevChosen = prevSelectedByGameId.get(g.gameId);
       const seatOpts = selectableSeats
-        .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.id)})</option>`)
+        .map((s) => `<option value="${escapeHtml(s.id)}"${prevChosen === s.id ? ' selected' : ''}>${escapeHtml(s.name)} (${escapeHtml(s.id)})</option>`)
         .join('');
       const privBadge = g.hotseatPrivacy ? ` · ${L('lobbyPrivacyTag', null, 'Privacy shield')}` : '';
       const metaLine = `${L('lobbyHotseatMeta', { y: g.year, phase: phaseLbl, n: g.playerCount }, `Year ${g.year} · ${phaseLbl} · ${g.playerCount} players`)}${privBadge}`;
       const selectAria = L('lobbySelectSeatAria', null, 'Select human seat');
+      const tendersBadge = g.municipalTendersEnabled
+        ? ` <span class="mono-tag">${escapeHtml(L('lobbyTendersTag', null, 'Tenders Pilot'))}</span>`
+        : '';
       return `
       <div class="session-item">
         <div>
-          <strong class="mono">${escapeHtml(g.gameId)}</strong>
+          <strong class="mono">${escapeHtml(g.gameId)}</strong>${tendersBadge}
           <div class="muted small">${escapeHtml(metaLine)}</div>
         </div>
         <div class="session-join-controls">
@@ -2051,11 +2096,12 @@ async function createNewGameFromSetup() {
     document.getElementById('setup-ceo-succession')?.value === 'preserve'
       ? 'preserve'
       : 'auto_terminate';
+  const tendersEnabled = Boolean(document.getElementById('setup-tenders-enabled')?.checked);
   const payload = {
     seed: document.getElementById('setup-seed').value.trim() || 'wave08-playtest-01',
     seats,
     mode,
-    schemaVersion: '1.3.0',
+    schemaVersion: tendersEnabled ? '1.4.0' : '1.3.0',
     hotseatPrivacy:
       mode === 'multiplayer' ? false : document.getElementById('setup-hotseat-privacy').checked,
     rules: {
@@ -2070,6 +2116,7 @@ async function createNewGameFromSetup() {
       rolesEnabled: Boolean(document.getElementById('setup-roles-enabled')?.checked),
       objectivesEnabled: Boolean(document.getElementById('setup-objectives-enabled')?.checked),
       eventsEnabled: Boolean(document.getElementById('setup-events-enabled')?.checked),
+      ...(tendersEnabled ? { municipalTendersEnabled: true } : {}),
     },
   };
   appState.admissionInFlight = true;
@@ -2395,8 +2442,8 @@ function renderGameView() {
             ? '<span class="conn-badge conn-adaptive_takeover">AI</span>'
             : '';
       const roleShort =
-        pub.config.modules.rolesEnabled && seatPub?.role && ROLE_META[seatPub.role]
-          ? `<span class="muted small">· ${escapeHtml(ROLE_META[seatPub.role].name.split(' ')[0])}</span>`
+        pub.config.modules.rolesEnabled && seatPub?.role && getLocRoleMeta(seatPub.role)
+          ? `<span class="muted small">· ${escapeHtml(getLocRoleMeta(seatPub.role).name)}</span>`
           : '';
       const botLocked = hasHumans && pub.phase !== 'game_over' && s.kind === 'bot';
       const lockedInMultiplayer = isMultiplayer && !isActive;
@@ -2761,6 +2808,1051 @@ function renderBoardCenter() {
   }
 }
 
+function renderInvestmentComparisonHtml(ic) {
+  if (!ic || !ic.ok) return '';
+  const histText =
+    Array.isArray(ic.recentProfitHistory) && ic.recentProfitHistory.length > 0
+      ? ic.recentProfitHistory.map((v) => formatSignedMoney(v)).join(', ')
+      : L('w10NoProfitHistory', null, 'None yet');
+  const y1012Row =
+    ic.commitOption.conditionalCurrentYearVfinalDelta !== null &&
+    ic.commitOption.conditionalCurrentYearVfinalDelta !== undefined
+      ? `<tr>
+          <td>${escapeHtml(L('w10VfinalCondY1012', null, 'Cond. Y10–12 profit Vfinal Δ (0.40x)'))}</td>
+          <td class="mono">$0</td>
+          <td class="mono ${ic.commitOption.conditionalCurrentYearVfinalDelta >= 0 ? 'v-pos' : 'v-neg'}">${formatSignedMoney(ic.commitOption.conditionalCurrentYearVfinalDelta)}</td>
+        </tr>`
+      : '';
+  const combinedRow =
+    ic.commitOption.conditionalCombinedVfinalDelta !== null &&
+    ic.commitOption.conditionalCombinedVfinalDelta !== undefined
+      ? `<tr>
+          <td>${escapeHtml(L('w10VfinalCombinedY1012', null, 'Combined cond. Vfinal Δ (Book + Y10–12)'))}</td>
+          <td class="mono">$0</td>
+          <td class="mono ${ic.commitOption.conditionalCombinedVfinalDelta >= 0 ? 'v-pos' : 'v-neg'}">${formatSignedMoney(ic.commitOption.conditionalCombinedVfinalDelta)}</td>
+        </tr>`
+      : '';
+  const heatLineHtml = ic.heatImpact
+    ? (() => {
+        const hi = ic.heatImpact;
+        const txt = hi.isRecession
+          ? L(
+              'w10InvestHeatRecession',
+              {
+                open: hi.openingHeat,
+                proj: hi.recessionProjectedHeat ?? hi.openingHeat + 10,
+                bonus: hi.recessionEnactedStimulusBonus ? L('w10InvestHeatStimBonus', null, '; includes +10 stimulus bonus') : '',
+              },
+              `Recession: +0 spending Heat, 0 cooling (recovers ${hi.openingHeat} → ${hi.recessionProjectedHeat ?? hi.openingHeat + 10})`,
+            )
+          : L(
+              'w10InvestHeatNormal',
+              {
+                before: formatMoney(hi.ownSpendBefore),
+                after: formatMoney(hi.ownSpendAfter),
+                delta: hi.ownSpendHeatDelta >= 0 ? `+${hi.ownSpendHeatDelta}` : String(hi.ownSpendHeatDelta),
+                need: formatMoney(hi.additionalSpendForNextHeatStep ?? 0),
+              },
+              `Own spend ${formatMoney(hi.ownSpendBefore)} → ${formatMoney(hi.ownSpendAfter)} (+${hi.ownSpendHeatDelta} Heat; +${formatMoney(hi.additionalSpendForNextHeatStep ?? 0)} to next step; conditional on citywide L netting)`,
+            );
+        return `<div class="small muted" style="margin-top:6px"><strong>${escapeHtml(L('w10InvestHeatRow', null, 'Cond. Heat impact'))}:</strong> ${escapeHtml(txt)}</div>`;
+      })()
+    : '';
+  return `
+    <div class="w10-clarity-box" style="margin-top:8px">
+      <div class="w10-clarity-title">${escapeHtml(L('w10InvestCompareTitle', null, 'Build / Upgrade vs Keep Cash (Conditional Estimate)'))}</div>
+      <div class="small muted">${escapeHtml(L('w10YearsLeft', null, 'Years remaining (incl. current)'))}: <strong>${ic.yearsRemaining}</strong> · ${escapeHtml(L('w10ListBookChange', null, 'List-price Book (before → after)'))}: <strong>${formatMoney(ic.bookBefore)} → ${formatMoney(ic.bookAfter)} (${formatSignedMoney(ic.bookDelta)})</strong></div>
+      <div class="small muted">${escapeHtml(L('w10ProfitHistory', null, 'Actual profit history'))}: <strong>${escapeHtml(histText)}</strong></div>
+      <table class="w10-compare-table">
+        <thead>
+          <tr>
+            <th></th>
+            <th>${escapeHtml(L('w10KeepCashCol', null, 'Keep Cash'))}</th>
+            <th>${escapeHtml(L('w10CommitCol', null, 'Commit Now'))}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>${escapeHtml(L('w10ImmediateOutlay', null, 'Immediate outlay'))}</td>
+            <td class="mono">${formatMoney(0)}</td>
+            <td class="mono">${formatMoney(ic.commitOption.immediateOutlay)}</td>
+          </tr>
+          <tr>
+            <td>${escapeHtml(L('w10FreeHeldCash', null, 'Free / Held cash'))}</td>
+            <td class="mono">${formatMoney(ic.keepCash.freeCash)} / ${formatMoney(ic.keepCash.heldCash)}</td>
+            <td class="mono">${formatMoney(ic.commitOption.projectedFreeCash)} / ${formatMoney(ic.commitOption.projectedHeldCash)}</td>
+          </tr>
+          <tr>
+            <td>${escapeHtml(L('w10ApLeft', null, 'AP remaining'))}</td>
+            <td class="mono">${ic.keepCash.apRemaining}</td>
+            <td class="mono">${ic.commitOption.projectedApRemaining}</td>
+          </tr>
+          <tr>
+            <td>${escapeHtml(L('w10OpProfitDelta', null, 'Est. 1-yr operating Δ'))}</td>
+            <td class="mono">${formatMoney(0)}</td>
+            <td class="mono ${ic.commitOption.incrementalOperatingProfit >= 0 ? 'v-pos' : 'v-neg'}">${formatSignedMoney(ic.commitOption.incrementalOperatingProfit)}</td>
+          </tr>
+          <tr>
+            <td>${escapeHtml(L('w10SharesAfter', null, 'Your shares (before → after)'))}</td>
+            <td class="mono">${Number(ic.keepCash.shares).toLocaleString()} / ${Number(ic.keepCash.totalShares).toLocaleString()}</td>
+            <td class="mono">${Number(ic.commitOption.shares).toLocaleString()} / ${Number(ic.commitOption.totalShares).toLocaleString()}</td>
+          </tr>
+          <tr>
+            <td>${escapeHtml(L('w10VfinalBookDelta', null, 'Book-only Vfinal Δ (0.60x)'))}</td>
+            <td class="mono">${formatMoney(0)}</td>
+            <td class="mono ${ic.commitOption.tileVfinalBookOnlyDelta >= 0 ? 'v-pos' : 'v-neg'}">${formatSignedMoney(ic.commitOption.tileVfinalBookOnlyDelta)}</td>
+          </tr>
+          ${y1012Row}
+          ${combinedRow}
+          <tr>
+            <td>${escapeHtml(L('w10EstWealthTax', null, 'Est. wealth tax'))}</td>
+            <td class="mono">${formatMoney(ic.keepCash.estimatedWealthTax)}</td>
+            <td class="mono">${formatMoney(ic.commitOption.estimatedWealthTax)}</td>
+          </tr>
+        </tbody>
+      </table>
+      ${heatLineHtml}
+      <div class="w10-disclaimer">${escapeHtml(L('w10InvestDisclaimer', null, 'Conditional 1-year estimate from visible state; rival sealed orders excluded, future years are never fabricated, and final rank is never guaranteed.'))}</div>
+    </div>
+  `;
+}
+
+function renderSellerInsuranceWarningHtml(risk) {
+  if (!risk) return '';
+  let html = '';
+  const totalRefund = risk.totalRefundAtLock ?? 0;
+  const baselineRefund = risk.baselineRefundAtLock ?? 0;
+  const actionAddedRefund =
+    typeof risk.actionAddedRefundAtLock === 'number'
+      ? risk.actionAddedRefundAtLock
+      : Math.max(0, totalRefund - baselineRefund);
+  const triggerSource =
+    risk.triggerSource ??
+    (actionAddedRefund > 0
+      ? 'seller_trade'
+      : totalRefund > 0
+        ? 'already_pending_at_lock'
+        : 'post_step2_only');
+
+  if (Array.isArray(risk.policiesAtRisk) && risk.policiesAtRisk.length > 0 && totalRefund > 0) {
+    const newPols =
+      Array.isArray(risk.newlyCancelledPoliciesAtRisk) && risk.newlyCancelledPoliciesAtRisk.length > 0
+        ? risk.newlyCancelledPoliciesAtRisk
+        : risk.policiesAtRisk;
+    const allIds = risk.policiesAtRisk.map((p) => p.policyId || p.id).join(', ');
+    const newIds = newPols.map((p) => p.policyId || p.id).join(', ');
+
+    if (actionAddedRefund > 0 && triggerSource === 'seller_trade') {
+      const detailKey =
+        baselineRefund > 0 ? 'w10SellerInsRiskAdditionalDetail' : 'w10SellerInsRiskDetail';
+      const detailFallback =
+        baselineRefund > 0
+          ? `If completed before Phase 2 lock, exposure drops ${formatMoney(risk.currentExposureFloor)} → ${formatMoney(risk.projectedExposureFloor)} and capacity drops ${risk.currentCapacity} → ${risk.projectedCapacity}. ${newPols.length} additional policy(ies) (${newIds}) would cancel at lock for an 80% refund (${formatMoney(actionAddedRefund)}). Unsigned offers are not final. (Total projected lock refund including ${formatMoney(baselineRefund)} already pending: ${formatMoney(totalRefund)}.)`
+          : `If completed before Phase 2 lock, exposure drops ${formatMoney(risk.currentExposureFloor)} → ${formatMoney(risk.projectedExposureFloor)} and capacity drops ${risk.currentCapacity} → ${risk.projectedCapacity}. ${newPols.length} newest policy(ies) (${newIds}) would cancel at lock for an 80% refund (${formatMoney(actionAddedRefund)}). Unsigned offers are not final.`;
+      html += `
+        <div class="w10-warn-box" data-w10-seller-insurance-warn="1" style="margin-top:6px">
+          <strong>${escapeHtml(L('w10SellerInsRiskTitle', null, 'Conditional Seller Insurance Risk (Private)'))}:</strong>
+          ${escapeHtml(
+            L(
+              detailKey,
+              {
+                before: formatMoney(risk.currentExposureFloor),
+                after: formatMoney(risk.projectedExposureFloor),
+                capBefore: risk.currentCapacity,
+                capAfter: risk.projectedCapacity,
+                count: newPols.length,
+                ids: newIds,
+                refund: formatMoney(actionAddedRefund),
+                base: formatMoney(baselineRefund),
+                total: formatMoney(totalRefund),
+              },
+              detailFallback,
+            ),
+          )}
+        </div>
+      `;
+    } else if (actionAddedRefund > 0) {
+      const detailKey =
+        baselineRefund > 0 ? 'w10LockInsRiskAdditionalDetail' : 'w10LockInsRiskDetail';
+      const detailFallback =
+        baselineRefund > 0
+          ? `Before Phase 2 lock, exposure drops ${formatMoney(risk.currentExposureFloor)} → ${formatMoney(risk.projectedExposureFloor)} and capacity drops ${risk.currentCapacity} → ${risk.projectedCapacity}. ${newPols.length} additional policy(ies) (${newIds}) would cancel at lock for an 80% refund (${formatMoney(actionAddedRefund)}). (Total projected lock refund including ${formatMoney(baselineRefund)} already pending: ${formatMoney(totalRefund)}.)`
+          : `Before Phase 2 lock, exposure drops ${formatMoney(risk.currentExposureFloor)} → ${formatMoney(risk.projectedExposureFloor)} and capacity drops ${risk.currentCapacity} → ${risk.projectedCapacity}. ${newPols.length} newest policy(ies) (${newIds}) would cancel at lock for an 80% refund (${formatMoney(actionAddedRefund)}).`;
+      html += `
+        <div class="w10-warn-box" data-w10-lock-insurance-warn="1" style="margin-top:6px">
+          <strong>${escapeHtml(L('w10LockInsRiskTitle', null, 'Conditional Phase 2 Lock Insurance Warning (Private)'))}:</strong>
+          ${escapeHtml(
+            L(
+              detailKey,
+              {
+                before: formatMoney(risk.currentExposureFloor),
+                after: formatMoney(risk.projectedExposureFloor),
+                capBefore: risk.currentCapacity,
+                capAfter: risk.projectedCapacity,
+                count: newPols.length,
+                ids: newIds,
+                refund: formatMoney(actionAddedRefund),
+                base: formatMoney(baselineRefund),
+                total: formatMoney(totalRefund),
+              },
+              detailFallback,
+            ),
+          )}
+        </div>
+      `;
+    } else {
+      // W10-R3a: Refund is already pending from the current submitted position (e.g., an earlier bank repayment);
+      // never describe this as a seller warning or a bogus 1 -> 1 capacity drop.
+      const expChanged = risk.currentExposureFloor !== risk.projectedExposureFloor;
+      const pendingKey = expChanged ? 'w10PendingLockInsDetailChangedExp' : 'w10PendingLockInsDetail';
+      const pendingFallback = expChanged
+        ? `Your current submitted position already puts exposure at ${formatMoney(risk.currentExposureFloor)} (projected ${formatMoney(risk.projectedExposureFloor)}, capacity stays ${risk.projectedCapacity} with ${risk.activePolicyCount ?? risk.policiesAtRisk.length} active policies), so ${risk.policiesAtRisk.length} newest policy(ies) (${allIds}) would cancel at Phase 2 lock for an 80% refund (${formatMoney(totalRefund)}) if unchanged. This previewed action adds $0 to that lock refund.`
+        : `Your current submitted position already puts exposure at ${formatMoney(risk.currentExposureFloor)} (capacity ${risk.projectedCapacity} with ${risk.activePolicyCount ?? risk.policiesAtRisk.length} active policies), so ${risk.policiesAtRisk.length} newest policy(ies) (${allIds}) would cancel at Phase 2 lock for an 80% refund (${formatMoney(totalRefund)}) if unchanged. This previewed action adds $0 to that lock refund.`;
+      html += `
+        <div class="w10-clarity-box" data-w10-pending-lock-insurance-info="1" style="margin-top:6px">
+          <strong>${escapeHtml(L('w10PendingLockInsTitle', null, 'Existing Phase 2 Lock Insurance Refund (Private)'))}:</strong>
+          ${escapeHtml(
+            L(
+              pendingKey,
+              {
+                curExp: formatMoney(risk.currentExposureFloor),
+                lockExp: formatMoney(risk.projectedExposureFloor),
+                lockCap: risk.projectedCapacity,
+                active: risk.activePolicyCount ?? risk.policiesAtRisk.length,
+                count: risk.policiesAtRisk.length,
+                ids: allIds,
+                refund: formatMoney(totalRefund),
+              },
+              pendingFallback,
+            ),
+          )}
+        </div>
+      `;
+    }
+  }
+  const post = risk.postConstructionExposureChange;
+  if (post && post.affectsCurrentYearLock === false) {
+    const tilesStr =
+      Array.isArray(post.demolishedTileIndices) && post.demolishedTileIndices.length > 0
+        ? post.demolishedTileIndices.map((idx) => `#${padTileIdx(idx)}`).join(', ')
+        : '';
+    if (totalRefund > 0) {
+      // W10-R3a: Current lock already projects a positive refund; clarify that Step 2 adds +$0 instead of claiming "$0 current refund".
+      html += `
+        <div class="w10-clarity-box" data-w10-post-step2-insurance-note="1" style="margin-top:6px">
+          <strong>${escapeHtml(L('w10PostStep2InsAddedZeroTitle', null, 'Post-Step-2 Exposure Note (Future Lock Only · Adds +$0)'))}:</strong>
+          ${escapeHtml(
+            L(
+              'w10PostStep2InsAddedZeroDetail',
+              {
+                tiles: tilesStr,
+                lockRefund: formatMoney(totalRefund),
+                lockExp: formatMoney(risk.projectedExposureFloor),
+                futureExp: formatMoney(post.postStep2ExposureFloor),
+                futureCap: post.postStep2Capacity,
+              },
+              `Construction/demolition (${tilesStr}) runs in Step 2 after this year’s Phase 2 insurance lock and adds +$0 to this year’s projected lock refund (${formatMoney(totalRefund)}). After Step 2 completes, future exposure drops from ${formatMoney(risk.projectedExposureFloor)} to ${formatMoney(post.postStep2ExposureFloor)} (future capacity ${post.postStep2Capacity}, checked at future Phase 2 locks).`,
+            ),
+          )}
+        </div>
+      `;
+    } else {
+      html += `
+        <div class="w10-clarity-box" data-w10-post-step2-insurance-note="1" style="margin-top:6px">
+          <strong>${escapeHtml(L('w10PostStep2InsTitle', null, 'Post-Step-2 Exposure Note (Future Lock Only · $0 Current Refund)'))}:</strong>
+          ${escapeHtml(
+            L(
+              'w10PostStep2InsDetail',
+              {
+                tiles: tilesStr,
+                lockExp: formatMoney(risk.projectedExposureFloor),
+                lockCap: risk.projectedCapacity,
+                futureExp: formatMoney(post.postStep2ExposureFloor),
+                futureCap: post.postStep2Capacity,
+              },
+              `Construction/demolition (${tilesStr}) runs in Step 2 after this year’s Phase 2 insurance lock, so current-lock exposure stays ${formatMoney(risk.projectedExposureFloor)} (capacity ${risk.projectedCapacity}) with $0 current refund. After Step 2 completes, future exposure drops to ${formatMoney(post.postStep2ExposureFloor)} (future capacity ${post.postStep2Capacity}, checked at future Phase 2 locks).`,
+            ),
+          )}
+        </div>
+      `;
+    }
+  }
+  return html;
+}
+
+function computeLocalSellerTradeInsuranceRisk(view, role, tileIndex, shareAmountRaw) {
+  const hi = view?.decisionClarity?.heatInsurance;
+  if (!hi || !hi.insuranceEnabled || role !== 'sell') return null;
+  const activePolicies = Array.isArray(hi.activePolicies) ? hi.activePolicies : [];
+  if (activePolicies.length === 0) return null;
+  const pub = view.publicState;
+  const tile = typeof tileIndex === 'number' ? pub.tiles[tileIndex] : null;
+  if (!tile || tile.kind !== 'buildable' || !tile.building) return null;
+  if (tile.building.type !== 'C' && tile.building.type !== 'I') return null;
+  const parsedShares = parseStrictInteger(shareAmountRaw, { min: 1 });
+  if (!parsedShares.ok) return null;
+  const ownShares = tile.shares[view.viewerId] ?? 0;
+  if (ownShares <= 0 || tile.totalShares <= 0) return null;
+
+  const sold = Math.min(ownShares, parsedShares.value);
+  const book = computeTileBook(tile, pub.config);
+  // Compute exact Rational reduction: sold * book / tile.totalShares
+  const curExpN = toBigInt(hi.currentExposure?.n ?? hi.currentExposureFloor ?? 0);
+  const curExpD = toBigInt(hi.currentExposure?.d ?? 1);
+  const safeD = curExpD > 0n ? curExpD : 1n;
+  const totSh = BigInt(tile.totalShares);
+  const reductionN = BigInt(Math.round(book)) * BigInt(sold);
+  const projExpNum = curExpN * totSh - reductionN * safeD;
+  const projExpDen = safeD * totSh;
+  const clampedNum = projExpNum > 0n ? projExpNum : 0n;
+  const projExpFloor = Number(clampedNum / projExpDen);
+  const projCap = Math.min(hi.maxPolicies ?? 3, Number(clampedNum / (1000n * projExpDen)));
+  const baselineExcess = Math.max(0, activePolicies.length - (hi.currentCapacity ?? 0));
+  const excess = Math.max(0, activePolicies.length - projCap);
+  if (excess <= 0) return null;
+  const atRisk = activePolicies.slice(0, excess).map((p) => ({
+    policyId: p.id,
+    refundAtLock: p.cancelRefund80,
+  }));
+  const newlyAtRisk = activePolicies.slice(baselineExcess, excess).map((p) => ({
+    policyId: p.id,
+    refundAtLock: p.cancelRefund80,
+  }));
+  const baselineRefundAtLock = activePolicies
+    .slice(0, baselineExcess)
+    .reduce((s, p) => s + p.cancelRefund80, 0);
+  const totalRefundAtLock = atRisk.reduce((s, p) => s + p.refundAtLock, 0);
+  const actionAddedRefundAtLock = Math.max(0, totalRefundAtLock - baselineRefundAtLock);
+  // On live trade edit, do not attribute an already-pending baseline cancellation to a sale that leaves capacity unchanged (W10-R3a).
+  if (actionAddedRefundAtLock <= 0) return null;
+  return {
+    isConditional: true,
+    currentExposureFloor: hi.currentExposureFloor,
+    projectedExposureFloor: projExpFloor,
+    currentCapacity: hi.currentCapacity,
+    projectedCapacity: projCap,
+    activePolicyCount: activePolicies.length,
+    policiesAtRisk: atRisk,
+    newlyCancelledPoliciesAtRisk: newlyAtRisk,
+    totalRefundAtLock,
+    baselineRefundAtLock,
+    actionAddedRefundAtLock,
+    triggerSource: 'seller_trade',
+    postConstructionExposureChange: null,
+  };
+}
+
+function updateTradeInsuranceClarityLive() {
+  const el = document.getElementById('trade-insurance-clarity-live');
+  if (!el || !appState.view) return;
+  const risk = computeLocalSellerTradeInsuranceRisk(
+    appState.view,
+    appState.tradeForm.role,
+    appState.tradeForm.tileIndex,
+    appState.tradeForm.shareAmount,
+  );
+  el.innerHTML = renderSellerInsuranceWarningHtml(risk);
+}
+
+function renderBankClarityHtml(view, amountRaw) {
+  const hi = view?.decisionClarity?.heatInsurance;
+  if (!hi) return '';
+  const priv = view.privateState;
+  const parsed = parseStrictInteger(amountRaw, { min: 1 });
+  const amt = parsed.ok ? parsed.value : 0;
+
+  const ciN = toBigInt(hi.currentCIHoldingsBook?.n ?? hi.currentCIHoldingsBookFloor ?? 0);
+  const ciD = toBigInt(hi.currentCIHoldingsBook?.d ?? 1);
+  const safeD = ciD > 0n ? ciD : 1n;
+
+  const curDebt = priv.bankDebt;
+  const curExpFloor = hi.currentExposureFloor;
+  const curCap = hi.currentCapacity;
+  const activePolicies = Array.isArray(hi.activePolicies) ? hi.activePolicies : [];
+
+  // Pre-commitment warning for repaying `amt` (if viewer holds debt & insurance).
+  let repayWarnHtml = '';
+  if (hi.insuranceEnabled && curDebt > 0 && amt > 0) {
+    const repayAmt = Math.min(curDebt, amt);
+    const projDebt = curDebt - repayAmt;
+    const projExpNum = BigInt(projDebt) * safeD + ciN;
+    const projExpFloor = Number(projExpNum / safeD);
+    const projCap = Math.min(hi.maxPolicies ?? 3, Number(projExpNum / (1000n * safeD)));
+    const baselineExcess = Math.max(0, activePolicies.length - curCap);
+    const excess = Math.max(0, activePolicies.length - projCap);
+    const addedExcess = Math.max(0, excess - baselineExcess);
+    if (addedExcess > 0 && baselineExcess === 0) {
+      const atRisk = activePolicies.slice(0, excess);
+      const refund = atRisk.reduce((s, p) => s + p.cancelRefund80, 0);
+      repayWarnHtml = `<div class="w10-warn-box">${escapeHtml(
+        L(
+          'w10InsRiskWarn',
+          {
+            before: formatMoney(curExpFloor),
+            after: formatMoney(projExpFloor),
+            capBefore: curCap,
+            capAfter: projCap,
+            count: excess,
+            ids: atRisk.map((p) => p.id).join(', '),
+            refund: formatMoney(refund),
+          },
+          `Warning: this reduces exposure from ${formatMoney(curExpFloor)} to ${formatMoney(projExpFloor)} and capacity from ${curCap} to ${projCap}. The ${excess} newest policy(ies) (${atRisk.map((p) => p.id).join(', ')}) will be cancelled at Phase 2 lock for an 80% refund (${formatMoney(refund)}).`,
+        ),
+      )}</div>`;
+    } else if (addedExcess > 0 && baselineExcess > 0) {
+      const basePols = activePolicies.slice(0, baselineExcess);
+      const newPols = activePolicies.slice(baselineExcess, excess);
+      const baseRefund = basePols.reduce((s, p) => s + p.cancelRefund80, 0);
+      const addedRefund = newPols.reduce((s, p) => s + p.cancelRefund80, 0);
+      const totalRefund = baseRefund + addedRefund;
+      repayWarnHtml = `<div class="w10-warn-box">${escapeHtml(
+        L(
+          'w10InsRiskWarnAdditional',
+          {
+            before: formatMoney(curExpFloor),
+            after: formatMoney(projExpFloor),
+            capBefore: curCap,
+            capAfter: projCap,
+            count: addedExcess,
+            ids: newPols.map((p) => p.id).join(', '),
+            refund: formatMoney(addedRefund),
+            base: formatMoney(baseRefund),
+            total: formatMoney(totalRefund),
+          },
+          `Warning: this lowers exposure from ${formatMoney(curExpFloor)} to ${formatMoney(projExpFloor)} and capacity from ${curCap} to ${projCap}. ${addedExcess} additional policy(ies) (${newPols.map((p) => p.id).join(', ')}) will cancel at Phase 2 lock for ${formatMoney(addedRefund)} (total lock refund ${formatMoney(totalRefund)}, including ${formatMoney(baseRefund)} already pending).`,
+        ),
+      )}</div>`;
+    } else if (excess > 0 && addedExcess === 0) {
+      // W10-R3a: Current submitted position already exceeds capacity; do not claim capacity drops 1 -> 1.
+      const basePols = activePolicies.slice(0, baselineExcess);
+      const baseRefund = basePols.reduce((s, p) => s + p.cancelRefund80, 0);
+      repayWarnHtml = `<div class="w10-clarity-box" style="margin-top:4px">${escapeHtml(
+        L(
+          'w10InsAlreadyPendingInfo',
+          {
+            before: formatMoney(curExpFloor),
+            after: formatMoney(projExpFloor),
+            capAfter: projCap,
+            active: activePolicies.length,
+            count: baselineExcess,
+            ids: basePols.map((p) => p.id).join(', '),
+            refund: formatMoney(baseRefund),
+          },
+          `Current position already has ${baselineExcess} policy(ies) (${basePols.map((p) => p.id).join(', ')}) projected to cancel at Phase 2 lock for ${formatMoney(baseRefund)} (capacity ${projCap} with ${activePolicies.length} active policies). This repayment lowers exposure ${formatMoney(curExpFloor)} → ${formatMoney(projExpFloor)}, keeps capacity at ${projCap}, and adds $0 to that refund.`,
+        ),
+      )}</div>`;
+    } else if (activePolicies.length > 0) {
+      repayWarnHtml = `<div class="w10-ok-box">${escapeHtml(
+        L(
+          'w10InsNoRisk',
+          { after: formatMoney(projExpFloor), capAfter: projCap },
+          `Projected exposure ${formatMoney(projExpFloor)} keeps capacity at ${projCap} — no active insurance policy is at cancellation risk.`,
+        ),
+      )}</div>`;
+    }
+  }
+
+  // W10-R1c: Recession branch matches engine/heat.ts — zero spending Heat, zero cooling, recovery +10 (+10 stimulus if >= $500).
+  if (hi.isRecession) {
+    const projHeat = hi.recessionProjectedHeatWithEnacted ?? Math.min(100, hi.openingHeat + 10);
+    const gain = Math.max(0, projHeat - hi.openingHeat);
+    const stimNote = hi.pendingQualifyingStimulus
+      ? L(
+          'w10HeatRecessionStimPending',
+          { proj: hi.recessionProjectedHeatWithPending ?? Math.min(100, hi.openingHeat + 20) },
+          `Pending stimulus >= $500 would add +10 recovery (projected Heat ${hi.recessionProjectedHeatWithPending ?? Math.min(100, hi.openingHeat + 20)}).`,
+        )
+      : hi.enactedQualifyingStimulus
+        ? L('w10InvestHeatStimBonus', null, 'Includes +10 qualifying stimulus recovery bonus.')
+        : L('w10HeatRecessionStimNone', null, 'No stimulus >= $500 active — recovery stays at base +10.');
+    const repayLine =
+      curDebt > 0 && amt > 0
+        ? `<div class="small" style="margin-top:3px">${escapeHtml(
+            L(
+              'w10HeatRecessionRepayInfo',
+              {
+                amt: formatMoney(Math.min(curDebt, amt)),
+                before: formatMoney(curDebt),
+                after: formatMoney(Math.max(0, curDebt - amt)),
+              },
+              `Repaying ${formatMoney(Math.min(curDebt, amt))} lowers bank debt ${formatMoney(curDebt)} → ${formatMoney(Math.max(0, curDebt - amt))} (0 Heat change in Recession).`,
+            ),
+          )}</div>`
+        : '';
+
+    return `
+      <div class="w10-clarity-box" style="margin-top:8px">
+        <div class="w10-clarity-title">${escapeHtml(L('w10HeatInsTitle', null, 'Pre-Commitment Heat & Insurance Check'))}</div>
+        <div class="small">${escapeHtml(
+          L(
+            'w10HeatRecessionLine',
+            { open: hi.openingHeat, proj: projHeat, gain },
+            `Recession recovery: opening Heat ${hi.openingHeat} → ${projHeat} (+${gain} recovery; exits at 35). Spending Heat: 0 · Cooling: 0 · Bank borrowing blocked; repayment legal.`,
+          ),
+        )}</div>
+        <div class="small muted" style="margin-top:3px">${escapeHtml(stimNote)}</div>
+        ${repayLine}
+        ${repayWarnHtml}
+      </div>
+    `;
+  }
+
+  // Normal branch (Recovery / Boom / Overheating): separate baseline, borrowing, and repayment clearly.
+  const div = BigInt(160 * Math.max(1, hi.playerCount ?? 4));
+  const calcSpendPts = (s) => Number((6n * BigInt(Math.max(0, s))) / div);
+  const calcNeedNext = (s, pts) => Math.max(0, Number((BigInt(pts + 1) * div + 5n) / 6n) - Math.max(0, s));
+
+  const baseSpend = hi.ownQualifyingSpend ?? 0;
+  const basePts = hi.ownSpendHeatPoints ?? calcSpendPts(baseSpend);
+  const baseNeed = hi.additionalSpendForNextHeatStep ?? calcNeedNext(baseSpend, basePts);
+
+  let actionLines = '';
+  if (amt > 0) {
+    const borrowDebt = curDebt + amt;
+    const borrowSpend = (hi.ownPendingBuildSpend ?? 0) + Math.max(0, borrowDebt - (hi.ownOpeningBankDebt ?? 0));
+    const borrowPts = calcSpendPts(borrowSpend);
+    const borrowNeed = calcNeedNext(borrowSpend, borrowPts);
+    actionLines += `<div class="small" style="margin-top:3px">${escapeHtml(
+      L(
+        'w10HeatBorrowLine',
+        {
+          amt: formatMoney(amt),
+          spend: formatMoney(borrowSpend),
+          pts: borrowPts,
+          need: formatMoney(borrowNeed),
+        },
+        `If borrowing ${formatMoney(amt)}: own build/debt ${formatMoney(borrowSpend)} (+${borrowPts} Heat, +${formatMoney(borrowNeed)} to next step; conditional on citywide L netting).`,
+      ),
+    )}</div>`;
+
+    if (curDebt > 0) {
+      const repayAmt = Math.min(curDebt, amt);
+      const repayDebt = curDebt - repayAmt;
+      const repaySpend = (hi.ownPendingBuildSpend ?? 0) + Math.max(0, repayDebt - (hi.ownOpeningBankDebt ?? 0));
+      const repayPts = calcSpendPts(repaySpend);
+      actionLines += `<div class="small muted" style="margin-top:3px">${escapeHtml(
+        L(
+          'w10HeatRepayLine',
+          {
+            amt: formatMoney(repayAmt),
+            before: formatMoney(curDebt),
+            after: formatMoney(repayDebt),
+            spend: formatMoney(repaySpend),
+            pts: repayPts,
+          },
+          `If repaying ${formatMoney(repayAmt)}: bank debt ${formatMoney(curDebt)} → ${formatMoney(repayDebt)}; own qualifying spend ${formatMoney(repaySpend)} (+${repayPts} Heat; citywide L netted across all players before clamping at 0).`,
+        ),
+      )}</div>`;
+    }
+  }
+
+  return `
+    <div class="w10-clarity-box" style="margin-top:8px">
+      <div class="w10-clarity-title">${escapeHtml(L('w10HeatInsTitle', null, 'Pre-Commitment Heat & Insurance Check'))}</div>
+      <div class="small muted">${escapeHtml(
+        L(
+          'w10HeatStepLine',
+          {
+            spend: formatMoney(baseSpend),
+            pts: basePts,
+            need: formatMoney(baseNeed),
+            cool: hi.baseCooling ?? 8,
+          },
+          `Conditional own spend/debt: ${formatMoney(baseSpend)} (+${basePts} Heat) · +${formatMoney(baseNeed)} more reaches next Heat step · Cooling: -${hi.baseCooling ?? 8} · Recession at 90 (resets to 15) · Subject to citywide net voluntary debt L`,
+        ),
+      )}</div>
+      ${actionLines}
+      ${repayWarnHtml}
+    </div>
+  `;
+}
+
+function updateBankClarityLive() {
+  const el = document.getElementById('bank-clarity-live');
+  if (!el || !appState.view) return;
+  el.innerHTML = renderBankClarityHtml(appState.view, appState.bankForm.amount);
+}
+
+function renderElectionClarityHtml(view, spendRaw) {
+  const pol = view?.decisionClarity?.politics;
+  if (!pol) return '';
+  const el = pol.election;
+  const priv = view.privateState;
+  const parsed = parseStrictInteger(spendRaw, { allowEmpty: true, emptyDefault: 0, min: 0 });
+  const spend = parsed.ok ? parsed.value : 0;
+  const campVotes = spend > 0 ? Math.floor(Math.sqrt(Math.floor(spend / 100))) : 0;
+  const totalVotes =
+    el.baseVotes + el.parkVotes + el.underdogVotes + el.roleVotes + el.restructuringVotes + campVotes;
+  const tierMin = campVotes * campVotes * 100;
+  const excess = spend - tierMin;
+  const nextVotes = campVotes + 1;
+  const nextSpend = nextVotes * nextVotes * 100;
+  const reachStr =
+    nextSpend <= priv.freeCash
+      ? L('w10PolTierReachable', null, ', within free cash')
+      : L('w10PolTierUnreachable', null, ', exceeds free cash');
+
+  return `
+    <div class="w10-clarity-box" style="margin-top:6px">
+      <div class="w10-clarity-title">${escapeHtml(L('w10PolVotesTitle', null, 'Your Vote Breakdown'))}</div>
+      <div class="small">${escapeHtml(
+        L(
+          'w10PolVotesLine',
+          {
+            base: el.baseVotes,
+            park: el.parkVotes,
+            underdog: el.underdogVotes,
+            role: el.roleVotes,
+            restruct: el.restructuringVotes,
+            camp: campVotes,
+            total: totalVotes,
+          },
+          `Base ${el.baseVotes} + Parks ${el.parkVotes} + Underdog ${el.underdogVotes} + Role ${el.roleVotes} + Restructuring ${el.restructuringVotes} + Campaign ${campVotes} = ${totalVotes} votes`,
+        ),
+      )}</div>
+      <div class="small muted" style="margin-top:3px">${escapeHtml(
+        L(
+          'w10PolTierInfo',
+          {
+            spend: formatMoney(spend),
+            votes: campVotes,
+            min: formatMoney(tierMin),
+            nextVotes,
+            nextSpend: formatMoney(nextSpend),
+            reach: reachStr,
+          },
+          `Custom spend ${formatMoney(spend)} buys ${campVotes} campaign vote(s) (tier min ${formatMoney(tierMin)}; next tier +${nextVotes} needs ${formatMoney(nextSpend)}${reachStr}). Full ${formatMoney(spend)} goes to city budget.`,
+        ),
+      )}</div>
+      ${
+        excess > 0
+          ? `<div class="w10-warn-box">${escapeHtml(
+              L(
+                'w10PolTierExcessWarn',
+                { excess: formatMoney(excess), min: formatMoney(tierMin), spend: formatMoney(spend) },
+                `Note: ${formatMoney(excess)} above the ${formatMoney(tierMin)} minimum adds 0 extra votes, while the full ${formatMoney(spend)} still transfers to city budget.`,
+              ),
+            )}</div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+function updateElectionClarityLive() {
+  const el = document.getElementById('election-clarity-live');
+  if (!el || !appState.view) return;
+  el.innerHTML = renderElectionClarityHtml(appState.view, appState.electionForm.campaignSpend);
+}
+
+function renderPublicDecreeTermsHtml(view, rawDecree, clarityItem) {
+  const pub = view.publicState;
+  const dc = view.decisionClarity?.politics?.decrees;
+  const dec = rawDecree?.decree || {};
+  const kind = clarityItem?.kind ?? dec.kind;
+  const nSeats = clarityItem?.playerCount ?? Math.max(1, pub.playerOrder.length);
+  if (kind === 'stimulus') {
+    const req = clarityItem?.requestedAmount ?? dec.amount ?? 0;
+    const each = clarityItem?.conditionalPerPlayerStimulus ?? Math.floor(req / nSeats);
+    const total = clarityItem?.normalizedTotal ?? each * nSeats;
+    const bonus = clarityItem?.triggersRecessionHeatBonus
+      ? L('w10DecreeBonusYes', null, 'YES (+10 extra recovery in Recession)')
+      : L('w10DecreeBonusNo', null, 'NO (below $500 threshold or not in Recession)');
+    return `<div class="w10-clarity-box" data-w10-decree-terms="stimulus" style="margin:4px 0"><div class="small">${escapeHtml(
+      L(
+        'w10DecreeTermStimulus',
+        { req: formatMoney(req), total: formatMoney(total), each: formatMoney(each), n: nSeats, bonus },
+        `Proposed ${formatMoney(req)} → normalized ${formatMoney(total)} total (${formatMoney(each)} per player × ${nSeats} seats). Enacted: pays ${formatMoney(each)}/player. Vetoed: $0 paid. Recession +10 Heat bonus: ${bonus}.`,
+      ),
+    )}</div></div>`;
+  }
+  if (kind === 'subsidy') {
+    const target = clarityItem?.target ?? dec.target ?? '—';
+    const cost = clarityItem?.reservedBudget ?? rawDecree?.reservedBudget ?? 200;
+    return `<div class="w10-clarity-box" data-w10-decree-terms="subsidy" style="margin:4px 0"><div class="small">${escapeHtml(
+      L('w10DecreeTermSubsidy', { target, cost: formatMoney(cost) }, `Target: ${target} · Cost: ${formatMoney(cost)} reserved. Enacted: 1.15× revenue on ${target}. Vetoed: ${formatMoney(cost)} returned.`),
+    )}</div></div>`;
+  }
+  if (kind === 'inspection') {
+    const target = clarityItem?.target ?? dec.target ?? '—';
+    return `<div class="w10-clarity-box" data-w10-decree-terms="inspection" style="margin:4px 0"><div class="small">${escapeHtml(
+      L('w10DecreeTermInspection', { target }, `Target: ${target} · Cost: $0. Enacted: 0.85× revenue on ${target} (cannot repeat next year). Vetoed: no penalty.`),
+    )}</div></div>`;
+  }
+  if (kind === 'rate_adjustment') {
+    const delta = clarityItem?.deltaPct ?? dec.deltaPct ?? 0;
+    const debt = dc?.viewerBankDebtAffected ?? view.privateState?.bankDebt ?? 0;
+    const impact =
+      clarityItem?.viewerInterestDeltaIfEnacted ??
+      (delta > 0 ? dc?.ratePlus2InterestDelta ?? 0 : dc?.rateMinus2InterestDelta ?? 0);
+    return `<div class="w10-clarity-box" data-w10-decree-terms="rate_adjustment" style="margin:4px 0"><div class="small">${escapeHtml(
+      L(
+        'w10DecreeTermRate',
+        { delta: delta > 0 ? `+${delta}` : String(delta), debt: formatMoney(debt), impact: formatSignedMoney(impact) },
+        `Direction: ${delta > 0 ? '+' : ''}${delta}pp · Cost: $0. On your bank debt (${formatMoney(debt)}): est. interest ${formatSignedMoney(impact)} if enacted.`,
+      ),
+    )}</div></div>`;
+  }
+  return '';
+}
+
+function renderDecreeDraftClarityHtml(view) {
+  const dc = view?.decisionClarity?.politics?.decrees;
+  if (!dc || !dc.isSittingMayor) return '';
+  const pub = view.publicState;
+  const nSeats = Math.max(1, pub.playerOrder.length);
+  const kind = String(appState.decreeForm.kind ?? 'subsidy');
+  const target = String(appState.decreeForm.target ?? 'Q1');
+  const parsedAmt = parseStrictInteger(appState.decreeForm.amount, { min: 0 });
+  const amt = parsedAmt.ok ? parsedAmt.value : 0;
+
+  let line = '';
+  if (kind === 'stimulus') {
+    const each = Math.floor(amt / nSeats);
+    const total = each * nSeats;
+    const triggers = pub.isRecession && total >= (dc.stimulusRecessionHeatThreshold ?? 500);
+    const bonus = triggers
+      ? L('w10DecreeBonusYes', null, 'YES (+10 extra recovery in Recession)')
+      : L('w10DecreeBonusNo', null, 'NO (below $500 threshold or not in Recession)');
+    line = L(
+      'w10DecreeTermStimulus',
+      { req: formatMoney(amt), total: formatMoney(total), each: formatMoney(each), n: nSeats, bonus },
+      `Proposed ${formatMoney(amt)} → normalized ${formatMoney(total)} total (${formatMoney(each)} per player × ${nSeats} seats). Recession +10 Heat bonus: ${bonus}.`,
+    );
+  } else if (kind === 'subsidy') {
+    line = L(
+      'w10DecreeTermSubsidy',
+      { target, cost: formatMoney(dc.subsidyCost ?? 200) },
+      `Target: ${target} · Cost: ${formatMoney(dc.subsidyCost ?? 200)} reserved. Enacted: 1.15× revenue on ${target}.`,
+    );
+  } else if (kind === 'inspection') {
+    line = L(
+      'w10DecreeTermInspection',
+      { target },
+      `Target: ${target} · Cost: $0. Enacted: 0.85× revenue on ${target} (cannot repeat next year).`,
+    );
+  } else if (kind === 'rate_adjustment') {
+    const delta = target === '-2' ? -2 : 2;
+    const impact = delta > 0 ? dc.ratePlus2InterestDelta : dc.rateMinus2InterestDelta;
+    line = L(
+      'w10DecreeTermRate',
+      { delta: delta > 0 ? '+2' : '-2', debt: formatMoney(dc.viewerBankDebtAffected ?? 0), impact: formatSignedMoney(impact ?? 0) },
+      `Direction: ${delta > 0 ? '+2' : '-2'}pp · Cost: $0. On your debt (${formatMoney(dc.viewerBankDebtAffected ?? 0)}): est. interest ${formatSignedMoney(impact ?? 0)}.`,
+    );
+  } else if (kind === 'embezzlement') {
+    line = L(
+      'w10DecreeDraftEmbezzle',
+      { amt: formatMoney(amt), max: formatMoney(dc.maxEmbezzlementIfMayor ?? 0) },
+      `Secret minor decree: diverts ${formatMoney(amt)} from actual budget (cap ${formatMoney(dc.maxEmbezzlementIfMayor ?? 0)}).`,
+    );
+  }
+  return `
+    <div class="w10-clarity-box" style="margin-top:6px">
+      <div class="w10-clarity-title">${escapeHtml(L('w10DecreeDraftTitle', null, 'Draft Decree Terms & Conditional Effect'))}</div>
+      <div class="small">${escapeHtml(line)}</div>
+    </div>
+  `;
+}
+
+function updateDecreeDraftClarityLive() {
+  const el = document.getElementById('decree-clarity-live');
+  if (!el || !appState.view) return;
+  el.innerHTML = renderDecreeDraftClarityHtml(appState.view);
+}
+
+function renderTenderLivePreviewHtml(tc, quoteRaw) {
+  if (!tc || tc.status !== 'active') return '';
+  const trimmed = String(quoteRaw ?? '').trim();
+  if (trimmed === '') {
+    return `<div class="small v-neg">${escapeHtml(L('w10TenderQuoteCleared', { ceil: tc.ceiling }, `Quote cleared — enter a whole integer between $100 and $${tc.ceiling} before submitting.`))}</div>`;
+  }
+  const parsed = parseStrictInteger(trimmed, { min: tc.minQuote, max: tc.ceiling });
+  if (!parsed.ok) {
+    return `<div class="small v-neg">${escapeHtml(L('w10TenderQuoteLabel', { ceil: tc.ceiling }, `Sealed Quote ($100–$${tc.ceiling})`))}</div>`;
+  }
+  const net = parsed.value - tc.serviceCost;
+  return `<div class="small muted">${escapeHtml(
+    L(
+      'w10TenderNetIfWon',
+      { net: formatMoney(net), quote: formatMoney(parsed.value) },
+      `If won: +${formatMoney(net)} net before tax (invoice ${formatMoney(parsed.value)} − $100 cost). Preview never guarantees a win.`,
+    ),
+  )}</div>`;
+}
+
+function updateTenderLivePreview() {
+  const el = document.getElementById('tender-quote-live');
+  const tc = appState.view?.decisionClarity?.tenders;
+  if (!el || !tc) return;
+  el.innerHTML = renderTenderLivePreviewHtml(tc, appState.tenderForm.quote);
+  const submitBtn = document.querySelector('#municipal-tenders-card button[data-action="submit-municipal-tender"]');
+  if (submitBtn) {
+    const parsed = parseStrictInteger(appState.tenderForm.quote, { min: tc.minQuote, max: tc.ceiling });
+    submitBtn.disabled = Boolean(appState.tenderSubmitting || !parsed.ok || !appState.tenderForm.packageKey);
+  }
+}
+
+function renderMunicipalTendersCard(view) {
+  const card = document.getElementById('municipal-tenders-card');
+  if (!card) return;
+  const pub = view.publicState;
+  const priv = view.privateState;
+  const tc = view.decisionClarity?.tenders;
+  if (!tc || !tc.enabled) {
+    card.classList.add('hidden');
+    card.innerHTML = '';
+    return;
+  }
+  card.classList.remove('hidden');
+  const viewerSeat = view.seats.find((s) => s.id === view.viewerId);
+  const isHumanViewer = viewerSeat?.kind === 'human';
+  const trStatus = (st) => globalThis.MetropolisI18n?.translateOrderStatus?.(st) ?? st;
+
+  let bodyHtml = '';
+  if (tc.status === 'pending_funding') {
+    bodyHtml = `<p class="muted small">${escapeHtml(L('w10TenderPendingFunding', null, 'Funding locks at Year 9 close after scheduled budget reconciliation (requires B >= $900).'))}</p>`;
+  } else if (tc.status === 'inactive_no_reconciliation') {
+    bodyHtml = `<p class="muted small">${escapeHtml(L('w10TenderInactiveNoRec', null, 'Pilot inactive: scheduled Year 9 budget reconciliation did not occur (no hidden budget probing).'))}</p>`;
+  } else if (tc.status === 'inactive_insufficient_budget') {
+    bodyHtml = `<p class="muted small">${escapeHtml(L('w10TenderInactiveLowBudget', { b: formatMoney(tc.reconciledBudgetBase ?? 0) }, `Pilot inactive: reconciled Year 9 budget (${formatMoney(tc.reconciledBudgetBase ?? 0)}) was below the $900 minimum.`))}</p>`;
+  } else {
+    const budgetSplitLine = `<div class="small muted">${escapeHtml(
+      L(
+        'w10PolBudgetSplit',
+        { spendable: formatMoney(tc.spendablePublishedBudget), reserve: formatMoney(tc.remainingReserve) },
+        `Spendable published budget: ${formatMoney(tc.spendablePublishedBudget)} (unaudited) · Dedicated tender reserve: ${formatMoney(tc.remainingReserve)}`,
+      ),
+    )}</div>`;
+    const rulesLine = `<div class="small muted" style="margin-top:3px">${escapeHtml(
+      L(
+        'w10TenderRulesLine',
+        { ceil: tc.ceiling },
+        `At most 1 optional sealed quote per year (100–${tc.ceiling}, 1 AP, $100 hold). Lowest quote wins (ties by tieOrder). Losers recover $100 (AP stays spent). Abstaining keeps $100 and 1 AP.`,
+      ),
+    )}</div>`;
+    const tieOrderList = (tc.tieOrder || pub.tieOrder || []).map((pid) => getPlayerName(pub, pid)).join(' → ');
+    const tieRank = tc.viewerTieOrderRank ?? Math.max(1, (pub.tieOrder || []).indexOf(view.viewerId) + 1);
+    const deadlineTieLine = `<div class="small muted" style="margin-top:3px">${escapeHtml(
+      L(
+        'w10TenderDeadlineTie',
+        { y: pub.year, rank: tieRank, n: pub.playerOrder.length, order: tieOrderList },
+        `Deadline: Phase 2 lock · Your Y${pub.year} tie priority: #${tieRank}/${pub.playerOrder.length} (${tieOrderList})`,
+      ),
+    )}</div>`;
+
+    const pkgCardsHtml = (tc.currentYearPackages || [])
+      .map((pkg) => {
+        const distStr = pkg.districts.join(' + ');
+        const header = L('w10TenderPackageLabel', { key: pkg.key, districts: distStr, ceil: formatMoney(pkg.ceiling) }, `Package ${pkg.key} (${distStr}) · Ceiling ${formatMoney(pkg.ceiling)}`);
+        let detailLine = '';
+        if (pkg.status === 'awarded') {
+          detailLine = `<div class="small v-pos">${escapeHtml(
+            L(
+              'w10TenderPostLockWon',
+              {
+                winner: pkg.winnerId ? getPlayerName(pub, pkg.winnerId) : '—',
+                quote: formatMoney(pkg.winningQuote ?? 0),
+                bids: pkg.validBidCount,
+                released: formatMoney(pkg.unusedReleased),
+              },
+              `Awarded to ${pkg.winnerId ? getPlayerName(pub, pkg.winnerId) : '—'} at ${formatMoney(pkg.winningQuote ?? 0)} (${pkg.validBidCount} valid bid(s); ${formatMoney(pkg.unusedReleased)} unused released)`,
+            ),
+          )}</div>`;
+        } else if (pkg.status === 'unfilled') {
+          detailLine = `<div class="small muted">${escapeHtml(
+            L(
+              'w10TenderPostLockUnfilled',
+              { released: formatMoney(pkg.unusedReleased) },
+              `Unfilled (0 bids; ${formatMoney(pkg.unusedReleased)} released to spendable budget)`,
+            ),
+          )}</div>`;
+        } else if (pkg.viewerEligible) {
+          detailLine = `<div class="small v-pos">${escapeHtml(
+            L(
+              'w10TenderEligibleTiles',
+              { prev: pkg.year - 1, tiles: pkg.viewerQualifyingTiles.map((i) => `#${padTileIdx(i)}`).join(', ') },
+              `Eligible via Year ${pkg.year - 1} closing owner-CEO tile(s): ${pkg.viewerQualifyingTiles.map((i) => `#${padTileIdx(i)}`).join(', ')}`,
+            ),
+          )}</div>`;
+        } else {
+          detailLine = `<div class="small muted">${escapeHtml(
+            L(
+              'w10TenderBlockedIneligible',
+              { prev: pkg.year - 1, districts: distStr },
+              `Ineligible: requires closing Year ${pkg.year - 1} as owner-CEO of >= 1 developed R/I/C/P plot in ${distStr}.`,
+            ),
+          )}</div>`;
+        }
+        return `<div class="w10-tender-pkg"><strong>${escapeHtml(header)}</strong>${detailLine}</div>`;
+      })
+      .join('');
+
+    let formOrReceiptHtml = '';
+    if (tc.ownCurrentYearBid) {
+      const b = tc.ownCurrentYearBid;
+      formOrReceiptHtml = `<div class="w10-ok-box" style="margin-top:6px">${escapeHtml(
+        L(
+          'w10TenderPrivateReceipt',
+          { y: b.year, key: b.packageKey, quote: formatMoney(b.quote), status: trStatus(b.status) },
+          `Private Year ${b.year} Tender Receipt: Package ${b.packageKey} · Quote ${formatMoney(b.quote)} · Hold $100 · Status: ${trStatus(b.status)}`,
+        ),
+      )}</div>`;
+    } else if (isHumanViewer && isPhase2Open(view) && tc.canSubmitNow) {
+      const eligibleOpen = (tc.currentYearPackages || []).filter((p) => p.status === 'open' && p.viewerEligible);
+      const validKeys = eligibleOpen.map((p) => p.key);
+      const initKey = `${appState.gameId}:${view.viewerId}:Y${pub.year}`;
+      if (!validKeys.includes(appState.tenderForm.packageKey)) {
+        appState.tenderForm.packageKey = validKeys[0] ?? '';
+      }
+      // W10-R1f: Only assign an initial default midpoint once per (game, viewer, year).
+      // Never restore midpoint after the player explicitly clears or edits the quote!
+      if (appState.tenderForm.initializedForKey !== initKey) {
+        appState.tenderForm.initializedForKey = initKey;
+        if (!appState.tenderForm.userEditedQuote && appState.tenderForm.quote === '') {
+          appState.tenderForm.quote = String(
+            Math.min(
+              tc.ceiling,
+              Math.max(tc.minQuote, Math.floor((tc.minQuote + tc.ceiling) / 2)),
+            ),
+          );
+        }
+      }
+      const parsedQuote = parseStrictInteger(appState.tenderForm.quote, {
+        min: tc.minQuote,
+        max: tc.ceiling,
+      });
+      const canClickSubmit = !appState.tenderSubmitting && parsedQuote.ok && Boolean(appState.tenderForm.packageKey);
+      const readyNote = viewerSeat?.ready
+        ? `<div class="small muted" style="margin-top:4px">${escapeHtml(L('w10TenderBlocked_READY', null, 'You are marked Ready — unready if you wish to wait before lock.'))}</div>`
+        : '';
+      formOrReceiptHtml = `
+        <div class="form-row-2" style="margin-top:8px">
+          <label class="field">
+            <span>${escapeHtml(L('w10TenderPackageField', null, 'Package'))}</span>
+            <select id="tender-package">
+              ${eligibleOpen.map((p) => `<option value="${escapeHtml(p.key)}" ${appState.tenderForm.packageKey === p.key ? 'selected' : ''}>${escapeHtml(p.key)} (${escapeHtml(p.districts.join(' + '))}) · <= ${formatMoney(p.ceiling)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
+            <span>${escapeHtml(L('w10TenderQuoteLabel', { ceil: tc.ceiling }, `Sealed Quote ($100–$${tc.ceiling})`))}</span>
+            <input id="tender-quote" type="number" min="${tc.minQuote}" max="${tc.ceiling}" step="1" value="${escapeHtml(String(appState.tenderForm.quote))}" />
+          </label>
+        </div>
+        <div id="tender-quote-live">${renderTenderLivePreviewHtml(tc, appState.tenderForm.quote)}</div>
+        ${readyNote}
+        <div class="btn-row" style="margin-top:6px">
+          <button type="button" class="btn btn-primary btn-sm" data-action="submit-municipal-tender" ${canClickSubmit ? '' : 'disabled'}>
+            ${escapeHtml(appState.tenderSubmitting ? L('tileBidSubmitting', null, 'Submitting...') : L('w10TenderSubmitBtn', null, 'Submit Sealed Quote (1 AP)'))}
+          </button>
+        </div>
+      `;
+    } else if (tc.isProgramYearNow) {
+      // W10-R1f: Always explain WHY the quote form is unavailable for an eligible or blocked seat.
+      const code = !isPhase2Open(view) && tc.blockedSummaryCode === null
+        ? 'CLOCK_EXPIRED'
+        : tc.blockedSummaryCode;
+      if (code) {
+        const blockMsg = L(
+          `w10TenderBlocked_${code}`,
+          { y: pub.year, prev: pub.year - 1, free: formatMoney(priv.freeCash) },
+          `Quote unavailable (${code}).`,
+        );
+        formOrReceiptHtml = `<div class="w10-warn-box" data-w10-tender-blocked="${escapeHtml(code)}" style="margin-top:6px">${escapeHtml(blockMsg)}</div>`;
+      }
+    }
+
+    const pastPkgs = (tc.pastYearPackages || []).slice(-4);
+    const pastHtml =
+      pastPkgs.length > 0
+        ? `<div class="divider"></div><div class="small muted">${pastPkgs
+            .map((p) =>
+              p.status === 'awarded'
+                ? L(
+                    'w10TenderPastWon',
+                    {
+                      y: p.year,
+                      key: p.key,
+                      winner: p.winnerId ? getPlayerName(pub, p.winnerId) : '—',
+                      quote: formatMoney(p.winningQuote ?? 0),
+                      bids: p.validBidCount,
+                    },
+                    `Y${p.year} ${p.key}: ${p.winnerId ? getPlayerName(pub, p.winnerId) : '—'} (${formatMoney(p.winningQuote ?? 0)}, ${p.validBidCount} bids)`,
+                  )
+                : L('w10TenderPastUnfilled', { y: p.year, key: p.key }, `Y${p.year} ${p.key}: Unfilled`),
+            )
+            .join(' · ')}</div>`
+        : '';
+
+    bodyHtml = `${budgetSplitLine}${rulesLine}${deadlineTieLine}${pkgCardsHtml}${formOrReceiptHtml}${pastHtml}`;
+  }
+
+  card.innerHTML = `
+    <div class="card-head">
+      <h3>${escapeHtml(L('w10TenderTitle', null, 'Municipal Service Tenders (Pilot · Y10–12)'))}</h3>
+      <span class="mono-tag">${escapeHtml(L('w10TenderBadgeReserve', { reserve: formatMoney(tc.remainingReserve) }, `Reserve ${formatMoney(tc.remainingReserve)}`))}</span>
+    </div>
+    ${bodyHtml}
+  `;
+}
+
+function renderNegotiationSuggestionPanel(view, canNegotiate) {
+  const panel = document.getElementById('negotiation-suggestion-panel');
+  if (!panel) return;
+  const pub = view.publicState;
+  const sug = view.decisionClarity?.negotiationSuggestion;
+  if (!sug || !canNegotiate) {
+    panel.classList.add('hidden');
+    panel.innerHTML = '';
+    return;
+  }
+  panel.classList.remove('hidden');
+  const cpName = getPlayerName(pub, sug.counterpartyId);
+  const d = sug.draft || {};
+  const params = {
+    name: cpName,
+    supplier: d.supplierTileIndex !== undefined ? padTileIdx(d.supplierTileIndex) : '',
+    recipient: d.recipientTileIndex !== undefined ? padTileIdx(d.recipientTileIndex) : '',
+    tile: d.tileIndex !== undefined ? padTileIdx(d.tileIndex) : d.collateralTileIndex !== undefined ? padTileIdx(d.collateralTileIndex) : '',
+    qty: d.quantity ?? '',
+    price: d.annualPrice !== undefined ? formatMoney(d.annualPrice) : '',
+    amt: d.funderContribution !== undefined ? formatMoney(d.funderContribution) : d.principal !== undefined ? formatMoney(d.principal) : '',
+    rate: d.annualInterestRatePct ?? '',
+    start: pub.year,
+    end: sug.termEndYear,
+    payments: sug.scheduledInterestPayments ?? Math.max(1, (sug.termEndYear ?? pub.year) - pub.year + 1),
+    annual: formatMoney(sug.annualInterestAmount ?? (d.principal !== undefined && d.annualInterestRatePct !== undefined ? Math.ceil((d.principal * d.annualInterestRatePct) / 100) : 0)),
+    you: formatSignedMoney(sug.estimatedViewerBenefit ?? 0),
+    them: formatSignedMoney(sug.estimatedCounterpartyBenefit ?? 0),
+    cost: formatMoney(sug.costToViewer ?? 0),
+    outlay: formatMoney(sug.principalOrAnnualTransfer ?? sug.costToViewer ?? 0),
+  };
+  const estimateLineKey =
+    sug.estimateBasis === 'contractual_interest_vs_principal'
+      ? 'w10SugEstimatesLoanLine'
+      : sug.estimateBasis === 'conditional_build_book_and_one_year'
+        ? 'w10SugEstimatesBuildLine'
+        : 'w10SugEstimatesLine';
+  const privacyNoteKey =
+    sug.estimateBasis === 'contractual_interest_vs_principal'
+      ? 'w10SugLoanPrivacyNote'
+      : 'w10SugPrivacyNote';
+  panel.innerHTML = `
+    <div class="card-head">
+      <h3>${escapeHtml(L('w10SugTitle', null, 'Suggested Deal Opportunity (Editable Draft Only)'))}</h3>
+      <span class="mono-tag">Y${sug.termEndYear}</span>
+    </div>
+    <div class="small">${escapeHtml(L(sug.summaryKey, params, sug.summaryKey))}</div>
+    <div class="small" style="margin-top:4px"><strong>${escapeHtml(L(estimateLineKey, params, `Cond. 1-yr benefit: You ${params.you} · ${cpName} ${params.them} · Outlay ${params.outlay}`))}</strong></div>
+    <div class="small muted" style="margin-top:4px">${escapeHtml(L(sug.viewerObligationKey, params, ''))}</div>
+    <div class="small muted">${escapeHtml(L(sug.counterpartyObligationKey, params, ''))}</div>
+    <div class="small muted">${escapeHtml(L(sug.riskNoteKey, params, ''))}</div>
+    <div class="w10-disclaimer">${escapeHtml(L(privacyNoteKey, null, 'Derived only from public board state and your own finances — rival wallets are never inspected.'))}</div>
+    <div class="btn-row" style="margin-top:6px">
+      <button type="button" class="btn btn-secondary btn-sm" data-action="apply-negotiation-suggestion">${escapeHtml(L('w10SugOpenDraftBtn', null, 'Open Editable Draft'))}</button>
+    </div>
+  `;
+}
+
 function renderPreviewPanel(onFreshOpen = false) {
   const panel = document.getElementById('preview-panel');
   if (!panel) return;
@@ -2805,10 +3897,181 @@ function renderPreviewPanel(onFreshOpen = false) {
     .map((t) => `#${t.tileIndex}: ${formatSignedMoney(t.cashDeltaChange)}`)
     .join(' · ');
 
-  const cashInflowNote =
-    cashDelta > 0
-      ? `<div class="small muted" style="margin-top:4px">${escapeHtml(L('previewCashInflowNote', { amt: formatSignedMoney(cashDelta) }, `Cash inflow of ${formatSignedMoney(cashDelta)} (sale proceeds or loan) is reported separately from 1-year operating profit and surrendered share Book value.`))}</div>`
-      : '';
+  const cf = p.cashFlowBreakdown ?? null;
+  const totalInsRefund = cf ? cf.totalInsuranceRefund : (p.insuranceRisk?.totalRefundAtLock ?? 0);
+  const baseInsRefund = cf ? cf.baselineInsuranceRefund : (p.insuranceRisk?.baselineRefundAtLock ?? 0);
+  const addedInsRefund = cf
+    ? cf.actionAddedInsuranceRefund
+    : Math.max(0, totalInsRefund - baseInsRefund);
+  const otherPending = cf ? (cf.survivingPendingOrdersCashDelta ?? cf.otherPendingCashDelta ?? 0) : 0;
+  const actionDirect = cf ? cf.actionDirectCashDelta : (cashDelta - totalInsRefund);
+  const cancelledOrdersCount = cf ? (cf.cancelledOrdersCount ?? 0) : 0;
+  const cancelledOrdersTiles = cf && Array.isArray(cf.cancelledOrdersTiles) ? cf.cancelledOrdersTiles : [];
+  const cancelledOrdersAvoidedCost = cf ? (cf.cancelledOrdersAvoidedCost ?? 0) : 0;
+  const cancelledOrdersReleasedEscrow = cf ? (cf.cancelledOrdersReleasedEscrow ?? 0) : 0;
+  const cancelledOrdersApRefunded = cf ? (cf.cancelledOrdersApRefunded ?? 0) : 0;
+  const metaKind = appState.previewLabelMeta?.kind ?? '';
+  const isTradePreview = metaKind === 'propose_trade' || metaKind === 'accept_trade';
+  const isLoanPreview = metaKind === 'bank_borrow' || metaKind === 'p2p_loan';
+  const showCashBreakdown =
+    cashDelta > 0 ||
+    totalInsRefund > 0 ||
+    (isTradePreview && actionDirect !== 0 && otherPending !== 0);
+  let cashInflowNote = '';
+  if (showCashBreakdown) {
+    let inflowText = '';
+    if (
+      cashDelta > 0 &&
+      totalInsRefund > 0 &&
+      addedInsRefund === 0 &&
+      actionDirect === 0 &&
+      otherPending === 0
+    ) {
+      inflowText = L(
+        'previewCashInflowExistingInsuranceOnly',
+        { amt: formatSignedMoney(cashDelta), refund: formatMoney(totalInsRefund) },
+        `Cash inflow of ${formatSignedMoney(cashDelta)} comes solely from the already-pending Phase 2 lock insurance refund (${formatMoney(totalInsRefund)}); this previewed action adds $0 to cash flow or that refund (reported separately from 1-year operating profit).`,
+      );
+    } else if (
+      cashDelta > 0 &&
+      totalInsRefund > 0 &&
+      addedInsRefund > 0 &&
+      baseInsRefund === 0 &&
+      actionDirect === 0 &&
+      otherPending === 0
+    ) {
+      inflowText = L(
+        'previewCashInflowInsuranceOnly',
+        { amt: formatSignedMoney(cashDelta), refund: formatMoney(totalInsRefund) },
+        `Cash inflow of ${formatSignedMoney(cashDelta)} comes from the projected Phase 2 lock insurance cancellation refund (${formatMoney(totalInsRefund)}) and is reported separately from 1-year operating profit.`,
+      );
+    } else if (
+      cashDelta > 0 &&
+      totalInsRefund > 0 &&
+      addedInsRefund > 0 &&
+      baseInsRefund === 0 &&
+      actionDirect > 0 &&
+      otherPending === 0 &&
+      isTradePreview
+    ) {
+      inflowText = L(
+        'previewCashInflowTradePlusInsurance',
+        {
+          amt: formatSignedMoney(cashDelta),
+          other: formatMoney(actionDirect),
+          refund: formatMoney(totalInsRefund),
+        },
+        `Cash inflow of ${formatSignedMoney(cashDelta)} combines ${formatMoney(actionDirect)} in share sale proceeds and ${formatMoney(totalInsRefund)} in Phase 2 lock insurance cancellation refund (reported separately from 1-year operating profit and surrendered share Book value).`,
+      );
+    } else if (
+      cashDelta > 0 &&
+      totalInsRefund === 0 &&
+      otherPending === 0 &&
+      actionDirect > 0 &&
+      isTradePreview
+    ) {
+      inflowText = L(
+        'previewCashInflowTradeOnly',
+        { amt: formatSignedMoney(cashDelta) },
+        `Cash inflow of ${formatSignedMoney(cashDelta)} from share sale proceeds is reported separately from 1-year operating profit and surrendered share Book value.`,
+      );
+    } else if (
+      cashDelta > 0 &&
+      totalInsRefund === 0 &&
+      otherPending === 0 &&
+      actionDirect > 0 &&
+      isLoanPreview
+    ) {
+      inflowText = L(
+        'previewCashInflowLoanOnly',
+        { amt: formatSignedMoney(cashDelta) },
+        `Cash inflow of ${formatSignedMoney(cashDelta)} from loan proceeds is reported separately from 1-year operating profit.`,
+      );
+    } else {
+      // Exact component decomposition from actual transaction ledger and surviving pending orders (W10-R3a, W10-R4a).
+      const parts = [];
+      if (actionDirect > 0) {
+        parts.push(
+          isTradePreview
+            ? L('previewPartTradeProceeds', { amt: formatSignedMoney(actionDirect) }, `${formatSignedMoney(actionDirect)} share sale proceeds`)
+            : isLoanPreview
+              ? L('previewPartLoanProceeds', { amt: formatSignedMoney(actionDirect) }, `${formatSignedMoney(actionDirect)} loan proceeds`)
+              : L('previewPartActionDirect', { amt: formatSignedMoney(actionDirect) }, `${formatSignedMoney(actionDirect)} direct action cash flow`),
+        );
+      } else if (actionDirect < 0) {
+        parts.push(
+          isTradePreview
+            ? L('previewPartTradePayment', { amt: formatSignedMoney(actionDirect) }, `${formatSignedMoney(actionDirect)} share purchase payment`)
+            : L('previewPartActionOutlay', { amt: formatSignedMoney(actionDirect) }, `${formatSignedMoney(actionDirect)} direct action outlay`),
+        );
+      }
+      if (baseInsRefund > 0 && addedInsRefund > 0) {
+        parts.push(
+          L('previewPartBaseInsRefund', { amt: formatSignedMoney(baseInsRefund) }, `${formatSignedMoney(baseInsRefund)} already-pending Phase 2 lock insurance refund`),
+        );
+        parts.push(
+          L('previewPartAddedInsRefund', { amt: formatSignedMoney(addedInsRefund) }, `${formatSignedMoney(addedInsRefund)} additional Phase 2 lock insurance refund from this action`),
+        );
+      } else if (addedInsRefund > 0) {
+        parts.push(
+          L('previewPartAddedInsRefund', { amt: formatSignedMoney(addedInsRefund) }, `${formatSignedMoney(addedInsRefund)} Phase 2 lock insurance cancellation refund from this action`),
+        );
+      } else if (totalInsRefund > 0) {
+        parts.push(
+          L('previewPartExistingInsNoAdd', { amt: formatSignedMoney(totalInsRefund) }, `${formatSignedMoney(totalInsRefund)} already-pending Phase 2 lock insurance refund (this action adds $0)`),
+        );
+      }
+      if (otherPending !== 0) {
+        parts.push(
+          L('previewPartOtherPending', { amt: formatSignedMoney(otherPending) }, `${formatSignedMoney(otherPending)} from surviving pending orders`),
+        );
+      }
+      if (parts.length > 0) {
+        inflowText = L(
+          isTradePreview ? 'previewCashInflowBreakdownTrade' : 'previewCashInflowBreakdown',
+          { amt: formatSignedMoney(cashDelta), parts: parts.join(' · ') },
+          `Net cash change of ${formatSignedMoney(cashDelta)} breaks down as: ${parts.join(' · ')} (reported separately from 1-year operating profit).`,
+        );
+      } else if (cashDelta > 0) {
+        inflowText = L(
+          'previewCashInflowGeneric',
+          { amt: formatSignedMoney(cashDelta) },
+          `Cash inflow of ${formatSignedMoney(cashDelta)} is reported separately from 1-year operating profit.`,
+        );
+      }
+    }
+    if (inflowText) {
+      cashInflowNote = `<div class="small muted" data-w10-cash-inflow-note="1" style="margin-top:4px">${escapeHtml(inflowText)}</div>`;
+    }
+  }
+
+  let cancelledOrdersNoteHtml = '';
+  if (cancelledOrdersCount > 0) {
+    const tilesStr = cancelledOrdersTiles.map((idx) => `#${padTileIdx(idx)}`).join(', ');
+    const noteText =
+      cancelledOrdersAvoidedCost > 0 || cancelledOrdersReleasedEscrow > 0
+        ? L(
+            'w10CancelledOrdersDetail',
+            {
+              count: cancelledOrdersCount,
+              tiles: tilesStr,
+              escrow: formatMoney(cancelledOrdersReleasedEscrow),
+              ap: cancelledOrdersApRefunded,
+              avoided: formatMoney(cancelledOrdersAvoidedCost),
+            },
+            `Change-of-control order cancellation: ${cancelledOrdersCount} pending order(s) (${tilesStr}) cancelled, releasing ${formatMoney(cancelledOrdersReleasedEscrow)} escrow to free cash and returning ${cancelledOrdersApRefunded} AP (avoids ${formatMoney(cancelledOrdersAvoidedCost)} in projected spending vs. completing existing orders; does not add to sale proceeds).`,
+          )
+        : L(
+            'w10CancelledOrdersNoCostDetail',
+            {
+              count: cancelledOrdersCount,
+              tiles: tilesStr,
+              ap: cancelledOrdersApRefunded,
+            },
+            `Change-of-control order cancellation: ${cancelledOrdersCount} pending order(s) (${tilesStr}) cancelled, returning ${cancelledOrdersApRefunded} AP (no escrow hold or projected spending change).`,
+          );
+    cancelledOrdersNoteHtml = `<div class="w10-clarity-box" data-w10-cancelled-orders-note="1" style="margin-top:6px">${escapeHtml(noteText)}</div>`;
+  }
 
   document.getElementById('preview-body').innerHTML = `
     <div class="preview-kpi-grid">
@@ -2838,6 +4101,9 @@ function renderPreviewPanel(onFreshOpen = false) {
     ${cashInflowNote}
     ${tileDeltas ? `<div class="small" style="margin-top:4px"><strong>${escapeHtml(L('previewTileProfitDelta', null, 'Tile Profit Δ'))}:</strong> ${escapeHtml(tileDeltas)}</div>` : ''}
     ${ownRows}
+    ${cancelledOrdersNoteHtml}
+    ${renderSellerInsuranceWarningHtml(p.insuranceRisk)}
+    ${renderInvestmentComparisonHtml(p.investmentComparison)}
   `;
 
   // W9-R3c: When the user opens a fresh forecast while scrolled down in a compact drawer,
@@ -3160,6 +4426,9 @@ function renderTileTab() {
     actionsCard.innerHTML = `<h3>${escapeHtml(L('drawerTileActionsTitle', null, 'Tile Actions'))}</h3><p class="muted small">${escapeHtml(L('drawerTilePhaseOnly', null, 'Tile actions are available during Phase 2 negotiation.'))}</p>`;
   }
 
+  // Wave 10: Municipal Service Tenders Card (hidden when pilot is disabled)
+  renderMunicipalTendersCard(view);
+
   // Open Public Liquidation Lots Card
   const liqCard = document.getElementById('liquidation-card');
   const openBankLots = pub.liquidationAuctionsClosed ? [] : pub.bankLiquidationLots;
@@ -3315,6 +4584,9 @@ function renderContractsTab() {
   const viewerSeat = view.seats.find((s) => s.id === view.viewerId);
   const canNegotiate = viewerSeat?.kind === 'human' && isPhase2Open(view);
 
+  // Wave 10.3: Single contextual editable-draft suggestion (strictly public + viewer-private data)
+  renderNegotiationSuggestionPanel(view, canNegotiate);
+
   const others = pub.playerOrder.filter((pid) => pid !== view.viewerId);
   if (!others.includes(appState.tradeForm.counterpartyId)) {
     appState.tradeForm.counterpartyId = others[0] ?? '';
@@ -3382,6 +4654,10 @@ function renderContractsTab() {
                 `;
               }
             }
+            const incomingInsRisk =
+              isIncoming && o.status === 'open' && o.sellerId === view.viewerId
+                ? view.decisionClarity?.incomingSellerTradeInsuranceRisks?.[o.id] ?? null
+                : null;
             return `
               <div class="offer-card status-${o.status}">
                 <div class="offer-head">
@@ -3389,11 +4665,19 @@ function renderContractsTab() {
                   <span class="status-tag ${o.status}">${escapeHtml(trStatus(o.status))}</span>
                 </div>
                 <div class="small">${roleText}</div>
+                ${renderSellerInsuranceWarningHtml(incomingInsRisk)}
                 ${btns ? `<div class="offer-actions">${btns}</div>` : ''}
               </div>
             `;
           })
           .join('');
+
+  const liveTradeInsRisk = computeLocalSellerTradeInsuranceRisk(
+    view,
+    appState.tradeForm.role,
+    tradeTileValid ? appState.tradeForm.tileIndex : null,
+    displayedTradeShares,
+  );
 
   document.getElementById('direct-trade-panel').innerHTML = `
     <div class="card-head">
@@ -3449,6 +4733,7 @@ function renderContractsTab() {
         ? `<div class="small v-neg" style="margin-bottom:6px">${escapeHtml(L('errTradeExceedsMax', { req: parsedTradeShares.value.toLocaleString(), max: maxTradeShares.toLocaleString(), tile: padTileIdx(appState.tradeForm.tileIndex) }, `Requested ${parsedTradeShares.value.toLocaleString()} shares exceeds ${maxTradeShares.toLocaleString()} known free shares on #${appState.tradeForm.tileIndex}; adjust quantity or price before sending.`))}</div>`
         : ''
     }
+    <div id="trade-insurance-clarity-live">${renderSellerInsuranceWarningHtml(liveTradeInsRisk)}</div>
     <div class="btn-row">
       <button type="button" class="btn btn-secondary btn-sm" data-action="preview-propose-trade" ${canNegotiate && tradeQuantityValid ? '' : 'disabled'}>${escapeHtml(L('drawerPreviewTrade', null, 'Preview Trade Impact'))}</button>
       <button type="button" class="btn btn-primary btn-sm" data-action="propose-trade" ${canNegotiate && tradeQuantityValid ? '' : 'disabled'}>${escapeHtml(L('drawerSendTrade', null, 'Send Trade Offer'))}</button>
@@ -4284,6 +5569,7 @@ function renderFinanceTab() {
         <button type="button" class="btn btn-secondary btn-sm" data-action="bank-repay" ${canPhase2 && priv.bankDebt > 0 ? '' : 'disabled'}>${escapeHtml(L('drawerBankRepay', null, 'Repay'))}</button>
       </div>
     </div>
+    <div id="bank-clarity-live">${renderBankClarityHtml(view, appState.bankForm.amount)}</div>
   `;
 
   // Insurance Card
@@ -4291,12 +5577,36 @@ function renderFinanceTab() {
   if (!pub.config.modules.insuranceEnabled) {
     insPanel.innerHTML = `<h3>${escapeHtml(L('drawerInsTitle', null, 'Recession Insurance'))}</h3><p class="muted small">${escapeHtml(L('drawerInsDisabled', null, 'Disabled in table settings.'))}</p>`;
   } else {
+    const hi = view.decisionClarity?.heatInsurance;
     const activePolicies = priv.ownInsurancePolicies.filter(
-      (p) => p.status === 'active' && p.expiresAfterYear >= pub.year,
+      (p) => p.status === 'active' && (p.expiresYear ?? p.expiresAfterYear ?? 0) >= pub.year,
     );
     const tierPrice =
       pub.heat < 50 ? 100 : pub.heat < 65 ? 160 : pub.heat < 75 ? 240 : pub.heat < 85 ? 340 : null;
     const premStr = tierPrice !== null && !pub.isRecession ? formatMoney(tierPrice) : L('drawerInsClosed', null, 'Closed (H ≥ 85 or Recession)');
+    const expLine = hi
+      ? `<div class="small muted" style="margin-top:4px">${escapeHtml(
+          L(
+            'w10InsExposureLine',
+            {
+              exp: formatMoney(hi.currentExposureFloor),
+              cap: hi.currentCapacity,
+              act: activePolicies.length,
+              price: premStr,
+            },
+            `Exposure (Bank debt + C/I Book): ${formatMoney(hi.currentExposureFloor)} · Capacity: ${hi.currentCapacity}/3 · Active: ${activePolicies.length} · Price: ${premStr}`,
+          ),
+        )}</div>`
+      : '';
+    const policyChips =
+      hi && hi.activePolicies.length > 0
+        ? `<div class="small muted" style="margin-top:4px">${hi.activePolicies
+            .map(
+              (p) =>
+                `<span class="mono-tag">${escapeHtml(p.id)}: ${escapeHtml(L('w10InsExpiresY', { y: p.expiresYear }, `Expires after Y${p.expiresYear}`))} (80%=${formatMoney(p.cancelRefund80)})</span>`,
+            )
+            .join(' ')}</div>`
+        : '';
     insPanel.innerHTML = `
       <div class="card-head">
         <h3>${escapeHtml(L('drawerInsTitle', null, 'Recession Insurance'))}</h3>
@@ -4305,6 +5615,8 @@ function renderFinanceTab() {
       <div class="small muted">
         ${escapeHtml(L('drawerInsDesc', { prem: premStr }, `Current Premium: ${premStr} · Pays $500 on new recession trigger (valid 2 years).`))}
       </div>
+      ${expLine}
+      ${policyChips}
       <div class="btn-row">
         <button type="button" class="btn btn-secondary btn-sm" data-action="buy-insurance" ${canPhase2 && tierPrice !== null && !pub.isRecession ? '' : 'disabled'}>
           ${escapeHtml(L('drawerInsBuy', { prem: tierPrice ? `(${formatMoney(tierPrice)})` : '' }, `Buy 1 Policy ${tierPrice ? `(${formatMoney(tierPrice)})` : ''}`))}
@@ -4318,6 +5630,7 @@ function renderFinanceTab() {
   if (!pub.config.modules.politicsEnabled) {
     polPanel.innerHTML = `<h3>${escapeHtml(L('drawerPolTitle', null, 'City Politics'))}</h3><p class="muted small">${escapeHtml(L('drawerPolDisabled', null, 'Politics module disabled in table settings.'))}</p>`;
   } else {
+    const polClarity = view.decisionClarity?.politics;
     let polHtml = `
       <div class="card-head">
         <h3>${escapeHtml(L('drawerPolTitle', null, 'City Politics & Decrees'))}</h3>
@@ -4325,7 +5638,40 @@ function renderFinanceTab() {
       </div>
     `;
 
-    // Election Ballot (preserves candidate and campaign spend across live SSE redraws — W8-R1)
+    // Budget split & decree effects summary (protects actualCityBudget privacy for non-Mayors)
+    if (polClarity?.decrees) {
+      const dc = polClarity.decrees;
+      const budgetLine =
+        dc.isSittingMayor && dc.spendableActualBudget !== null
+          ? L(
+              'w10PolMayorBudgetSplit',
+              { actual: formatMoney(dc.spendableActualBudget), reserve: formatMoney(dc.municipalTenderReserve) },
+              `Mayor actual spendable budget: ${formatMoney(dc.spendableActualBudget)} · Dedicated tender reserve: ${formatMoney(dc.municipalTenderReserve)}`,
+            )
+          : L(
+              'w10PolBudgetSplit',
+              { spendable: formatMoney(dc.spendablePublishedBudget), reserve: formatMoney(dc.municipalTenderReserve) },
+              `Spendable published budget: ${formatMoney(dc.spendablePublishedBudget)} (unaudited) · Dedicated tender reserve: ${formatMoney(dc.municipalTenderReserve)}`,
+            );
+      polHtml += `
+        <div class="w10-clarity-box" style="margin-bottom:6px">
+          <div class="small muted">${escapeHtml(budgetLine)}</div>
+          <div class="small muted" style="margin-top:3px">${escapeHtml(
+            L(
+              'w10PolDecreeExplain',
+              {
+                debt: formatMoney(dc.viewerBankDebtAffected),
+                plus: formatSignedMoney(dc.ratePlus2InterestDelta),
+                minus: formatSignedMoney(dc.rateMinus2InterestDelta),
+              },
+              `Subsidy: $200 (1.15x) · Inspection: $0 (0.85x) · Rate ±2pp on your debt ${formatMoney(dc.viewerBankDebtAffected)} (${formatSignedMoney(dc.ratePlus2InterestDelta)} / ${formatSignedMoney(dc.rateMinus2InterestDelta)}) · Stimulus: <=40% spendable budget.`,
+            ),
+          )}</div>
+        </div>
+      `;
+    }
+
+    // Election Ballot (custom spend input + tier quick-pills + exact vote decomposition — Wave 10.1 & W8-R1)
     if (pub.electionPending && !pub.electionResolved) {
       const eligible = pub.playerOrder.filter((pid) => pub.publicPlayers[pid].consecutiveMayorTerms < 2);
       const alreadyVoted = priv.ownElectionBallots.some((b) => b.year === pub.year);
@@ -4345,20 +5691,25 @@ function renderFinanceTab() {
               </select>
             </label>
             <label class="field">
-              <span>${escapeHtml(L('drawerCampaignSpend', null, 'Campaign Spend'))}</span>
-              <select id="election-spend">
-                ${[
-                  ['0', '$0 (+0)'],
-                  ['100', '$100 (+1)'],
-                  ['400', '$400 (+2)'],
-                  ['900', '$900 (+3)'],
-                ]
-                  .map(([v, lbl]) => `<option value="${v}" ${savedSpend === v ? 'selected' : ''}>${lbl}</option>`)
-                  .join('')}
-              </select>
+              <span>${escapeHtml(L('drawerCampaignSpend', null, 'Campaign Spend ($)'))}</span>
+              <input id="election-spend" type="number" min="0" step="1" value="${escapeHtml(savedSpend)}" />
             </label>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" data-action="submit-election-ballot" ${isHuman && !alreadyVoted ? '' : 'disabled'}>
+          <div class="w10-tier-pills">
+            ${[
+              ['0', '$0 (+0)'],
+              ['100', '$100 (+1)'],
+              ['400', '$400 (+2)'],
+              ['900', '$900 (+3)'],
+            ]
+              .map(
+                ([v, lbl]) =>
+                  `<button type="button" class="btn btn-ghost btn-sm" data-action="set-election-spend" data-spend="${v}">${lbl}</button>`,
+              )
+              .join('')}
+          </div>
+          <div id="election-clarity-live">${renderElectionClarityHtml(view, savedSpend)}</div>
+          <button type="button" class="btn btn-primary btn-sm" style="margin-top:6px" data-action="submit-election-ballot" ${isHuman && !alreadyVoted ? '' : 'disabled'}>
             ${escapeHtml(alreadyVoted ? L('drawerBallotSubmitted', null, 'Ballot Submitted') : L('drawerCastBallot', null, 'Cast Secret Ballot'))}
           </button>
         </div>
@@ -4405,36 +5756,93 @@ function renderFinanceTab() {
               <input id="decree-amount" type="number" min="0" step="50" value="${escapeHtml(savedDecAmt)}" />
             </label>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" data-action="issue-decree">${escapeHtml(L('drawerIssueDecree', null, 'Issue Decree (0 AP)'))}</button>
+          <div id="decree-clarity-live">${renderDecreeDraftClarityHtml(view)}</div>
+          <button type="button" class="btn btn-primary btn-sm" style="margin-top:6px" data-action="issue-decree">${escapeHtml(L('drawerIssueDecree', null, 'Issue Decree (0 AP)'))}</button>
         </div>
       `;
     }
 
-    // Pending Vetoes
+    const openBallots = polClarity?.openBallots ?? [];
+    const findBallot = (kind, targetId) =>
+      openBallots.find((b) => b.kind === kind && b.targetId === targetId) ?? null;
+    const pendingDecreeClarityById = new Map(
+      (polClarity?.decrees?.pendingPublicDecrees ?? []).map((item) => [item.id, item]),
+    );
+
+    // Pending Vetoes (W10-R1d: show exact normalized amount, per-player transfer, target, rate impact & recession bonus)
     const pendingVetoes = pub.publicDecrees.filter(
       (d) => d.year === pub.year && d.status === 'pending_veto',
     );
     if (pendingVetoes.length > 0 && !pub.vetoWindowClosed && pub.activeMayorId !== view.viewerId) {
       polHtml += pendingVetoes
-        .map(
-          (d) => `
+        .map((d) => {
+          const b = findBallot('veto', d.id);
+          const item = pendingDecreeClarityById.get(d.id);
+          const termsHtml = renderPublicDecreeTermsHtml(view, d, item);
+          const votedNote =
+            b && b.viewerHasVoted
+              ? `<div class="small v-pos">${escapeHtml(L('w10PolYouVotedTag', { vote: b.viewerVote ? 'YES' : 'NO' }, `Your vote recorded: ${b.viewerVote ? 'YES' : 'NO'}`))}</div>`
+              : '';
+          return `
           <div class="offer-card status-open" style="margin-top:6px">
-            <div class="small"><strong>${escapeHtml(L('drawerPendingVeto', null, 'Pending Veto:'))}</strong> ${escapeHtml(globalThis.MetropolisI18n?.translateDecreeKind?.(d.decree.kind) ?? d.decree.kind)} (${escapeHtml(d.id)})</div>
+            <div class="small"><strong>${escapeHtml(L('drawerPendingVeto', null, 'Pending Veto:'))}</strong> ${escapeHtml(globalThis.MetropolisI18n?.translateDecreeKind?.(d.decree.kind) ?? d.decree.kind)} (${escapeHtml(d.id)}) ${b ? `(${b.yesCount}/${b.threshold})` : ''}</div>
+            ${termsHtml}
+            <div class="small muted">${escapeHtml(L('w10PolDeadlineVeto', null, 'Deadline: 30s Veto Window'))} · ${escapeHtml(L('w10PolExplicitBallotNote', null, 'Filing never auto-votes — submit a separate ballot before deadline.'))}</div>
+            ${votedNote}
             <div class="offer-actions">
               <button type="button" class="btn btn-danger btn-sm" data-action="vote-veto" data-decree-id="${escapeHtml(d.id)}" data-approve="true" ${canPhase2 ? '' : 'disabled'}>${escapeHtml(L('drawerVoteVeto', null, 'Vote VETO'))}</button>
               <button type="button" class="btn btn-ghost btn-sm" data-action="vote-veto" data-decree-id="${escapeHtml(d.id)}" data-approve="false" ${canPhase2 ? '' : 'disabled'}>${escapeHtml(L('drawerVoteAllow', null, 'Allow'))}</button>
             </div>
           </div>
-        `,
-        )
+        `;
+        })
         .join('');
     }
 
-    // Open No-Confidence & Antitrust Motion Votes
+    // Enacted / Vetoed Public Decrees this year (show realized enactment vs veto outcome clearly)
+    const resolvedDecrees = polClarity?.decrees?.resolvedPublicDecrees ?? [];
+    if (resolvedDecrees.length > 0) {
+      polHtml += resolvedDecrees
+        .map((rd) => {
+          const kLbl = globalThis.MetropolisI18n?.translateDecreeKind?.(rd.kind) ?? rd.kind;
+          const sLbl = globalThis.MetropolisI18n?.translateDecreeStatus?.(rd.status) ?? rd.status;
+          const nSeats = Math.max(1, rd.playerCount || pub.playerOrder.length);
+          let outcomeText = '';
+          if (rd.status === 'vetoed') {
+            outcomeText = L('w10DecreeVetoedZero', null, 'Vetoed: $0 paid, reserve released');
+          } else if (rd.kind === 'stimulus') {
+            const actual = rd.actualSpend ?? rd.normalizedTotal ?? 0;
+            const each = Math.floor(actual / nSeats);
+            outcomeText = L('w10DecreeRealizedStim', { actual: formatMoney(actual), each: formatMoney(each) }, `Enacted: paid ${formatMoney(actual)} total (${formatMoney(each)}/player)`);
+          } else if (rd.kind === 'subsidy') {
+            outcomeText = `${rd.target ?? ''} · 1.15× (${formatMoney(rd.actualSpend ?? rd.reservedBudget)})`;
+          } else if (rd.kind === 'inspection') {
+            outcomeText = `${rd.target ?? ''} · 0.85×`;
+          } else if (rd.kind === 'rate_adjustment') {
+            outcomeText = `${rd.deltaPct > 0 ? '+' : ''}${rd.deltaPct}pp`;
+          }
+          return `<div class="offer-card status-${escapeHtml(rd.status)}" style="margin-top:6px"><div class="small"><strong>${escapeHtml(kLbl)}</strong> (${escapeHtml(sLbl)}) — ${escapeHtml(outcomeText)}</div></div>`;
+        })
+        .join('');
+    }
+
+    // Open No-Confidence & Antitrust Motion Votes (explicit separate ballot reminder including filer)
     if (pub.openNoConfidenceMotion && pub.openNoConfidenceMotion.targetMayorId !== view.viewerId) {
+      const b = findBallot('no_confidence', pub.openNoConfidenceMotion.targetMayorId);
+      const filedBanner =
+        b && b.viewerFiled && !b.viewerHasVoted
+          ? `<div class="w10-warn-box">${escapeHtml(L('w10PolYouFiledTag', null, 'You filed this motion — cast a separate ballot below'))}</div>`
+          : '';
+      const votedNote =
+        b && b.viewerHasVoted
+          ? `<div class="small v-pos">${escapeHtml(L('w10PolYouVotedTag', { vote: b.viewerVote ? 'YES' : 'NO' }, `Your vote recorded: ${b.viewerVote ? 'YES' : 'NO'}`))}</div>`
+          : '';
       polHtml += `
         <div class="offer-card status-open" style="margin-top:6px">
           <div class="small"><strong>${escapeHtml(L('drawerNoConfTitle', { name: getPlayerName(pub, pub.openNoConfidenceMotion.targetMayorId), id: pub.openNoConfidenceMotion.targetMayorId }, `No-Confidence Motion vs ${getPlayerName(pub, pub.openNoConfidenceMotion.targetMayorId)} (${pub.openNoConfidenceMotion.targetMayorId})`))}</strong> (${pub.openNoConfidenceMotion.yesCount}/${pub.openNoConfidenceMotion.threshold})</div>
+          <div class="small muted">${escapeHtml(L('w10PolDeadlineLock', null, 'Deadline: Phase 2 Lock'))} · ${escapeHtml(L('w10PolExplicitBallotNote', null, 'Filing never auto-votes — submit a separate ballot before Phase 2 lock.'))}</div>
+          ${filedBanner}
+          ${votedNote}
           <div class="offer-actions">
             <button type="button" class="btn btn-danger btn-sm" data-action="vote-no-confidence" data-approve="true" ${canPhase2 ? '' : 'disabled'}>${escapeHtml(L('drawerVoteRemove', null, 'Vote Remove'))}</button>
             <button type="button" class="btn btn-ghost btn-sm" data-action="vote-no-confidence" data-approve="false" ${canPhase2 ? '' : 'disabled'}>${escapeHtml(L('drawerVoteKeep', null, 'Vote Keep'))}</button>
@@ -4444,9 +5852,21 @@ function renderFinanceTab() {
     }
     for (const c of pub.openAntitrustCases) {
       if (c.defendantId === view.viewerId) continue;
+      const b = findBallot('antitrust', c.defendantId);
+      const filedBanner =
+        b && b.viewerFiled && !b.viewerHasVoted
+          ? `<div class="w10-warn-box">${escapeHtml(L('w10PolYouFiledTag', null, 'You filed this motion — cast a separate ballot below'))}</div>`
+          : '';
+      const votedNote =
+        b && b.viewerHasVoted
+          ? `<div class="small v-pos">${escapeHtml(L('w10PolYouVotedTag', { vote: b.viewerVote ? 'YES' : 'NO' }, `Your vote recorded: ${b.viewerVote ? 'YES' : 'NO'}`))}</div>`
+          : '';
       polHtml += `
         <div class="offer-card status-open" style="margin-top:6px">
           <div class="small"><strong>${escapeHtml(L('drawerAntitrustTitle', { name: getPlayerName(pub, c.defendantId), id: c.defendantId }, `Antitrust Case vs ${getPlayerName(pub, c.defendantId)} (${c.defendantId})`))}</strong> (${c.yesCount}/${c.threshold})</div>
+          <div class="small muted">${escapeHtml(L('w10PolDeadlineLock', null, 'Deadline: Phase 2 Lock'))} · ${escapeHtml(L('w10PolExplicitBallotNote', null, 'Filing never auto-votes — submit a separate ballot before Phase 2 lock.'))}</div>
+          ${filedBanner}
+          ${votedNote}
           <div class="offer-actions">
             <button type="button" class="btn btn-danger btn-sm" data-action="vote-antitrust" data-defendant="${escapeHtml(c.defendantId)}" data-approve="true" ${canPhase2 ? '' : 'disabled'}>${escapeHtml(L('drawerVoteForcedSale', null, 'Vote Forced Sale'))}</button>
             <button type="button" class="btn btn-ghost btn-sm" data-action="vote-antitrust" data-defendant="${escapeHtml(c.defendantId)}" data-approve="false" ${canPhase2 ? '' : 'disabled'}>${escapeHtml(L('drawerVoteAgainst', null, 'Vote Against'))}</button>
@@ -4505,6 +5925,7 @@ function renderFinanceTab() {
         </label>
       </div>
       <button type="button" class="btn btn-secondary btn-sm" data-action="submit-covert" ${canPhase2 ? '' : 'disabled'}>${escapeHtml(L('drawerSubmitCovert', null, 'Submit Covert Order (1 AP)'))}</button>
+      <div class="small muted" style="margin-top:6px">${escapeHtml(L('w10StrikeNoStack', null, 'Public rule: multiple strikes on one tile apply only one revenue penalty, while every filer still pays the fee and AP (rival targets stay hidden).'))}</div>
       ${
         pub.config.modules.rolesEnabled && viewerPub.role === 'media_mogul' && pub.activeMayorId
           ? `<div class="divider"></div>
@@ -4668,6 +6089,9 @@ function renderLedgerTab() {
     ...priv.ownCovertOrders
       .filter((o) => o.year === pub.year)
       .map((o) => `${trCovert(o.action.kind)} (${formatMoney(o.feePaid)}) [${trStatus(o.status)}]`),
+    ...(priv.ownMunicipalTenderBids || [])
+      .filter((b) => b.year === pub.year)
+      .map((b) => `${L('w10TenderTitle', null, 'Municipal Tender')}: ${b.packageKey} (${formatMoney(b.quote)}) [${trStatus(b.status)}]`),
     ...priv.ownEscrowHolds.map((h) => `${L('hudHeld', null, 'Escrow Hold')}: ${formatMoney(h.amount)} (${trPurpose(h.purpose)})`),
   ];
   document.getElementById('private-queue-panel').innerHTML = `
@@ -5885,6 +7309,110 @@ async function handleDeskAction(btn) {
       { type: 'buy_insurance', playerId: view.viewerId },
       L('toastInsuranceBought', null, 'Purchased recession insurance policy'),
     );
+    return;
+  }
+
+  // ---- Wave 10: Municipal Service Tenders & Election Tier Pills & Negotiation Suggestion ----
+  if (action === 'submit-municipal-tender') {
+    if (appState.tenderSubmitting) return;
+    const tc = view.decisionClarity?.tenders;
+    if (!tc || !tc.enabled || tc.status !== 'active') return;
+    const pkgKey = String(document.getElementById('tender-package')?.value ?? appState.tenderForm.packageKey ?? '').trim();
+    const quoteRes = parseStrictInteger(document.getElementById('tender-quote')?.value ?? appState.tenderForm.quote, {
+      min: tc.minQuote,
+      max: tc.ceiling,
+    });
+    if (!pkgKey || !quoteRes.ok) {
+      showToast(L('w10TenderQuoteLabel', { ceil: tc.ceiling }, `Enter a valid whole integer quote between $${tc.minQuote} and $${tc.ceiling}`), 'error');
+      return;
+    }
+    const reqEpoch = appState.navigationEpoch;
+    const reqSeq = (appState.tenderSubmitSeq += 1);
+    appState.tenderSubmitting = true;
+    renderMunicipalTendersCard(view);
+    let ok = false;
+    try {
+      ok = await dispatchCommand(
+        {
+          type: 'submit_municipal_tender',
+          playerId: view.viewerId,
+          packageKey: pkgKey,
+          quote: quoteRes.value,
+        },
+        L('w10TenderPrivateReceipt', { y: pub.year, key: pkgKey, quote: formatMoney(quoteRes.value), status: 'pending' }, `Submitted sealed tender quote ${formatMoney(quoteRes.value)} on package ${pkgKey}`),
+      );
+    } finally {
+      if (reqSeq === appState.tenderSubmitSeq) {
+        appState.tenderSubmitting = false;
+      }
+    }
+    if (reqEpoch === appState.navigationEpoch) {
+      if (ok) {
+        appState.tenderForm = defaultTenderForm();
+      }
+      if (appState.view) renderMunicipalTendersCard(appState.view);
+    }
+    return;
+  }
+
+  if (action === 'set-election-spend') {
+    const val = String(btn.dataset.spend ?? '0');
+    appState.electionForm.campaignSpend = val;
+    const inp = document.getElementById('election-spend');
+    if (inp) inp.value = val;
+    updateElectionClarityLive();
+    return;
+  }
+
+  if (action === 'apply-negotiation-suggestion') {
+    const sug = view.decisionClarity?.negotiationSuggestion;
+    if (!sug || !sug.draft) return;
+    const d = sug.draft;
+    if (sug.kind === 'supply_contract') {
+      appState.supplyForm = {
+        ...appState.supplyForm,
+        counterpartyId: String(d.counterpartyId ?? ''),
+        supplierTileIndex: String(d.supplierTileIndex ?? ''),
+        supplierTileCleared: false,
+        recipientTileIndex: String(d.recipientTileIndex ?? ''),
+        recipientTileCleared: false,
+        quantity: String(d.quantity ?? '2'),
+        annualPrice: String(d.annualPrice ?? '80'),
+        shortfallPenalty: String(d.shortfallPenaltyPerUnit ?? '15'),
+        endYear: String(d.endYear ?? sug.termEndYear),
+      };
+      renderContractsTab();
+      const el = document.getElementById('supply-factory-tile')?.closest?.('details');
+      if (el) el.open = true;
+    } else if (sug.kind === 'conditional_construction') {
+      appState.contractForm = {
+        ...appState.contractForm,
+        counterpartyId: String(d.counterpartyId ?? ''),
+        role: d.builderPlayerId === view.viewerId ? 'builder' : 'funder',
+        builderId: String(d.builderPlayerId ?? view.viewerId),
+        tileIndex: typeof d.tileIndex === 'number' ? d.tileIndex : null,
+        tileCleared: false,
+        action: d.action === 'upgrade' ? 'upgrade' : 'build',
+        buildingType: String(d.buildingType ?? 'C'),
+        funderContribution: Number(d.funderContribution ?? 100),
+      };
+      renderContractsTab();
+    } else if (sug.kind === 'p2p_loan') {
+      appState.p2pForm = {
+        ...appState.p2pForm,
+        counterpartyId: String(d.counterpartyId ?? ''),
+        role: d.lenderId === view.viewerId ? 'lender' : 'borrower',
+        borrowerId: String(d.borrowerId ?? ''),
+        principal: String(d.principal ?? '300'),
+        ratePct: String(d.annualInterestRatePct ?? '10'),
+        maturityYear: String(d.maturityYear ?? sug.termEndYear),
+        collateralTileIndex: d.collateralTileIndex !== undefined ? String(d.collateralTileIndex) : '',
+        collateralBoundKey: `${String(d.borrowerId ?? '')}:${d.collateralTileIndex !== undefined ? String(d.collateralTileIndex) : ''}`,
+        collateralShares: String(d.collateralShares ?? '2500'),
+        collateralSharesTouched: true,
+      };
+      renderContractsTab();
+    }
     return;
   }
 

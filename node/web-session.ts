@@ -3,11 +3,19 @@ import {
   DEFAULT_CONFIG,
   WAVE07_CONFIG_SCHEMA_VERSION,
   WAVE08_CONFIG_SCHEMA_VERSION,
+  WAVE10_CONFIG_SCHEMA_VERSION,
   addRational,
   applyCommand,
   assertStateInvariants,
+  buildHeatInsuranceAnalysis,
+  buildInvestmentComparison,
   buildPlayerPrivateState,
+  buildPreviewCashFlowBreakdown,
+  buildPreviewInsuranceRisk,
   buildPublicState,
+  buildViewerDecisionClarity,
+  buildViewerPoliticsClarity,
+  buildViewerTenderClarity,
   computeAnnualInterestRate,
   computeBankInterestDue,
   computePlayerMaxDebt,
@@ -24,6 +32,7 @@ import {
   getPlayerShares,
   getPlayerTileBookValueRatio,
   getPledgedSharesOnTile,
+  isMunicipalTendersEnabled,
   previewActions,
   rational,
   recomputeAllAttractions,
@@ -33,6 +42,7 @@ import {
   usesWave07Year0Setup,
   validateConfig,
   type ActionPreviewResult,
+  type BuildingType,
   type CommandError,
   type DistrictId,
   type DistrictMarketReport,
@@ -40,19 +50,26 @@ import {
   type GameCommand,
   type GameConfig,
   type GameState,
+  type HeatInsuranceHypothetical,
+  type InvestmentComparison,
   type MacroState,
   type PlayerConnectionStatus,
   type PlayerId,
   type PlayerPrivateState,
+  type PreviewCashFlowBreakdown,
+  type PreviewInsuranceRiskSummary,
   type PublicState,
   type Rational,
   type ReplayBundle,
   type RngState,
+  type ViewerDecisionClarityBundle,
+  type ViewerHeatInsuranceAnalysis,
+  type ViewerPoliticsClarity,
+  type ViewerTenderClarity,
 } from '../engine/index.ts';
 import {
   ALL_BOT_STRATEGIES,
   buildWave05BaselineConfig,
-  cloneConfigWithPatch,
   getBotPolicy,
   type BotStrategyId,
 } from '../sim/index.ts';
@@ -114,6 +131,7 @@ export interface WebRoomLobbyInfo {
   readonly phase: GameState['phase'];
   readonly playerCount: number;
   readonly hotseatPrivacy: boolean;
+  readonly municipalTendersEnabled: boolean;
   readonly claimedHumans: number;
   readonly totalHumans: number;
   readonly seats: readonly WebSeatMeta[];
@@ -174,6 +192,7 @@ export interface WebViewerSettlementSummary {
   readonly insurancePayout: number;
   readonly cancelledInsuranceCount: number;
   readonly cancelledInsuranceRefund: number;
+  readonly expiredInsuranceCount: number;
   readonly rescueBorrowed: number;
   readonly liquidationProceeds: number;
   readonly enteredChapter11: boolean;
@@ -183,11 +202,23 @@ export interface WebViewerSettlementSummary {
   readonly cancelledBuildsCount: number;
   readonly wonAuctionsCount: number;
   readonly lostAuctionsCount: number;
+  readonly tenderAwardsWon: number;
+  readonly tenderLostCount: number;
+  readonly tenderNetProfit: number;
+  readonly constructionSpendB: number;
+  readonly netVoluntaryDebtL: number;
+  readonly spendDebtHeatDelta: number;
+  readonly utilizationHeatDelta: number;
+  readonly baseCooling: number;
+  readonly wasRecession: boolean;
+  readonly recessionRecoveryGain: number;
+  readonly qualifyingStimulusInRecession: boolean;
   readonly openingHeat: number;
   readonly rawHeatBeforeReset: number;
   readonly closingHeat: number;
   readonly recessionTriggered: boolean;
   readonly nextMacroState: MacroState;
+  readonly majorCashChanges: readonly { readonly kind: string; readonly amount: number }[];
 }
 
 export interface WebViewerHoldingEntry {
@@ -227,6 +258,7 @@ export interface WebViewerPayload {
   readonly clock: WebPhaseClock;
   readonly viewerMaxDebt: number;
   readonly viewerFinancials: WebViewerFinancialSummary;
+  readonly decisionClarity: ViewerDecisionClarityBundle;
   readonly lastSettlementSummary: WebViewerSettlementSummary | null;
   readonly annualHistory: readonly WebSettledYearHistoryEntry[];
   readonly publicState: PublicState;
@@ -396,6 +428,7 @@ function getCommandActorId(command: GameCommand): PlayerId | null {
     case 'approve_co_investment':
     case 'submit_sealed_bid':
     case 'submit_liquidation_bid':
+    case 'submit_municipal_tender':
     case 'submit_construction':
     case 'vote_demolish':
     case 'bank_borrow':
@@ -567,16 +600,46 @@ export class WebSessionStore {
 
     let cancelledInsuranceCount = 0;
     let cancelledInsuranceRefund = 0;
+    let tenderAwardsWon = 0;
+    let tenderLostCount = 0;
+    let tenderNetProfit = 0;
+    let buildSpendTotal = 0;
+    let auctionSpendTotal = 0;
     for (const entry of state.ledger) {
-      if (
-        entry.year === annual.year &&
-        entry.kind === 'insurance_cancelled_refund' &&
-        entry.playerId === viewerId
-      ) {
+      if (entry.year !== annual.year || entry.playerId !== viewerId) continue;
+      if (entry.kind === 'insurance_cancelled_refund') {
         cancelledInsuranceCount += 1;
         cancelledInsuranceRefund += entry.cashDelta ?? 0;
+      } else if (entry.kind === 'municipal_tender_awarded') {
+        tenderAwardsWon += 1;
+        tenderNetProfit += entry.cashDelta ?? 0;
+      } else if (entry.kind === 'municipal_tender_lost') {
+        tenderLostCount += 1;
+      } else if (entry.kind === 'construction_contribution') {
+        buildSpendTotal += entry.cashDelta ?? 0;
+      } else if (entry.kind === 'auction_won') {
+        auctionSpendTotal += entry.cashDelta ?? 0;
       }
     }
+
+    const expiredInsuranceCount = state.insurancePolicies.filter(
+      (pol) =>
+        pol.playerId === viewerId &&
+        pol.status === 'expired' &&
+        pol.expiresYear === annual.year,
+    ).length;
+
+    const majorCashChanges: Array<{ readonly kind: string; readonly amount: number }> = [];
+    if (holdingsProfit !== 0) majorCashChanges.push({ kind: 'holdings_profit', amount: holdingsProfit });
+    if (tenderNetProfit !== 0) majorCashChanges.push({ kind: 'tender_net_profit', amount: tenderNetProfit });
+    if (buildSpendTotal !== 0) majorCashChanges.push({ kind: 'construction_spend', amount: buildSpendTotal });
+    if (auctionSpendTotal !== 0) majorCashChanges.push({ kind: 'auction_spend', amount: auctionSpendTotal });
+    if (pDetail.interestDue > 0) majorCashChanges.push({ kind: 'bank_interest', amount: -pDetail.interestDue });
+    if (pDetail.wealthTaxPaid > 0) majorCashChanges.push({ kind: 'wealth_tax', amount: -pDetail.wealthTaxPaid });
+    if (cancelledInsuranceRefund > 0) majorCashChanges.push({ kind: 'insurance_refund', amount: cancelledInsuranceRefund });
+    if (pDetail.insurancePayoutReceived > 0) majorCashChanges.push({ kind: 'insurance_payout', amount: pDetail.insurancePayoutReceived });
+    if (pDetail.rescueBorrowed > 0) majorCashChanges.push({ kind: 'rescue_borrowed', amount: pDetail.rescueBorrowed });
+    if (pDetail.liquidationProceeds > 0) majorCashChanges.push({ kind: 'liquidation_proceeds', amount: pDetail.liquidationProceeds });
 
     let completedBuildsCount = 0;
     let cancelledBuildsCount = 0;
@@ -625,6 +688,7 @@ export class WebSessionStore {
       insurancePayout: pDetail.insurancePayoutReceived,
       cancelledInsuranceCount,
       cancelledInsuranceRefund,
+      expiredInsuranceCount,
       rescueBorrowed: pDetail.rescueBorrowed,
       liquidationProceeds: pDetail.liquidationProceeds,
       enteredChapter11: pDetail.enteredChapter11,
@@ -634,11 +698,24 @@ export class WebSessionStore {
       cancelledBuildsCount,
       wonAuctionsCount,
       lostAuctionsCount,
+      tenderAwardsWon,
+      tenderLostCount,
+      tenderNetProfit,
+      constructionSpendB: annual.constructionSpendB,
+      netVoluntaryDebtL: annual.netVoluntaryDebtL,
+      spendDebtHeatDelta: annual.spendDebtHeatDelta,
+      utilizationHeatDelta: annual.utilizationHeatDelta,
+      baseCooling: annual.wasRecession ? 0 : 8,
+      wasRecession: annual.wasRecession,
+      recessionRecoveryGain: annual.wasRecession ? Math.max(0, annual.closingHeat - annual.openingHeat) : 0,
+      qualifyingStimulusInRecession:
+        annual.wasRecession && annual.closingHeat - annual.openingHeat >= 20,
       openingHeat: annual.openingHeat,
       rawHeatBeforeReset,
       closingHeat: annual.closingHeat,
       recessionTriggered: annual.recessionTriggered,
       nextMacroState: annual.nextMacroState,
+      majorCashChanges,
     };
   }
 
@@ -968,6 +1045,7 @@ export class WebSessionStore {
       phase: session.state.phase,
       playerCount: session.state.playerOrder.length,
       hotseatPrivacy: session.hotseatPrivacy,
+      municipalTendersEnabled: isMunicipalTendersEnabled(session.state.config),
       claimedHumans: humanSeats.filter((s) => s.claimed).length,
       totalHumans: humanSeats.length,
       seats,
@@ -1026,15 +1104,19 @@ export class WebSessionStore {
     const mode: WebSessionMode = input.mode === 'multiplayer' ? 'multiplayer' : 'hotseat';
 
     const baseCfg = buildWave05BaselineConfig();
-    const patchedRaw = JSON.parse(
-      JSON.stringify(
-        cloneConfigWithPatch(baseCfg, {
-          ...(input.rules ? { rules: input.rules } : {}),
-          ...(input.modules ? { modules: input.modules } : {}),
-        }),
-      ),
-    ) as Record<string, unknown>;
+    const patchedRaw = JSON.parse(JSON.stringify(baseCfg)) as {
+      schemaVersion: string;
+      rules: Record<string, unknown>;
+      modules: Record<string, unknown>;
+    };
+    if (input.rules) {
+      Object.assign(patchedRaw.rules, input.rules);
+    }
+    if (input.modules) {
+      Object.assign(patchedRaw.modules, input.modules);
+    }
 
+    const enableWave10Schema = input.modules?.municipalTendersEnabled === true;
     const enableWave07Schema =
       input.modules?.rolesEnabled === true ||
       input.modules?.objectivesEnabled === true ||
@@ -1042,6 +1124,8 @@ export class WebSessionStore {
 
     if (typeof input.schemaVersion === 'string' && input.schemaVersion.trim().length > 0) {
       patchedRaw.schemaVersion = input.schemaVersion.trim();
+    } else if (enableWave10Schema) {
+      patchedRaw.schemaVersion = WAVE10_CONFIG_SCHEMA_VERSION;
     } else if (
       mode === 'multiplayer' ||
       input.rules?.ceoDelegationOnOwnerChange === 'auto_terminate'
@@ -2050,6 +2134,7 @@ export class WebSessionStore {
     const privateState = buildPlayerPrivateState(session.state, viewerId);
     const viewerMaxDebt = computePlayerMaxDebt(session.state, viewerId, session.state.config);
     const viewerFinancials = this.buildViewerFinancials(session, viewerId, viewerMaxDebt);
+    const decisionClarity = buildViewerDecisionClarity(publicState, privateState);
     const lastSettlementSummary = this.buildViewerLastSettlementSummary(session, viewerId);
     const annualHistory = this.buildViewerAnnualHistory(session, viewerId);
     const avatars = this.buildAvatarMap(session);
@@ -2070,6 +2155,7 @@ export class WebSessionStore {
       clock: this.computeClock(session),
       viewerMaxDebt,
       viewerFinancials,
+      decisionClarity,
       lastSettlementSummary,
       annualHistory,
       publicState,
@@ -2087,13 +2173,112 @@ export class WebSessionStore {
     viewerId: PlayerId,
     candidateCommand: GameCommand | readonly GameCommand[],
     seatToken?: string,
-  ): ActionPreviewResult {
+  ): ActionPreviewResult & {
+    readonly investmentComparison?: InvestmentComparison;
+    readonly insuranceRisk?: PreviewInsuranceRiskSummary;
+    readonly cashFlowBreakdown?: PreviewCashFlowBreakdown;
+  } {
     const session = this.requireSession(gameId);
     this.syncTimeline(session);
     this.assertViewerAllowed(session, viewerId, seatToken);
     const pub = buildPublicState(session.state);
     const priv = buildPlayerPrivateState(session.state, viewerId);
-    return previewActions(pub, priv, candidateCommand);
+    const res = previewActions(pub, priv, candidateCommand);
+    if (!res.ok) return res;
+
+    let investmentComparison: InvestmentComparison | undefined;
+    if (!Array.isArray(candidateCommand)) {
+      const cmd = candidateCommand as GameCommand;
+      if (
+        cmd.type === 'submit_construction' &&
+        (cmd.action === 'build' || cmd.action === 'upgrade')
+      ) {
+        const comp = buildInvestmentComparison(
+          pub,
+          priv,
+          cmd.tileIndex,
+          cmd.action,
+          cmd.buildingType,
+        );
+        if (comp.ok) {
+          investmentComparison = comp;
+        }
+      }
+    }
+
+    const insuranceRisk =
+      buildPreviewInsuranceRisk(pub, priv, res, candidateCommand) ?? undefined;
+    const cashFlowBreakdown =
+      buildPreviewCashFlowBreakdown(pub, priv, res, candidateCommand) ?? undefined;
+
+    if (
+      investmentComparison !== undefined ||
+      insuranceRisk !== undefined ||
+      cashFlowBreakdown !== undefined
+    ) {
+      return {
+        ...res,
+        ...(investmentComparison !== undefined ? { investmentComparison } : {}),
+        ...(insuranceRisk !== undefined ? { insuranceRisk } : {}),
+        ...(cashFlowBreakdown !== undefined ? { cashFlowBreakdown } : {}),
+      };
+    }
+    return res;
+  }
+
+  /**
+   * Computes strictly AC16-isolated Wave 10 hypothetical decision clarity (debt/asset insurance
+   * warning, custom campaign spend breakdown, tender quote preview, or investment comparison)
+   * using ONLY buildPublicState + buildPlayerPrivateState.
+   */
+  clarityForViewer(
+    gameId: string,
+    viewerId: PlayerId,
+    query: {
+      readonly heatInsurance?: HeatInsuranceHypothetical;
+      readonly campaignSpend?: number;
+      readonly tenderQuote?: number;
+      readonly investment?: {
+        readonly tileIndex: number;
+        readonly action: 'build' | 'upgrade';
+        readonly buildingType?: BuildingType;
+      };
+    },
+    seatToken?: string,
+  ): {
+    readonly ok: true;
+    readonly revision: number;
+    readonly objectiveProgress: ViewerDecisionClarityBundle['objectiveProgress'];
+    readonly heatInsurance: ViewerHeatInsuranceAnalysis;
+    readonly politics: ViewerPoliticsClarity;
+    readonly tenders: ViewerTenderClarity;
+    readonly investmentComparison:
+      | InvestmentComparison
+      | { readonly ok: false; readonly code: string; readonly message: string }
+      | null;
+  } {
+    const session = this.requireSession(gameId);
+    this.syncTimeline(session);
+    this.assertViewerAllowed(session, viewerId, seatToken);
+    const pub = buildPublicState(session.state);
+    const priv = buildPlayerPrivateState(session.state, viewerId);
+    return {
+      ok: true,
+      revision: session.revision,
+      objectiveProgress: buildViewerDecisionClarity(pub, priv).objectiveProgress,
+      heatInsurance: buildHeatInsuranceAnalysis(pub, priv, query.heatInsurance),
+      politics: buildViewerPoliticsClarity(pub, priv, query.campaignSpend),
+      tenders: buildViewerTenderClarity(pub, priv, query.tenderQuote),
+      investmentComparison: query.investment
+        ? buildInvestmentComparison(
+            pub,
+            priv,
+            query.investment.tileIndex,
+            query.investment.action,
+            query.investment.buildingType,
+          )
+        : null,
+    };
   }
 
   private getOpenPublicMotionSnapshot(state: GameState): {

@@ -235,13 +235,15 @@ export function getInsurancePremium(openingHeat: number, isRecession: boolean): 
 
 /**
  * Maximum active recession insurance policies per GDD Section 6:
- * min(3, floor((bankDebt + Book value of owned C and I holdings) / 1000))
+/**
+ * Computes exact insurance exposure = bankDebt + sum of share-weighted Book value
+ * across owned Commercial (C) and Industrial (I) tiles.
  */
-export function computePlayerInsuranceLimit(
+export function computePlayerInsuranceExposure(
   state: GameState,
   playerId: PlayerId,
   config: GameConfig,
-): number {
+): Rational {
   const player = getOwnValue(state.players, playerId);
   if (!player) {
     throw new RangeError(`Unknown playerId: ${playerId}`);
@@ -259,6 +261,18 @@ export function computePlayerInsuranceLimit(
       rational(BigInt(book) * BigInt(shares), BigInt(tile.totalShares)),
     );
   }
+  return exposure;
+}
+
+/**
+ * min(3, floor((bankDebt + Book value of owned C and I holdings) / 1000))
+ */
+export function computePlayerInsuranceLimit(
+  state: GameState,
+  playerId: PlayerId,
+  config: GameConfig,
+): number {
+  const exposure = computePlayerInsuranceExposure(state, playerId, config);
   const rawLimit = toSafeNumber(
     floorRational(mulRational(exposure, rational(1, INSURANCE_CONSTANTS.capacityDivisor))),
     `insuranceLimit(${playerId})`,

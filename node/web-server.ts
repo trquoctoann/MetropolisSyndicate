@@ -524,6 +524,50 @@ export async function startWebServer(options?: {
           return;
         }
 
+        if (method === 'POST' && action === 'clarity') {
+          const rawBody = await readJsonBody(req);
+          const body =
+            typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+              ? (rawBody as {
+                  readonly viewerId?: string;
+                  readonly heatInsurance?: {
+                    readonly extraBuildSpend?: number;
+                    readonly debtDelta?: number;
+                    readonly sellTileIndex?: number;
+                    readonly sellShares?: number;
+                  };
+                  readonly campaignSpend?: number;
+                  readonly tenderQuote?: number;
+                  readonly investment?: {
+                    readonly tileIndex: number;
+                    readonly action: 'build' | 'upgrade';
+                    readonly buildingType?: 'R' | 'I' | 'C' | 'P';
+                  };
+                })
+              : {};
+          if (typeof body.viewerId !== 'string') {
+            sendJson(res, 400, {
+              ok: false,
+              error: { code: 'INVALID_REQUEST', message: 'viewerId is required' },
+            });
+            return;
+          }
+          const seatToken = extractSeatToken(req, parsedUrl, rawBody);
+          const clarity = store.clarityForViewer(
+            gameId,
+            body.viewerId,
+            {
+              ...(body.heatInsurance ? { heatInsurance: body.heatInsurance } : {}),
+              ...(typeof body.campaignSpend === 'number' ? { campaignSpend: body.campaignSpend } : {}),
+              ...(typeof body.tenderQuote === 'number' ? { tenderQuote: body.tenderQuote } : {}),
+              ...(body.investment ? { investment: body.investment } : {}),
+            },
+            seatToken,
+          );
+          sendJson(res, 200, clarity);
+          return;
+        }
+
         if (method === 'POST' && action === 'step-bots') {
           const rawBody = await readJsonBody(req);
           const body =

@@ -376,6 +376,15 @@
     if (s.wonAuctionsCount > 0) {
       parts.push(t('settleItemAuctionsWon', { n: s.wonAuctionsCount }));
     }
+    if ((s.tenderAwardsWon ?? 0) > 0 || (s.tenderLostCount ?? 0) > 0) {
+      parts.push(
+        t('w10SettleTenderSummary', {
+          won: s.tenderAwardsWon ?? 0,
+          lost: s.tenderLostCount ?? 0,
+          net: signedMoney(s.tenderNetProfit ?? 0),
+        }),
+      );
+    }
     if (s.enteredChapter11) {
       parts.push(t('settleItemCh11'));
     }
@@ -616,17 +625,38 @@
       (priv.ownSupplyContractOffers || []).filter((o) => o.status === 'open' && o.counterpartyId === vid).length;
 
     const openVetoes = (pub.publicDecrees || []).filter(
-      (d) => d.year === pub.year && d.status === 'pending_veto' && pub.activeMayorId !== vid,
+      (d) =>
+        d.year === pub.year &&
+        d.status === 'pending_veto' &&
+        pub.activeMayorId !== vid &&
+        !Object.hasOwn(d.vetoVotes || {}, vid),
+    ).length;
+    const openBallotsList = view.decisionClarity?.politics?.openBallots || [];
+    const openUnvotedBallots = openBallotsList.filter(
+      (b) => b.viewerEligible && !b.viewerHasVoted,
     ).length;
     const openMotionsCount =
-      openVetoes +
-      (pub.openNoConfidenceMotion && pub.activeMayorId !== vid ? 1 : 0) +
-      (pub.openAntitrustCases || []).filter((c) => c.defendantId !== vid).length;
+      openBallotsList.length > 0
+        ? openUnvotedBallots
+        : openVetoes +
+          (pub.openNoConfidenceMotion &&
+          pub.activeMayorId !== vid &&
+          !Object.hasOwn(pub.openNoConfidenceMotion.votes || {}, vid)
+            ? 1
+            : 0) +
+          (pub.openAntitrustCases || []).filter(
+            (c) => c.defendantId !== vid && !Object.hasOwn(c.votes || {}, vid),
+          ).length;
     const openLiqCount =
       !pub.liquidationAuctionsClosed
         ? (pub.bankLiquidationLots || []).length +
           (pub.antitrustForcedLots || []).filter((l) => l.auctionYear === pub.year && l.status === 'pending_auction').length
         : 0;
+    const openTenderCanBid = Boolean(
+      view.decisionClarity?.tenders?.enabled &&
+        view.decisionClarity.tenders.status === 'active' &&
+        view.decisionClarity.tenders.canSubmitNow,
+    );
 
     let urgent = null;
     if (stage === 'phase2_veto' && openVetoes > 0) {
@@ -637,6 +667,8 @@
       urgent = { text: t('guideUrgentOffers', { n: openOffersCount }), action: 'open-contracts' };
     } else if (openMotionsCount > 0) {
       urgent = { text: t('guideUrgentMotions', { n: openMotionsCount }), action: 'open-finance' };
+    } else if (openTenderCanBid && stage === 'phase2_negotiation') {
+      urgent = { text: t('w10TenderOpenPanelBtn'), action: 'open-tender-panel' };
     }
 
     if (priv.connectionStatus === 'disconnected') {
@@ -1239,6 +1271,65 @@
       } else if (uiState.inspectorPreviewError) {
         previewBox = `<div class="w9-blocked-note">${esc(t('tilePreviewFailed', { msg: uiState.inspectorPreviewError }))}</div>`;
       } else if (uiState.inspectorPreview) {
+        const comp = uiState.inspectorPreview.investmentComparison;
+        const compareHtml = comp
+          ? (() => {
+              const histStr =
+                Array.isArray(comp.recentProfitHistory) && comp.recentProfitHistory.length > 0
+                  ? comp.recentProfitHistory.map((p) => signedMoney(p)).join(' / ')
+                  : t('w10NoProfitHistory');
+              const condVfRow =
+                typeof comp.commitOption.conditionalCurrentYearVfinalDelta === 'number'
+                  ? `<tr><td>${esc(t('w10VfinalCondY1012'))}</td><td>$0</td><td class="${comp.commitOption.conditionalCurrentYearVfinalDelta >= 0 ? 'pos' : 'neg'}">${signedMoney(comp.commitOption.conditionalCurrentYearVfinalDelta)}</td></tr>`
+                  : '';
+              const combinedVfRow =
+                typeof comp.commitOption.conditionalCombinedVfinalDelta === 'number'
+                  ? `<tr><td>${esc(t('w10VfinalCombinedY1012'))}</td><td>$0</td><td class="${comp.commitOption.conditionalCombinedVfinalDelta >= 0 ? 'pos' : 'neg'}">${signedMoney(comp.commitOption.conditionalCombinedVfinalDelta)}</td></tr>`
+                  : '';
+              const heatRow = comp.heatImpact
+                ? (() => {
+                    const hi = comp.heatImpact;
+                    const txt = hi.isRecession
+                      ? t('w10InvestHeatRecession', {
+                          open: hi.openingHeat,
+                          proj: hi.recessionProjectedHeat ?? hi.openingHeat + 10,
+                          bonus: hi.recessionEnactedStimulusBonus ? t('w10InvestHeatStimBonus') : '',
+                        })
+                      : t('w10InvestHeatNormal', {
+                          before: money(hi.ownSpendBefore),
+                          after: money(hi.ownSpendAfter),
+                          delta: hi.ownSpendHeatDelta >= 0 ? `+${hi.ownSpendHeatDelta}` : String(hi.ownSpendHeatDelta),
+                          need: money(hi.additionalSpendForNextHeatStep ?? 0),
+                        });
+                    return `<div class="w9-muted-note" style="margin-top:6px"><strong>${esc(t('w10InvestHeatRow'))}:</strong> ${esc(txt)}</div>`;
+                  })()
+                : '';
+              return `<div class="w10-clarity-box" data-w10-invest-compare="1">
+                <div class="w10-clarity-head">
+                  <strong>${esc(t('w10InvestCompareTitle'))}</strong>
+                  <span class="w10-status-pill conditional">${esc(t('w10YearsLeft'))}: ${comp.yearsRemaining}</span>
+                </div>
+                <table class="w10-compare-table">
+                  <thead><tr><th></th><th>${esc(t('w10KeepCashCol'))}</th><th>${esc(t('w10CommitCol'))}</th></tr></thead>
+                  <tbody>
+                    <tr><td>${esc(t('w10ImmediateOutlay'))}</td><td>$0</td><td>${money(comp.commitOption.immediateOutlay)}</td></tr>
+                    <tr><td>${esc(t('w10FreeHeldCash'))}</td><td>${money(comp.keepCash.freeCash)} / ${money(comp.keepCash.heldCash)}</td><td>${money(comp.commitOption.projectedFreeCash)} / ${money(comp.commitOption.projectedHeldCash)}</td></tr>
+                    <tr><td>${esc(t('w10ApLeft'))}</td><td>${comp.keepCash.apRemaining}</td><td>${comp.commitOption.projectedApRemaining}</td></tr>
+                    <tr><td>${esc(t('w10OpProfitDelta'))}</td><td>$0</td><td class="${comp.commitOption.incrementalOperatingProfit >= 0 ? 'pos' : 'neg'}">${signedMoney(comp.commitOption.incrementalOperatingProfit)}</td></tr>
+                    <tr><td>${esc(t('w10VfinalBookDelta'))}</td><td>$0</td><td class="${comp.commitOption.tileVfinalBookOnlyDelta >= 0 ? 'pos' : 'neg'}">${signedMoney(comp.commitOption.tileVfinalBookOnlyDelta)}</td></tr>
+                    ${condVfRow}
+                    ${combinedVfRow}
+                    <tr><td>${esc(t('w10EstWealthTax'))}</td><td>${money(comp.keepCash.estimatedWealthTax)}</td><td>${money(comp.commitOption.estimatedWealthTax)}</td></tr>
+                  </tbody>
+                </table>
+                ${heatRow}
+                <div class="w9-muted-note" style="margin-top:6px">
+                  ${esc(t('w10ListBookChange'))}: ${money(comp.bookBefore)} → ${money(comp.bookAfter)} (${signedMoney(comp.bookDelta)}) · ${esc(t('w10SharesAfter'))}: ${comp.keepCash.shares.toLocaleString()}/${comp.keepCash.totalShares.toLocaleString()} → ${comp.commitOption.shares.toLocaleString()}/${comp.commitOption.totalShares.toLocaleString()} · ${esc(t('w10ProfitHistory'))}: ${esc(histStr)}
+                </div>
+                <div class="w9-muted-note" style="margin-top:4px">${esc(t('w10InvestDisclaimer'))}</div>
+              </div>`;
+            })()
+          : '';
         previewBox = `<div class="w9-preview-box">
             <strong>${esc(t('tilePreviewTitle'))}</strong>
             <div class="w9-kv-grid">
@@ -1247,6 +1338,7 @@
               <div><span>${esc(t('previewProfitDelta'))}</span><b class="${uiState.inspectorPreview.profitDelta >= 0 ? 'pos' : 'neg'}">${signedMoney(uiState.inspectorPreview.profitDelta)}</b></div>
               <div><span>${esc(t('previewNetBenefit'))}</span><b class="${uiState.inspectorPreview.netBenefit >= 0 ? 'pos' : 'neg'}">${signedMoney(uiState.inspectorPreview.netBenefit)}</b></div>
             </div>
+            ${compareHtml}
           </div>`;
       }
 
@@ -1459,6 +1551,34 @@
       );
     }
 
+    const tenderTilePackages =
+      view.decisionClarity?.tenders?.enabled && view.decisionClarity.tenders.isProgramYearNow
+        ? (view.decisionClarity.tenders.currentYearPackages || []).filter(
+            (pkg) => pkg.status === 'open' && pkg.viewerEligible && (pkg.viewerQualifyingTiles || []).includes(i),
+          )
+        : [];
+    const tenderTileBanner =
+      tenderTilePackages.length > 0
+        ? `<div class="w10-clarity-box" data-w10-tile-tender="1">
+            <div class="w10-clarity-head">
+              <strong>${esc(t('w10TenderTitle'))}</strong>
+              <button type="button" class="w9-chip-btn" data-w9-act="open-tender-panel">${esc(t('w10TenderOpenPanelBtn'))}</button>
+            </div>
+            ${tenderTilePackages
+              .map(
+                (pkg) =>
+                  `<div class="small">${esc(
+                    t('w10TenderTileDiscover', {
+                      key: pkg.key,
+                      districts: pkg.districts.join(' + '),
+                      ceil: money(pkg.ceiling),
+                    }),
+                  )}</div>`,
+              )
+              .join('')}
+          </div>`
+        : '';
+
     sheet.innerHTML = `
       <button type="button" class="w9-close-btn" data-w9-act="close-sheet" aria-label="${esc(t('hudClose'))}">${svgIcon('close')}</button>
       <div class="w9-sheet-eyebrow">#${pad2(i)} ${tile.district ? '· ' + esc(tile.district) : ''}</div>
@@ -1498,6 +1618,7 @@
       </div>` : ''}
 
       ${pendingBidBanners.join('')}
+      ${tenderTileBanner}
 
       <div class="w9-actions-section">
         ${actionsHtml}
@@ -1572,21 +1693,98 @@
           ${pPub?.role ? `<div><strong>${esc(t('assetsRoleLabel'))}:</strong> ${esc(i18n()?.getRoleMeta(pPub.role)?.name ?? pPub.role)} — ${esc(i18n()?.getRoleMeta(pPub.role)?.summary ?? '')}</div>` : ''}
           ${priv.secretObjective ? `<div><strong>${esc(t('assetsObjectiveLabel'))}:</strong> ${esc(i18n()?.getObjectiveMeta(priv.secretObjective)?.name ?? priv.secretObjective)} (+${i18n()?.getObjectiveMeta(priv.secretObjective)?.points ?? 0}) — ${esc(i18n()?.getObjectiveMeta(priv.secretObjective)?.desc ?? '')}</div>` : ''}
         </div>` : ''}
+        ${(() => {
+          const objProg = view.decisionClarity?.objectiveProgress;
+          if (!objProg || !objProg.available || !objProg.objectiveId) return '';
+          const objMeta = i18n()?.getObjectiveMeta?.(objProg.objectiveId);
+          const statusMap = {
+            final_achieved: { cls: 'achieved', txt: t('w10ObjStatusFinalAchieved', { pts: objProg.points }) },
+            final_missed: { cls: 'missed', txt: t('w10ObjStatusFinalMissed') },
+            locked_achieved: { cls: 'achieved', txt: t('w10ObjStatusLockedAchieved', { pts: objProg.points }) },
+            currently_met: { cls: 'achieved', txt: t('w10ObjStatusCurrentlyMet', { pts: objProg.points }) },
+            in_progress: { cls: 'conditional', txt: t('w10ObjStatusInProgress', { pts: objProg.points }) },
+          };
+          const stInfo = statusMap[objProg.status] || { cls: 'conditional', txt: objProg.status };
+          const fmtUnit = (val, unit) =>
+            unit === 'cash' ? money(val) : unit === 'boolean' ? (val ? '1' : '0') : String(val);
+
+          let detailBanner = '';
+          if (objProg.cashFortressDetail) {
+            const cf = objProg.cashFortressDetail;
+            const taxLabel = cf.taxKind === 'actual' ? t('w10ObjTaxActual') : t('w10ObjTaxProjected');
+            detailBanner = `<div class="small" style="margin-top:6px">
+              <div><strong>${esc(t('w10ObjCashFortressLine', { pre: money(cf.preTaxCash), taxLabel, tax: money(cf.wealthTax), after: money(cf.cashAfterTax) }))}</strong>${cf.afterTaxShortfall > 0 ? ` — <span class="neg">${esc(t('w10ObjShortfall', { val: money(cf.afterTaxShortfall) }))}</span>` : ` — <span class="pos">${esc(t('w10ObjMetTag'))}</span>`}</div>
+              <div>${esc(t('w10ObjDebtLine', { total: money(cf.totalDebt), bank: money(cf.bankDebt), p2p: money(cf.activeP2PDebt) }))}</div>
+              <div>${esc(t('w10ObjDevPlotsLine', { cur: cf.developedCeoCount }))}</div>
+            </div>`;
+          } else if (objProg.cityCreditorDetail) {
+            const cc = objProg.cityCreditorDetail;
+            detailBanner = `<div class="small" style="margin-top:6px">
+              <div><strong>${esc(t('w10ObjCreditorLine', { int: money(cc.qualifyingInterest), cap: cc.currentRateCapPct, bor: cc.qualifyingBorrowerCount }))}</strong></div>
+              ${cc.subThresholdLoansOrOffersCount > 0 ? `<div class="neg">${esc(t('w10ObjCreditorSubWarn', { n: cc.subThresholdLoansOrOffersCount }))}</div>` : ''}
+            </div>`;
+          }
+
+          const condRows = (objProg.conditions || [])
+            .map((c) => {
+              const cLabel = t(`w10Cond_${c.key}`);
+              const rightTxt = c.met
+                ? `${fmtUnit(c.current, c.unit)} / ${fmtUnit(c.target, c.unit)} · ${t('w10ObjMetTag')}`
+                : `${fmtUnit(c.current, c.unit)} / ${fmtUnit(c.target, c.unit)} · ${t('w10ObjShortfall', { val: fmtUnit(c.shortfall, c.unit) })}`;
+              return `<div class="w10-cond-row ${c.met ? 'met' : ''}">
+                <span>${esc(cLabel)}</span>
+                <b class="${c.met ? 'pos' : ''}">${esc(rightTxt)}</b>
+              </div>`;
+            })
+            .join('');
+
+          return `<div class="w10-clarity-box" data-w10-objective-progress="${esc(objProg.objectiveId)}" style="margin-top:14px">
+            <div class="w10-clarity-head">
+              <strong>${esc(t('w10ObjProgressTitle'))}: ${esc(objMeta?.name ?? objProg.objectiveId)}</strong>
+              <span class="w10-status-pill ${stInfo.cls}">${esc(stInfo.txt)}</span>
+            </div>
+            <div class="w9-muted-note">${esc(objMeta?.desc ?? '')}</div>
+            ${detailBanner}
+            <div class="w10-cond-list">${condRows}</div>
+          </div>`;
+        })()}
         ${view.lastSettlementSummary ? (() => {
           const s = view.lastSettlementSummary;
           const heatInfo = s.recessionTriggered && typeof s.rawHeatBeforeReset === 'number'
             ? `${s.closingHeat} (${t('marketHeatResetBadge', { raw: s.rawHeatBeforeReset })})`
             : `${s.closingHeat}`;
+          const heatBreakdownLine = s.wasRecession
+            ? t('w10SettleHeatRecession', {
+                open: s.openingHeat,
+                close: s.closingHeat,
+                gain: s.recessionRecoveryGain ?? Math.max(0, s.closingHeat - s.openingHeat),
+                stim: s.qualifyingStimulusInRecession ? t('w10SettleHeatRecessionStim') : '',
+              })
+            : typeof s.constructionSpendB === 'number'
+              ? t('w10SettleHeatBreakdown', {
+                  open: s.openingHeat,
+                  B: money(s.constructionSpendB),
+                  L: money(s.netVoluntaryDebtL ?? 0),
+                  sd: s.spendDebtHeatDelta ?? 0,
+                  ut: s.utilizationHeatDelta ?? 0,
+                  cool: s.baseCooling ?? 8,
+                  raw: s.rawHeatBeforeReset,
+                  close: s.closingHeat,
+                })
+              : '';
           return `<div class="w9-settlement-card">
             <div class="w9-settlement-head">
               <h3>${esc(t('assetsLastSettlementTitle', { y: s.year }))}</h3>
               <button type="button" class="link-btn" data-w9-act="lookup-market">${esc(t('assetsOpenMarketTrends'))}</button>
             </div>
+            ${heatBreakdownLine ? `<div class="w10-clarity-box ${s.recessionTriggered ? 'warn' : ''}" style="margin:6px 0 10px"><div>${esc(heatBreakdownLine)}</div>${s.recessionTriggered ? `<div><strong>${esc(t('w10SettleRecessionReset'))}</strong></div>` : ''}</div>` : ''}
             <div class="w9-stat-row"><span>${esc(t('marketSeriesOwn'))}</span><b class="${s.holdingsProfit >= 0 ? 'pos' : 'neg'}">${signedMoney(s.holdingsProfit)}</b></div>
+            ${(s.tenderAwardsWon ?? 0) > 0 || (s.tenderLostCount ?? 0) > 0 ? `<div class="w9-stat-row"><span>${esc(t('w10SettleTenderSummary', { won: s.tenderAwardsWon ?? 0, lost: s.tenderLostCount ?? 0, net: signedMoney(s.tenderNetProfit ?? 0) }))}</span><b class="${(s.tenderNetProfit ?? 0) >= 0 ? 'pos' : 'neg'}">${signedMoney(s.tenderNetProfit ?? 0)}</b></div>` : ''}
             ${s.bankInterestPaid > 0 ? `<div class="w9-stat-row"><span>${esc(t('settleItemInterest', { amt: money(s.bankInterestPaid) }))}</span><b class="neg">-${money(s.bankInterestPaid)}</b></div>` : ''}
             ${s.wealthTaxPaid > 0 ? `<div class="w9-stat-row"><span>${esc(t('settleItemTax', { amt: money(s.wealthTaxPaid) }))}</span><b class="neg">-${money(s.wealthTaxPaid)}</b></div>` : ''}
             ${s.insurancePayout > 0 ? `<div class="w9-stat-row"><span>${esc(t('settleItemInsPayout', { amt: money(s.insurancePayout) }))}</span><b class="pos">+${money(s.insurancePayout)}</b></div>` : ''}
             ${s.cancelledInsuranceCount > 0 ? `<div class="w9-stat-row"><span>${esc(t('settleItemInsCancelled', { n: s.cancelledInsuranceCount, amt: money(s.cancelledInsuranceRefund) }))}</span><b class="pos">+${money(s.cancelledInsuranceRefund)}</b></div>` : ''}
+            ${(s.expiredInsuranceCount ?? 0) > 0 ? `<div class="w9-stat-row"><span>${esc(t('w10SettleExpiredIns', { n: s.expiredInsuranceCount }))}</span><b>0</b></div>` : ''}
             ${s.completedBuildsCount > 0 || s.cancelledBuildsCount > 0 ? `<div class="w9-stat-row"><span>${esc(t('settleRowConstruction'))}</span><b>${esc([s.completedBuildsCount > 0 ? t('settleItemBuildsDone', { n: s.completedBuildsCount }) : '', s.cancelledBuildsCount > 0 ? t('settleItemBuildsCancelled', { n: s.cancelledBuildsCount }) : ''].filter(Boolean).join(' · '))}</b></div>` : ''}
             ${s.wonAuctionsCount > 0 ? `<div class="w9-stat-row"><span>${esc(t('settleRowAuction'))}</span><b>${esc(t('settleItemAuctionsWon', { n: s.wonAuctionsCount }))}</b></div>` : ''}
             ${s.enteredChapter11 ? `<div class="w9-stat-row"><span>${esc(t('finalColCh11'))}</span><b class="neg">${esc(t('settleItemCh11'))}</b></div>` : ''}
@@ -1664,6 +1862,22 @@
               })
             : t('assetsPendingBid', { tile: pad2(b.primaryTile), amt: money(b.primaryBid) });
           items.push({ tile: b.primaryTile, label: lbl, right: money(b.depositLocked ?? b.primaryBid) });
+        }
+      }
+      for (const b of priv.ownMunicipalTenderBids || []) {
+        if (b.year === pub.year && b.status === 'pending') {
+          if (b.id) matchedOrderIds.add(b.id);
+          if (b.holdId) matchedHoldIds.add(b.holdId);
+          items.push({
+            tile: -1,
+            label: t('w10TenderPrivateReceipt', {
+              y: b.year,
+              key: b.packageKey,
+              quote: money(b.quote),
+              status: i18n()?.translateOrderStatus ? i18n().translateOrderStatus(b.status) : b.status,
+            }),
+            right: money(b.depositLocked ?? 100),
+          });
         }
       }
       for (const c of priv.ownCovertOrders || []) {
@@ -1893,12 +2107,45 @@
     } else {
       const eventMeta = pub.activeEvent ? i18n()?.getEventMeta(pub.activeEvent) : null;
       const decrees = (pub.publicDecrees || []).filter((d) => d.year === pub.year);
+      const hi = view.decisionClarity?.heatInsurance;
+      const budgetSub =
+        (pub.municipalTenderReserve ?? 0) > 0
+          ? t('w10PolBudgetSplit', { spendable: money(pub.publishedCityBudget), reserve: money(pub.municipalTenderReserve) })
+          : pub.activeMayorId
+            ? t('marketMayorLabel', { name: playerName(view, pub.activeMayorId) })
+            : t('marketNoMayor');
       bodyHtml = `
         <div class="w9-summary-row">
           <div><span>${esc(t('marketCycleTitle'))}</span><strong>${esc(i18n()?.getMacroLabel(pub.macroState) ?? pub.macroState)}</strong><span class="sub">${esc(t('hudHeat'))}: ${pub.heat} / 90</span></div>
           <div><span>${esc(t('assetsBaseRate'))}</span><strong>${fin?.effectiveBaseRatePct ?? pub.config.macro[pub.macroState].baseRatePct}%</strong><span class="sub">${esc(t('assetsBankRate'))}: ${fin ? (rationalNum(fin.viewerBankRate) * 100).toFixed(1) + '%' : '—'}</span></div>
-          <div><span>${esc(t('hudCityBudget'))}</span><strong>${money(pub.publishedCityBudget)}</strong><span class="sub">${esc(pub.activeMayorId ? t('marketMayorLabel', { name: playerName(view, pub.activeMayorId) }) : t('marketNoMayor'))}</span></div>
+          <div><span>${esc(t('hudCityBudget'))}</span><strong>${money(pub.publishedCityBudget)}</strong><span class="sub">${esc(budgetSub)}</span></div>
         </div>
+        ${hi ? `<div class="w10-clarity-box" style="margin-bottom:12px">
+          <strong>${esc(t('w10HeatInsTitle'))}</strong>
+          <div class="small" style="margin-top:4px">${esc(
+            hi.isRecession
+              ? t('w10HeatRecessionLine', {
+                  open: hi.openingHeat,
+                  proj: hi.recessionProjectedHeatWithEnacted ?? (hi.openingHeat + 10),
+                  gain: (hi.recessionProjectedHeatWithEnacted ?? (hi.openingHeat + 10)) - hi.openingHeat,
+                })
+              : t('w10HeatStepLine', {
+                  spend: money(hi.ownQualifyingSpend),
+                  pts: hi.ownSpendHeatPoints,
+                  need: money(hi.additionalSpendForNextHeatStep),
+                  cool: hi.baseCooling,
+                }),
+          )}</div>
+          ${hi.isRecession ? `<div class="small" style="margin-top:3px">${esc(
+            hi.pendingQualifyingStimulus
+              ? t('w10HeatRecessionStimPending', { proj: hi.recessionProjectedHeatWithPending ?? (hi.openingHeat + 20) })
+              : hi.enactedQualifyingStimulus
+                ? t('w10InvestHeatStimBonus')
+                : t('w10HeatRecessionStimNone'),
+          )}</div>` : ''}
+          <div class="small" style="margin-top:4px">${esc(t('w10InsExposureLine', { exp: money(hi.currentExposureFloor), cap: hi.currentCapacity, act: hi.activePolicies.length, price: hi.policyPrice !== null ? money(hi.policyPrice) : t('drawerInsClosed') }))}</div>
+          <div class="w9-muted-note" style="margin-top:4px">${esc(t('w10StrikeNoStack'))}</div>
+        </div>` : ''}
         <div class="w9-note">
           <strong>${esc(t('marketActiveEvent'))}:</strong>
           ${eventMeta ? `${esc(eventMeta.name)} — ${esc(eventMeta.summary)}` : esc(t('marketNoEvent'))}
@@ -1907,8 +2154,17 @@
         ${decrees.length ? decrees.map((d) => {
           const kindLabel = i18n()?.translateDecreeKind ? i18n().translateDecreeKind(d.decree.kind) : d.decree.kind;
           const statusLabel = i18n()?.translateDecreeStatus ? i18n().translateDecreeStatus(d.status) : d.status;
-          const detailVal = d.decree.amount !== undefined
-            ? money(d.decree.amount)
+          const nSeats = Math.max(1, pub.playerOrder.length);
+          const detailVal = d.decree.kind === 'stimulus'
+            ? (() => {
+                const perSeat = Math.floor((d.decree.amount ?? 0) / nSeats);
+                const normTotal = perSeat * nSeats;
+                return d.status === 'vetoed'
+                  ? t('w10DecreeVetoedZero')
+                  : d.status === 'enacted'
+                    ? t('w10DecreeRealizedStim', { actual: money(d.actualSpend ?? normTotal), each: money(Math.floor((d.actualSpend ?? normTotal) / nSeats)) })
+                    : `${money(normTotal)} (${money(perSeat)}/p)`;
+              })()
             : d.decree.deltaPct !== undefined
               ? `${d.decree.deltaPct > 0 ? '+' : ''}${d.decree.deltaPct}%`
               : d.decree.target ?? '';
@@ -2475,6 +2731,7 @@
     setText('lbl-roles-enabled', 'lobbyRolesLabel');
     setText('lbl-objectives-enabled', 'lobbyObjectivesLabel');
     setText('lbl-events-enabled', 'lobbyEventsLabel');
+    setText('lbl-tenders-enabled', 'lobbyTendersLabel');
     setText('curtain-eyebrow', 'curtainEyebrow');
     setText('curtain-body', 'curtainBody');
     setText('btn-reveal-curtain', 'curtainReveal');
@@ -2890,6 +3147,7 @@
           oneTimeCost: prev.oneTimeCost ?? 0,
           profitDelta: rationalNum(imp.portfolioProfitDelta ?? 0),
           netBenefit: rationalNum(imp.netBenefitAfterOneTimeCost ?? 0),
+          investmentComparison: prev.investmentComparison || null,
         };
         uiState.inspectorPreviewError = null;
       } else {
@@ -3093,6 +3351,18 @@
         t('toastObjectiveSelected'),
       );
       if (ok) closeSheet(false);
+      return;
+    }
+    if (act === 'open-tender-panel') {
+      openActionsDrawer('tile');
+      const tcEl = document.getElementById('municipal-tenders-card');
+      if (tcEl && typeof tcEl.scrollIntoView === 'function') {
+        try {
+          tcEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } catch {
+          // Ignore scrollIntoView limitations in headless DOM tests.
+        }
+      }
       return;
     }
     if (act === 'quick-trade' || act === 'quick-cobuild' || act === 'quick-delegate' || act === 'quick-covert') {

@@ -1,6 +1,6 @@
-# Metropolis Syndicate · Complete Engine, Simulator & 3D Multiplayer Web Table (Waves 01–09)
+# Metropolis Syndicate · Complete Engine, Simulator & 3D Multiplayer Web Table (Waves 01–10)
 
-A TypeScript implementation of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md), [Wave 03 review](reviews/03-r3.md), [Wave 04 review](reviews/04-r3.md), [Wave 05 review](reviews/05-r3.md), [Wave 06 review](reviews/06-r5.md), [Wave 07 review](reviews/07-r4.md) and [Wave 08 review](reviews/08-r4.md) for scope and verification status.
+A TypeScript implementation of the rules in [GDD v2.2.1](docs/GDD-v2.2.1.md). See the [implementation handoff](HANDOFF.md), [acceptance criteria](docs/ACCEPTANCE.md), [Wave 01 review](reviews/01-r4.md), [Wave 02 review](reviews/02-r2.md), [Wave 03 review](reviews/03-r3.md), [Wave 04 review](reviews/04-r3.md), [Wave 05 review](reviews/05-r3.md), [Wave 06 review](reviews/06-r5.md), [Wave 07 review](reviews/07-r4.md), [Wave 08 review](reviews/08-r4.md) and [Wave 09 review](reviews/09-r6.md) for scope and verification status.
 
 ## Run on Windows
 
@@ -16,7 +16,7 @@ npm.cmd run typecheck
 # Validate all browser client scripts (including vendored Three.js r180)
 npm.cmd run check:web
 
-# Run the full game test suite (Waves 01–09, covering all 25/25 ACs, roles, objectives, events, P2P, contracts, Option A, simulator, multiplayer web, and Wave 09 3D/VI-EN/avatars/history)
+# Run the full game test suite (Waves 01–10, covering all 25/25 ACs, roles, objectives, events, P2P, contracts, Option A, simulator, multiplayer web, Wave 09 3D/VI-EN/avatars/history, and Wave 10 decision clarity & municipal service tenders)
 npm.cmd test
 
 # Replay the Wave 01 fixed-seed construction sample
@@ -37,13 +37,22 @@ npm.cmd run example:wave07
 # Replay the Wave 08 fixed-seed Option A CEO succession & schema 1.3.0 sample
 npm.cmd run example:wave08
 
+# Replay the Wave 10 fixed-seed 12-year optional Municipal Service Tenders pilot sample (schema 1.4.0, formatVersion 1.1.0)
+npm.cmd run example:wave10
+
 # Run the Wave 05 reproducible Monte Carlo balance study (4P/5P/6P baselines + 5 paired single-variable comparisons)
 npm.cmd run sim:wave05
 
-# Run the full local release verification gate (typecheck, web syntax check, all game tests, all 6 replay examples, standalone arithmetic checks)
+# Run the Wave 10 reproducible balance & pilot evaluation studies (Studies 1–3; optional --out <json-path>)
+npm.cmd run study:wave10 -- --out deliveries/10-r1-data/wave10-studies.json
+
+# Run the full local release verification gate (typecheck, web syntax check, all game tests, all 7 replay examples, standalone arithmetic checks)
 npm.cmd run check:release
 
-# Launch the local/LAN 4–6 player Hotseat & Multiplayer web server (default http://127.0.0.1:4173)
+# Run optional real-browser Edge WebGL 2 QA tests for Wave 10 (requires external Playwright + Microsoft Edge)
+$env:PLAYWRIGHT_MODULE="<path-to-playwright>"; node --test --test-concurrency=1 --test-reporter=spec tests/wave10-ui.browser.mjs
+
+# Launch the local/LAN 4–6 player Hotseat & Multiplayer web server (default http://127.0.0.1:4173; Municipal Service Tenders OFF by default, opt-in under Detailed Settings)
 npm.cmd run web
 ```
 
@@ -54,7 +63,8 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 - `config/default-v2.2.1.json` remains unchanged at `schemaVersion: "1.1.0"` with accepted prototype defaults (`creditCheckMode: "both_ends"`, `antitrustRevenueBasis: "post_fee"`, `antitrustIncludeHubs: true`) so all Wave 01–06 replay bundles, tests, and Monte Carlo cohorts remain byte-for-byte backward compatible.
 - `buildWave07Config(overrides?)` constructs a validated `schemaVersion: "1.2.0"` configuration preserving accepted Wave 07 behavior (Year 0 role & objective setup, annual events, and legacy `'preserve'` CEO delegation succession unless explicitly overridden).
 - `buildWave08Config(overrides?)` constructs a validated `schemaVersion: "1.3.0"` configuration enabling the **project-owner-approved Option A rule clarification** (`rules.ceoDelegationOnOwnerChange: "auto_terminate"`): active CEO delegations automatically terminate whenever `ownerCEO` changes (across direct trades, Step 2 dilution, Bank liquidation auctions, antitrust forced sales, P2P foreclosure, and Step 10b.2 liquidation), preserving unchanged-control delegations, `buildContractLockedUntilStep2` locks through Step 2, already-accrued settled payments, displaced-order AP/escrow refunds, and sanitized public ledger/player notifications.
-- In the web lobby (`npm.cmd run web`), players can choose between **Local Hotseat** (shared device with privacy curtain) and **Multiplayer Room** (room code, per-seat cryptographic tokens, and real-time per-viewer sanitized Server-Sent Events), configure all Section 11 modules, and select Option A (`auto_terminate`, default) or Wave 07 compatibility (`preserve`).
+- `buildWave10Config(overrides?)` constructs a validated `schemaVersion: "1.4.0"` configuration adding the optional experimental `modules.municipalTendersEnabled` flag (**`false` by default**). Enabling `municipalTendersEnabled: true` requires `schemaVersion: "1.4.0"` and exports `ReplayBundle` `formatVersion: "1.1.0"`, while disabled tables and all Wave 01–09 schemas (`1.0.0`–`1.3.0`) remain byte-for-byte compatible (`formatVersion: "1.0.0"`, zero tender ledger noise, Hub rate 8%, GDD v2.2.1 defaults untouched).
+- In the web lobby (`npm.cmd run web`), players can choose between **Local Hotseat** (shared device with privacy curtain) and **Multiplayer Room** (room code, per-seat cryptographic tokens, and real-time per-viewer sanitized Server-Sent Events), configure all Section 11 modules, select Option A (`auto_terminate`, default) or Wave 07 compatibility (`preserve`), and optionally enable the experimental **Municipal Service Tenders Pilot (Years 10–12)** under Detailed Settings.
 
 ## Wave 01 scope
 
@@ -133,6 +143,13 @@ The Wave 01 sample ends in year 2 after construction (`REPLAY_DETERMINISTIC_OK`)
 - **09.6 · Interactive 32-Tile 3D Board, Slow Camera Rig & Non-WebGL Fallback (`web/scene3d.js`, `web/vendor/three-r180.js`):** Locally vendored tree-shaken Three.js r180 (`RoundedBoxGeometry` included, MIT license in `web/vendor/THREE-LICENSE.txt`, zero runtime CDN, zero runtime reads of `output/` or `reviews/`). Renders all 32 clockwise tiles, distinctive civic corners (0/8/16/24), active/inactive Hubs (4/12/20/28), bare land, R1–R3, I1–I3, C1–C3, P1–P2, viewer-only pending build ghosts (strictly private), 16 animated two-lane cars + river ferry independent of game clock with pause/reduced-motion/hidden-tab suspension, slow horizontal orbit (~10°/100px mouse, ~12°/100px touch) with locked elevation during drag, constant scale across all 8 45°-stop bearings, numbered owner-coded overhead mode + return to prior camera, wheel/pinch zoom, bounded pan, focus clear of inspector, keyboard navigation, GPU resource reuse/disposal, and a synchronized playable 32-tile `noGPU` fallback.
 - **09.7 · Contextual Next-Action Guidance (`web/ui-shell.js`):** Authoritative stage- and viewer-aware guidance across every stage (Year 0 land/role/objective drafts, Phase 1 election/decrees, Phase 2 veto/liquidation/negotiation/blocked reasons, Ready/waiting, Phase 3 settlement, Year 12 Legacy scoring, paused/disconnected/Adaptive takeover) surfacing expiring offers, votes, and liquidation windows immediately without auto-submitting orders.
 
+## Wave 10 scope (Decision Clarity, Optional Municipal Service Tenders Pilot & Balance Studies)
+
+- **10.1 · Decision Clarity (`engine/decision-clarity.ts`, `node/web-session.ts`, `node/web-server.ts`, `web/*`):** Strictly AC16-isolated bilingual (VI/EN) explanations derived exclusively from `PublicState` and the viewer's `PlayerPrivateState` (plus `POST /api/games/:id/clarity` and enriched `POST /api/games/:id/preview`). Covers Build/Upgrade vs Keep Cash comparison (immediate outlay, held/free cash, AP, 1-year operating delta, list-price Book, actual profit history, shares, Book-only `Vfinal` delta and conditional Year 10–12 profit delta, estimated wealth tax, assumptions), pre-commitment Heat & Insurance checks (incremental spend, next Heat step, cooling `-8`, recession `90 → 15`, exposure, capacity, newest-first cancellation & 80% refund warning before debt/asset edits, public non-stacking strike rule without revealing rival targets, ordered post-settlement Heat & cash breakdown), actionable private progress across all 12 secret objectives matching `engine/scoring.ts` predicates (including Cash Fortress actual vs projected tax & after-tax shortfall, City Creditor `$300` principal / `base+4pp` cap / distinct borrowers, scrubbed on viewer/table changes), and election/politics clarity (exact voter weight breakdown with custom campaign spend & tier minimums/excess/next tier, explicit separate ballot reminders & deadlines for veto/no-confidence/antitrust including filers without auto-voting, decree impacts, and spendable vs tender-reserve budget separation preserving actual budget privacy).
+- **10.2 · Experimental Municipal Service Tenders Pilot (`engine/tenders.ts`, `sim/bots.ts`, `node/wave10-example.ts`):** Opt-in experimental mechanic (**OFF by default**, `schemaVersion: "1.4.0"`, `ReplayBundle` `formatVersion: "1.1.0"`). At Year 9 close after scheduled Step 11 budget reconciliation, reads public reconciled `B` once (`B <= 899`: inactive; `900..1,799`: 1 citywide package, `C = min(250, floor(B/6))`, reserve `3C`; `B >= 1,800`: 2 rotating district-pair packages `A/B`, `C = min(250, floor(B/12))`, reserve `6C`; never probes hidden budgets when reconciliation is absent). Freezes prior-year closing `ownerCEO` developed R/I/C/P eligibility per package, accepts at most 1 optional sealed quote (`100..C`, `1 AP`, `$100` escrow hold, no backup/auto-fund) in Phase 2 of Years 10–12, resolves at Phase 2 lock before market in fixed package order by lowest quote then annual `tieOrder`, releases losing holds retaining AP, pays winners from the reserve (real invoice accounted once in term operating delta; internal reserve transfers grant zero term performance credit; unused annual allocation released to spendable budget; zero holds and zero reserve at Year 12 close), and enforces AC16 privacy on bids and previews.
+- **10.3 · Contextual Negotiation Suggestion & Live Integration:** Surfaces at most one editable-draft bilateral deal suggestion (Priority Supply Contract, Conditional Construction, or City Creditor/Banker P2P Loan) from visible board and viewer finances without peeking rival wallets or auto-submitting, plus eligible-plot tender discovery and duplicate-submit locks.
+- **10.4 · Reproducible Balance Studies (`node/wave10-studies.ts`, `npm.cmd run study:wave10`):** Isolated studies (strictly outside `reviews/`, production defaults untouched) covering Study 1 (Municipal Service Tenders OFF vs ON across 24 seeds × 4/5/6 seats under standard and no-late-cutoff sensitivity bots), Study 2 (Hub rate 8% vs 7% under controlled independent role × strategy rotation with Wilson 95% confidence intervals), and Study 3 (Industry I2/I3 single-factor sensitivity plus targeted Heat 60–64 insurance adverse-selection & threshold-crossing cases).
+
 ## Local Asset Inventory & Third-Party Attribution
 
 All web client assets are served locally from `web/` with zero runtime external network or CDN requests:
@@ -169,7 +186,9 @@ All web client assets are served locally from `web/` with zero runtime external 
 | `p2p.ts` | Private bilateral P2P loan offers, collateral locking, voluntary repayment, Step 8b interest/principal settlement, Banker P2P bonus, City Creditor tracking and single collateral seizure on default |
 | `politics.ts` | Elections (skipping disconnected unsubmitted ballots), voter weights, term budget tracking, mayor decrees, vetoes, embezzlement, reconciliation, Media Mogul inspection and Step 11 term close |
 | `covert.ts` | Phase 2 covert orders (security with hired CEO `spendLimit`, strikes, audits, duplicate-guarded no-confidence, antitrust with unpledged locking), voting and Step 3 resolution |
-| `auction.ts` | Phase 2 lock hook, lot-bound public Bank/antitrust liquidation auctions (with Speculation Shark 10% Bank refund) and sealed bid settlement |
+| `auction.ts` | Phase 2 lock hook, lot-bound public Bank/antitrust liquidation auctions (with Speculation Shark 10% Bank refund), sealed bid settlement and Phase 2 lock tender adjudication |
+| `tenders.ts` | Wave 10 optional Municipal Service Tenders pilot (Year 9 reconciled funding, rotating district packages, frozen eligibility snapshots, sealed quotes, Phase 2 lock resolution and reserve release) |
+| `decision-clarity.ts` | Strictly AC16-isolated viewer decision clarity (investment comparison, Heat/insurance pre-commitment risk, all 12 private objective trackers, politics/ballot clarity, tender clarity and editable negotiation suggestions) |
 | `construction.ts` | Building, upgrades (with Builder/event cost modifiers & list-price Book/share issuance), demolition votes, joint funding and dilution |
 | `contracts.ts` | Private bilateral Direct Share Trades and escrow-backed Conditional Construction Contracts (GDD Section 6) |
 | `advanced-contracts.ts` | Private bilateral CEO Delegation, Priority Supply Contracts, Revenue Sharing, Wagers and Political Pledges (plus breach disclosure & Step 8c/10a settlement) |

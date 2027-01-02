@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, validateConfig } from './config.ts';
+import { DEFAULT_CONFIG, isMunicipalTendersEnabled, validateConfig } from './config.ts';
 import { drawAnnualEvent } from './events.ts';
 import {
   buildInitialTiles,
@@ -521,6 +521,22 @@ export function createGame(input: CreateGameInput): GameState {
     sealedBids: [],
     liquidationBids: [],
     constructionOrders: [],
+    ...(isMunicipalTendersEnabled(config)
+      ? {
+          municipalTenders: {
+            status: 'pending_funding' as const,
+            fundedYear: null,
+            reconciledBudgetBase: null,
+            packagesPerYear: 0 as const,
+            ceiling: 0,
+            initialReserve: 0,
+            remainingReserve: 0,
+            packages: [],
+            bids: [],
+            resolvedYears: [],
+          },
+        }
+      : {}),
     lastMarketReport: null,
     lastYearEndAntitrust: null,
     lastAnnualSettlement: null,
@@ -1657,9 +1673,10 @@ export function assertStateInvariants(
     }
   }
 
-  // Reconcile actualCityBudget, publishedCityBudget, termOperatingBudgetDelta, and player prestige against ledger entries.
+  // Reconcile actualCityBudget, publishedCityBudget, municipalTenderReserve, termOperatingBudgetDelta, and player prestige against ledger entries.
   let reconciledActualBudget = 0;
   let reconciledPublishedBudget = 0;
+  let reconciledTenderReserve = 0;
   let reconciledTermDelta = 0;
   const reconciledPrestige = new Map<PlayerId, number>();
   for (const id of state.playerOrder) {
@@ -1719,6 +1736,32 @@ export function assertStateInvariants(
       reconciledTermDelta -= amount;
     } else if (entry.kind === 'budget_reconciled') {
       reconciledPublishedBudget = reconciledActualBudget;
+    } else if (entry.kind === 'municipal_tender_reserve_funded') {
+      const reserveAmt = readNonNegInt(
+        entry.id,
+        'municipal_tender_reserve_funded initialReserve',
+        entry.detail.initialReserve,
+      );
+      reconciledActualBudget -= reserveAmt;
+      reconciledPublishedBudget -= reserveAmt;
+      reconciledTenderReserve += reserveAmt;
+    } else if (entry.kind === 'municipal_tender_awarded') {
+      const invoicePaid = readNonNegInt(
+        entry.id,
+        'municipal_tender_awarded invoicePaid',
+        entry.detail.invoicePaid,
+      );
+      reconciledTenderReserve -= invoicePaid;
+      reconciledTermDelta -= invoicePaid;
+    } else if (entry.kind === 'municipal_tender_reserve_released') {
+      const releasedAmt = readNonNegInt(
+        entry.id,
+        'municipal_tender_reserve_released amount',
+        entry.detail.amount,
+      );
+      reconciledTenderReserve -= releasedAmt;
+      reconciledActualBudget += releasedAmt;
+      reconciledPublishedBudget += releasedAmt;
     } else if (entry.kind === 'term_opened' || entry.kind === 'term_closed') {
       reconciledTermDelta = 0;
     } else if (entry.kind === 'park_prestige_awarded' && entry.playerId !== null) {
@@ -1728,6 +1771,70 @@ export function assertStateInvariants(
   }
   if (state.actualCityBudget < 0) {
     throw new Error(`actualCityBudget cannot be negative, got ${state.actualCityBudget}`);
+  }
+  if (reconciledTenderReserve < 0) {
+    throw new Error(`reconciledTenderReserve cannot be negative, got ${reconciledTenderReserve}`);
+  }
+  const actualTenderReserve = state.municipalTenders?.remainingReserve ?? 0;
+  if (!isMunicipalTendersEnabled(config)) {
+    if (state.municipalTenders !== undefined && state.municipalTenders !== null) {
+      throw new Error('municipalTenders must be absent when modules.municipalTendersEnabled is false');
+    }
+    if (reconciledTenderReserve !== 0) {
+      throw new Error(
+        `Non-zero tender reserve ${reconciledTenderReserve} while municipalTendersEnabled is false`,
+      );
+    }
+  } else if (state.municipalTenders) {
+    const mt = state.municipalTenders;
+    if (actualTenderReserve !== reconciledTenderReserve) {
+      throw new Error(
+        `Municipal tender reserve mismatch: state=${actualTenderReserve}, ledgerReconciled=${reconciledTenderReserve}`,
+      );
+    }
+    if (
+      mt.reconciledBudgetBase !== null &&
+      mt.initialReserve > Math.floor(mt.reconciledBudgetBase / 2)
+    ) {
+      throw new Error(
+        `Municipal tender initialReserve ${mt.initialReserve} exceeds half of reconciledBudgetBase ${mt.reconciledBudgetBase}`,
+      );
+    }
+    const seenTenderBidByPlayerYear = new Set<string>();
+    for (const tb of mt.bids) {
+      if (!Object.hasOwn(state.players, tb.playerId)) {
+        throw new Error(`MunicipalTenderBid ${tb.id} references unknown player ${tb.playerId}`);
+      }
+      const pyKey = `${tb.year}:${tb.playerId}`;
+      if (seenTenderBidByPlayerYear.has(pyKey)) {
+        throw new Error(
+          `Player ${tb.playerId} has duplicate municipal tender bids in year ${tb.year}`,
+        );
+      }
+      seenTenderBidByPlayerYear.add(pyKey);
+      if (tb.status === 'pending') {
+        const matchHold = state.escrowHolds.find(
+          (h) =>
+            h.id === tb.holdId &&
+            h.playerId === tb.playerId &&
+            h.purpose === 'municipal_tender' &&
+            h.amount === 100,
+        );
+        if (!matchHold) {
+          throw new Error(`Pending MunicipalTenderBid ${tb.id} lacks matching $100 escrow hold`);
+        }
+      }
+    }
+    if (state.phase === 'game_over') {
+      if (mt.remainingReserve !== 0) {
+        throw new Error(
+          `Municipal tender remainingReserve must be 0 at game_over, got ${mt.remainingReserve}`,
+        );
+      }
+      if (mt.bids.some((b) => b.status === 'pending')) {
+        throw new Error('Pending municipal tender bids cannot remain at game_over');
+      }
+    }
   }
   if (
     state.actualCityBudget !== reconciledActualBudget ||

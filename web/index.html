@@ -130,6 +130,10 @@
                   <input id="setup-events-enabled" type="checkbox" checked />
                   <span id="lbl-events-enabled">Annual Economic Events (35% Chance, 8 Events)</span>
                 </label>
+                <label class="field checkbox-field">
+                  <input id="setup-tenders-enabled" type="checkbox" />
+                  <span id="lbl-tenders-enabled">Municipal Service Tenders Pilot (Years 10–12, experimental · OFF by default)</span>
+                </label>
               </div>
             </details>
 
@@ -324,10 +328,12 @@
                 <div id="selected-tile-card" class="card"></div>
                 <div id="tile-actions-card" class="card"></div>
                 <div id="liquidation-card" class="card hidden"></div>
+                <div id="municipal-tenders-card" class="card hidden"></div>
                 <div id="autofund-card" class="card"></div>
               </div>
 
               <div id="tab-contracts" class="tab-pane">
+                <div id="negotiation-suggestion-panel" class="card hidden"></div>
                 <div id="direct-trade-panel" class="card"></div>
                 <div id="conditional-contract-panel" class="card"></div>
                 <div id="p2p-loan-panel" class="card"></div>

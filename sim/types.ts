@@ -25,6 +25,15 @@ export const ALL_BOT_STRATEGIES: readonly BotStrategyId[] = Object.freeze([
   'conservative',
 ]);
 
+export interface BotBehaviorFlags {
+  /**
+   * Study 1 sensitivity flag: removes bot-only late-game heuristics (Year 10 sealed-bid
+   * cutoff, Year 12 build-type restriction, Year 12 security cutoff) while preserving all
+   * game rules and AC16 information isolation. Defaults to false.
+   */
+  readonly disableLateActionCutoffs?: boolean;
+}
+
 /**
  * Strict information-isolated input passed to every bot decision hook.
  * Bots receive ONLY sanitized PublicState, their own PlayerPrivateState, and
@@ -35,11 +44,46 @@ export interface BotDecisionContext {
   readonly publicState: PublicState;
   readonly privateState: PlayerPrivateState;
   readonly rng: RngState;
+  readonly botBehaviorFlags?: BotBehaviorFlags;
+}
+
+export type TenderDecisionReason =
+  | 'submitted_bid'
+  | 'blocked_no_ap_spent_elsewhere'
+  | 'blocked_insufficient_cash'
+  | 'blocked_already_submitted'
+  | 'voluntary_pass_cash_reserve'
+  | 'voluntary_pass_low_ev'
+  | 'voluntary_pass_abstention_roll';
+
+export interface BotTenderDecisionRecord {
+  readonly year: number;
+  readonly playerId: PlayerId;
+  readonly strategy: BotStrategyId;
+  readonly eligiblePackageCount: number;
+  readonly apRemainingAtDecision: number;
+  readonly freeCashAtDecision: number;
+  readonly priorApActionsThisTurn: readonly string[];
+  /** Actions already planned/spent earlier in this turn before evaluating tenders (separated from remaining options — W10-R2d). */
+  readonly hadPriorBuildOrUpgradeThisTurn: boolean;
+  readonly hadPriorLandBidThisTurn: boolean;
+  readonly hadPriorOffensiveCovertThisTurn: boolean;
+  readonly hadPriorNonDefensiveApThisTurn: boolean;
+  /** Strictly remaining legal non-defensive 1-AP alternatives still executable immediately before the tender decision (W10-R2d). */
+  readonly hasLegalBuildOrUpgradeAlt: boolean;
+  readonly hasLegalLandBidAlt: boolean;
+  readonly hasLegalOffensiveCovertAlt: boolean;
+  readonly hasAnyLegalNonDefensiveAlt: boolean;
+  readonly reason: TenderDecisionReason;
+  readonly submittedPackageKey: string | null;
+  readonly submittedQuote: number | null;
+  readonly bestCandidateExpectedNet: number | null;
 }
 
 export interface BotStepOutput {
   readonly commands: readonly GameCommand[];
   readonly rng: RngState;
+  readonly tenderDecision?: BotTenderDecisionRecord;
 }
 
 export interface BotPolicy {
@@ -87,6 +131,10 @@ export interface RunSimulatedGameOptions {
    * Optional deterministic disconnect / reconnect schedule for Wave 07F lifecycle testing.
    */
   readonly disconnectSchedule?: readonly SimulatedDisconnectEvent[];
+  /**
+   * Optional Wave 10 simulation sensitivity flags (disabled by default).
+   */
+  readonly botBehaviorFlags?: BotBehaviorFlags;
 }
 
 export interface Debt400PlayerYearSample {
@@ -174,6 +222,7 @@ export interface SimulatedGameTelemetry {
   readonly antitrustLotsSoldToPlayers: number;
   readonly antitrustLotsBoughtByBank: number;
   readonly debtSamples: readonly Debt400PlayerYearSample[];
+  readonly tenderDecisions: readonly BotTenderDecisionRecord[];
   readonly replayVerified: boolean;
 }
 

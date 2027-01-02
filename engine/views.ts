@@ -11,7 +11,7 @@ import { validateConfig } from './config.ts';
 import { resolveConstruction, getEffectiveConstructionCost } from './construction.ts';
 import { resolveCovertStep3 } from './covert.ts';
 import { getActiveEvent, getEffectiveBaseRateAdjustmentPct } from './events.ts';
-import { getMajorityVoteThreshold } from './politics.ts';
+import { getMajorityVoteThreshold, getUnderdogVoterSet } from './politics.ts';
 import {
   type PortfolioMarketImpact,
   evaluatePortfolioMarketImpact,
@@ -58,6 +58,9 @@ import type {
   MacroState,
   MarketSettlementReport,
   MayorDecreeOrder,
+  MunicipalTenderBid,
+  MunicipalTenderPackageKey,
+  MunicipalTenderProgramStatus,
   ObjectiveId,
   P2PLoan,
   P2PLoanOffer,
@@ -186,6 +189,32 @@ export interface PublicAntitrustCase {
   readonly threshold: number;
 }
 
+export interface PublicMunicipalTenderPackage {
+  readonly year: number;
+  readonly key: MunicipalTenderPackageKey;
+  readonly districts: readonly ('Q1' | 'Q2' | 'Q3' | 'Q4')[];
+  readonly ceiling: number;
+  readonly eligiblePlayerIds: readonly PlayerId[];
+  readonly eligibleTilesByPlayer: Readonly<Record<PlayerId, readonly number[]>>;
+  readonly status: 'open' | 'awarded' | 'unfilled';
+  readonly winnerId: PlayerId | null;
+  readonly winningQuote: number | null;
+  readonly validBidCount: number;
+  readonly unusedReleased: number;
+}
+
+export interface PublicMunicipalTenderState {
+  readonly status: MunicipalTenderProgramStatus;
+  readonly fundedYear: number | null;
+  readonly reconciledBudgetBase: number | null;
+  readonly packagesPerYear: 0 | 1 | 2;
+  readonly ceiling: number;
+  readonly initialReserve: number;
+  readonly remainingReserve: number;
+  readonly packages: readonly PublicMunicipalTenderPackage[];
+  readonly resolvedYears: readonly number[];
+}
+
 /**
  * GDD Section 11 PublicState: strictly excludes unrevealed seed, rngState, actualCityBudget,
  * termOperatingBudgetDelta, secret embezzlement, rivals' wallets/debts/objectives, and
@@ -202,6 +231,8 @@ export interface PublicState {
   readonly macroState: MacroState;
   readonly publishedCityBudget: number;
   readonly publishedCityBudgetUnaudited: true;
+  readonly municipalTenderReserve: number;
+  readonly municipalTenders: PublicMunicipalTenderState | null;
   readonly playerOrder: readonly PlayerId[];
   readonly draftOrder: readonly PlayerId[];
   readonly draftCursor: number;
@@ -265,6 +296,9 @@ export interface PlayerPrivateState {
   readonly lockedCash: number;
   readonly freeCash: number;
   readonly bankDebt: number;
+  readonly openingBankDebt: number;
+  /** Viewer's own +1 underdog vote eligibility while an election ballot is open; null outside open elections to preserve AC16 privacy. */
+  readonly isElectionUnderdog: boolean | null;
   readonly autoFundLimit: number;
   readonly apRemaining: number;
   readonly netWorth: Rational;
@@ -289,6 +323,7 @@ export interface PlayerPrivateState {
   readonly ownOrderCoInvestorHolds: readonly EscrowHold[];
   readonly ownSealedBids: readonly SealedBidOrder[];
   readonly ownLiquidationBids: readonly LiquidationBidOrder[];
+  readonly ownMunicipalTenderBids: readonly MunicipalTenderBid[];
   readonly ownConstructionOrders: readonly ConstructionOrder[];
   readonly ownCovertOrders: readonly CovertOrder[];
   readonly ownElectionBallots: readonly ElectionBallotOrder[];
@@ -397,6 +432,8 @@ const PUBLIC_LEDGER_HIDDEN_KINDS = new Set<LedgerEntry['kind']>([
   'supply_contract_cancelled',
   'supply_contract_signed',
   'supply_contract_settled',
+  'municipal_tender_submitted',
+  'municipal_tender_lost',
 ]);
 
 /**
@@ -669,6 +706,36 @@ export function buildPublicState(serverState: ServerState): PublicState {
           };
         })();
 
+  const publicMunicipalTenders: PublicMunicipalTenderState | null =
+    serverState.municipalTenders
+      ? {
+          status: serverState.municipalTenders.status,
+          fundedYear: serverState.municipalTenders.fundedYear,
+          reconciledBudgetBase: serverState.municipalTenders.reconciledBudgetBase,
+          packagesPerYear: serverState.municipalTenders.packagesPerYear,
+          ceiling: serverState.municipalTenders.ceiling,
+          initialReserve: serverState.municipalTenders.initialReserve,
+          remainingReserve: serverState.municipalTenders.remainingReserve,
+          packages: serverState.municipalTenders.packages.map((pkg) => ({
+            year: pkg.year,
+            key: pkg.key,
+            districts: [...pkg.districts],
+            ceiling: pkg.ceiling,
+            eligiblePlayerIds: [...pkg.eligiblePlayerIds],
+            eligibleTilesByPlayer: Object.fromEntries(
+              Object.entries(pkg.eligibleTilesByPlayer).map(([pid, tiles]) => [pid, [...tiles]]),
+            ),
+            status: pkg.status,
+            // Strictly withhold adjudication fields while open (AC16 privacy).
+            winnerId: pkg.status === 'open' ? null : pkg.winnerId,
+            winningQuote: pkg.status === 'open' ? null : pkg.winningQuote,
+            validBidCount: pkg.status === 'open' ? 0 : pkg.validBidCount,
+            unusedReleased: pkg.status === 'open' ? 0 : pkg.unusedReleased,
+          })),
+          resolvedYears: [...serverState.municipalTenders.resolvedYears],
+        }
+      : null;
+
   return deepCloneAndFreeze({
     config: validateConfig(serverState.config),
     configVersion: serverState.configVersion,
@@ -680,6 +747,8 @@ export function buildPublicState(serverState: ServerState): PublicState {
     macroState: serverState.macroState,
     publishedCityBudget: serverState.publishedCityBudget,
     publishedCityBudgetUnaudited: true as const,
+    municipalTenderReserve: serverState.municipalTenders?.remainingReserve ?? 0,
+    municipalTenders: publicMunicipalTenders,
     playerOrder: [...serverState.playerOrder],
     draftOrder: [...serverState.draftOrder],
     draftCursor: serverState.draftCursor,
@@ -852,6 +921,15 @@ export function buildPlayerPrivateState(
     }
   }
 
+  const openingSnap = serverState.yearStartSnapshot
+    ? getOwnValue(serverState.yearStartSnapshot.players, viewerId)
+    : undefined;
+  const openingBankDebt = openingSnap ? openingSnap.bankDebt : 0;
+  const isElectionUnderdog =
+    serverState.electionPending && !serverState.electionResolved
+      ? getUnderdogVoterSet(serverState).has(viewerId)
+      : null;
+
   return deepCloneAndFreeze({
     viewerId,
     year: serverState.year,
@@ -859,6 +937,8 @@ export function buildPlayerPrivateState(
     lockedCash: player.lockedCash,
     freeCash: getFreeCash(player),
     bankDebt: player.bankDebt,
+    openingBankDebt,
+    isElectionUnderdog,
     autoFundLimit: player.autoFundLimit,
     apRemaining: player.apRemaining,
     netWorth: Object.freeze({ n: nw.n, d: nw.d }),
@@ -889,6 +969,9 @@ export function buildPlayerPrivateState(
       .filter((b) => b.playerId === viewerId)
       .map((b) => ({ ...b })),
     ownLiquidationBids: serverState.liquidationBids
+      .filter((b) => b.playerId === viewerId)
+      .map((b) => ({ ...b })),
+    ownMunicipalTenderBids: (serverState.municipalTenders?.bids ?? [])
       .filter((b) => b.playerId === viewerId)
       .map((b) => ({ ...b })),
     ownConstructionOrders: serverState.constructionOrders
@@ -1012,7 +1095,7 @@ export type ActionPreviewResult =
       readonly error: CommandError;
     };
 
-function reconstructHypotheticalState(
+export function reconstructHypotheticalState(
   publicState: PublicState,
   privateState: PlayerPrivateState,
   config: GameConfig,
@@ -1492,6 +1575,30 @@ function reconstructHypotheticalState(
       coInvestors: o.coInvestors.map((c) => ({ ...c })),
       demolishVotes: { ...o.demolishVotes },
     })),
+    ...(publicState.municipalTenders !== null
+      ? {
+          municipalTenders: {
+            status: publicState.municipalTenders.status,
+            fundedYear: publicState.municipalTenders.fundedYear,
+            reconciledBudgetBase: publicState.municipalTenders.reconciledBudgetBase,
+            packagesPerYear: publicState.municipalTenders.packagesPerYear,
+            ceiling: publicState.municipalTenders.ceiling,
+            initialReserve: publicState.municipalTenders.initialReserve,
+            remainingReserve: publicState.municipalTenders.remainingReserve,
+            packages: publicState.municipalTenders.packages.map((p) => ({
+              ...p,
+              districts: [...p.districts],
+              eligiblePlayerIds: [...p.eligiblePlayerIds],
+              eligibleTilesByPlayer: Object.fromEntries(
+                Object.entries(p.eligibleTilesByPlayer).map(([pid, tiles]) => [pid, [...tiles]]),
+              ),
+            })),
+            // Viewer's own bids only — rivals' sealed tender quotes never enter preview (AC16).
+            bids: (privateState.ownMunicipalTenderBids ?? []).map((b) => ({ ...b })),
+            resolvedYears: [...publicState.municipalTenders.resolvedYears],
+          },
+        }
+      : {}),
     lastMarketReport: publicState.lastMarketReport,
     lastYearEndAntitrust: publicState.lastYearEndAntitrust,
     lastAnnualSettlement: null,
@@ -1507,7 +1614,8 @@ function reconstructHypotheticalState(
 function advancePreviewToMarketBoard(state: GameState): GameState {
   let cur = state;
   if (cur.phase === 'phase2_negotiation') {
-    const auc = resolveSealedAuction(cur);
+    // Never settle sealed municipal tenders as uncontested wins during preview (Wave 10 10.3 / AC16).
+    const auc = resolveSealedAuction(cur, undefined, { skipMunicipalTenders: true });
     if (auc.ok) cur = auc.state;
   }
   if (cur.phase === 'phase3_after_auction') {
@@ -1522,25 +1630,35 @@ function advancePreviewToMarketBoard(state: GameState): GameState {
 }
 
 /**
- * GDD Section 4.3 & Section 11 conditional forecast:
- * `previewActions(publicState, myPrivateState, candidateAction, config)`
- * Takes ONLY publicState + viewer's privateState (never ServerState!) and runs the exact
- * same resolveMarket / auction / construction logic as the server, guaranteeing AC16
- * information isolation by construction.
+ * Reconstructs strictly authorized baseline and candidate hypothetical states at both
+ * the end of Phase 2 (immediately before the Phase 2 lock checkpoint) and the post-Step-3
+ * market board, sharing the exact AC16 isolation and conditional counterparty funding rules
+ * used by previewActions (W10-R2a, W10-R2c).
  */
-export function previewActions(
+export function prepareHypotheticalCandidateStates(
   publicState: PublicState,
   myPrivateState: PlayerPrivateState,
   candidateAction: GameCommand | readonly GameCommand[],
   providedConfig?: GameConfig,
-): ActionPreviewResult {
+):
+  | {
+      readonly ok: true;
+      readonly config: GameConfig;
+      readonly baseHypothetical: GameState;
+      readonly afterPhase2Hypothetical: GameState;
+      readonly beforeBoard: GameState;
+      readonly afterBoard: GameState;
+    }
+  | {
+      readonly ok: false;
+      readonly error: CommandError;
+    } {
   const viewerId = myPrivateState.viewerId;
   if (!getOwnValue(publicState.publicPlayers, viewerId)) {
-    return deepCloneAndFreeze({
-      ok: false as const,
-      viewerId,
+    return {
+      ok: false,
       error: { code: 'UNKNOWN_PLAYER', message: `Viewer "${viewerId}" is not present in publicState` },
-    });
+    };
   }
 
   const baseHypothetical = reconstructHypotheticalState(
@@ -1550,11 +1668,10 @@ export function previewActions(
   );
   const bound = resolveBoundConfig(baseHypothetical, providedConfig);
   if (!bound.ok) {
-    return deepCloneAndFreeze({
-      ok: false as const,
-      viewerId,
+    return {
+      ok: false,
       error: { code: bound.code, message: bound.message },
-    });
+    };
   }
   const config = bound.config;
 
@@ -1562,9 +1679,7 @@ export function previewActions(
     ? candidateAction
     : [candidateAction as GameCommand];
 
-  // Baseline: viewer's currently visible board + own queued orders.
   const beforeBoard = advancePreviewToMarketBoard(baseHypothetical);
-  const beforeCash = getOwnValue(beforeBoard.players, viewerId)!.cash;
 
   // Candidate: apply hypothetical action(s) on top of baseHypothetical.
   // For hypothetical outgoing bilateral proposals paired with acceptance in a preview sequence,
@@ -1647,12 +1762,56 @@ export function previewActions(
   for (const act of actions) {
     const res = applyCommand(afterHypothetical, act);
     if (!res.ok) {
-      return deepCloneAndFreeze({ ok: false as const, viewerId, error: res.error });
+      return { ok: false, error: res.error };
     }
     afterHypothetical = res.state;
   }
 
   const afterBoard = advancePreviewToMarketBoard(afterHypothetical);
+  return {
+    ok: true,
+    config,
+    baseHypothetical,
+    afterPhase2Hypothetical: afterHypothetical,
+    beforeBoard,
+    afterBoard,
+  };
+}
+
+/**
+ * GDD Section 4.3 & Section 11 conditional forecast:
+ * `previewActions(publicState, myPrivateState, candidateAction, config)`
+ * Takes ONLY publicState + viewer's privateState (never ServerState!) and runs the exact
+ * same resolveMarket / auction / construction logic as the server, guaranteeing AC16
+ * information isolation by construction.
+ */
+export function previewActions(
+  publicState: PublicState,
+  myPrivateState: PlayerPrivateState,
+  candidateAction: GameCommand | readonly GameCommand[],
+  providedConfig?: GameConfig,
+): ActionPreviewResult {
+  const viewerId = myPrivateState.viewerId;
+  const actions: readonly GameCommand[] = Array.isArray(candidateAction)
+    ? candidateAction
+    : [candidateAction as GameCommand];
+
+  const prepared = prepareHypotheticalCandidateStates(
+    publicState,
+    myPrivateState,
+    actions,
+    providedConfig,
+  );
+  if (!prepared.ok) {
+    return deepCloneAndFreeze({
+      ok: false as const,
+      viewerId,
+      error: prepared.error,
+    });
+  }
+
+  const { config, beforeBoard, afterBoard } = prepared;
+  const beforeCash = getOwnValue(beforeBoard.players, viewerId)!.cash;
   const afterPlayer = getOwnValue(afterBoard.players, viewerId)!;
   const afterCash = afterPlayer.cash;
 
@@ -1723,7 +1882,12 @@ export function previewActions(
     projectedOwnershipChanges: ownershipChanges,
     assumptions: [
       'Conditional forecast using only public board data and viewer authorized private state',
-      'Excludes unseen opponent sealed bids, construction orders, covert orders, private CEO pay terms, and hidden budgets',
+      'Excludes unseen opponent sealed bids, municipal tender quotes, construction orders, covert orders, private CEO pay terms, and hidden budgets',
+      ...(actions.some((a) => a.type === 'submit_municipal_tender')
+        ? [
+            'Municipal service tender awards are sealed and contested at Phase 2 lock; this preview locks the $100 deposit and 1 AP without assuming a confirmed win',
+          ]
+        : []),
       'Assumes counterparties in open bilateral offers and unconsumed co-investment approvals visible to the viewer can fund the explicitly named amounts without inspecting rival wallets; actual acceptance rechecks solvency on the server',
       'Shares the exact server resolveMarket computation core',
     ],

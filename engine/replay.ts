@@ -4,6 +4,7 @@ import {
   DEFAULT_CONFIG,
   WAVE01_CONFIG_SCHEMA_VERSION,
   isHistoricalWave01Config,
+  isMunicipalTendersEnabled,
   validateConfig,
   validateHistoricalWave01Config,
 } from './config.ts';
@@ -18,6 +19,7 @@ import type {
 } from './types.ts';
 
 export const REPLAY_FORMAT_VERSION = '1.0.0';
+export const WAVE10_REPLAY_FORMAT_VERSION = '1.1.0';
 
 const WAVE02_PLUS_COMMAND_TYPES = new Set<string>([
   'resolve_market',
@@ -26,6 +28,7 @@ const WAVE02_PLUS_COMMAND_TYPES = new Set<string>([
   'bank_repay',
   'buy_insurance',
   'submit_liquidation_bid',
+  'submit_municipal_tender',
   'close_liquidation_auctions',
   'submit_election_bid',
   'resolve_election',
@@ -101,14 +104,21 @@ export function createReplayBundle(
         name: state.players[id]!.name,
       }));
 
+  const commands = state.commandLog.map((rec) => cloneCommand(rec.command));
+  const usesExperimentalTenders =
+    isMunicipalTendersEnabled(state.config) ||
+    commands.some((cmd) => cmd.type === 'submit_municipal_tender');
+
   return {
-    formatVersion: REPLAY_FORMAT_VERSION,
+    formatVersion: usesExperimentalTenders
+      ? WAVE10_REPLAY_FORMAT_VERSION
+      : REPLAY_FORMAT_VERSION,
     seed: state.seed,
     configVersion: state.configVersion,
     gddVersion: state.gddVersion,
     config: validateConfig(state.config),
     players: resolvedPlayers,
-    commands: state.commandLog.map((rec) => cloneCommand(rec.command)),
+    commands,
   };
 }
 
@@ -187,9 +197,12 @@ export function replayFromBundle(
     throw new Error('Invalid replay bundle: expected an object');
   }
 
-  if (bundle.formatVersion !== REPLAY_FORMAT_VERSION) {
+  if (
+    bundle.formatVersion !== REPLAY_FORMAT_VERSION &&
+    bundle.formatVersion !== WAVE10_REPLAY_FORMAT_VERSION
+  ) {
     throw new Error(
-      `Unsupported replay formatVersion "${String(bundle.formatVersion)}", expected "${REPLAY_FORMAT_VERSION}"`,
+      `Unsupported replay formatVersion "${String(bundle.formatVersion)}", expected "${REPLAY_FORMAT_VERSION}" or "${WAVE10_REPLAY_FORMAT_VERSION}"`,
     );
   }
   if (typeof bundle.seed !== 'string' || bundle.seed.trim().length === 0) {
@@ -230,6 +243,18 @@ export function replayFromBundle(
   }
 
   const effectiveConfig = explicitConfig ?? bundleConfig ?? DEFAULT_CONFIG;
+
+  const hasTenderCommand = bundle.commands.some(
+    (cmd) => isPlainRecord(cmd) && cmd.type === 'submit_municipal_tender',
+  );
+  if (
+    bundle.formatVersion === REPLAY_FORMAT_VERSION &&
+    (isMunicipalTendersEnabled(effectiveConfig) || hasTenderCommand)
+  ) {
+    throw new Error(
+      `Replay formatVersion "${REPLAY_FORMAT_VERSION}" cannot execute experimental municipal service tenders; expected formatVersion "${WAVE10_REPLAY_FORMAT_VERSION}"`,
+    );
+  }
 
   if (bundle.configVersion !== effectiveConfig.configVersion) {
     throw new Error(
